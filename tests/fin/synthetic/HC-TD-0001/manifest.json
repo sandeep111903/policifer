@@ -1,0 +1,52 @@
+{
+  "dataset_id": "HC-TD-0001",
+  "company_name": "SolarNova BV",
+  "difficulty": "MEDIUM",
+  "files": [
+    {
+      "file": "HC-TD-0001_AnnualAccountsFinal_2025_SolarNovaBV.pdf",
+      "sha256": "412cfb8e41b07ffce48d9c0aa758d0882409f20319fb70309581d24f8fd07fe0",
+      "size_bytes": 2789
+    },
+    {
+      "file": "HC-TD-0001_BankTransactionData_2025_SolarNovaBV.csv",
+      "sha256": "1ff3f1202c7d09a7d9b20f12b500017db7150e9b987b00ae5606dc648812a903",
+      "size_bytes": 195
+    },
+    {
+      "file": "HC-TD-0001_BusinessPlan_2026_SolarNovaBV.pdf",
+      "sha256": "d51bfa4cdf40e8fcb6a35340dfe679624f85a8a20f72bcba9721024d8ec5ed8c",
+      "size_bytes": 1009
+    },
+    {
+      "file": "HC-TD-0001_DebtorAgeingList_2025_SolarNovaBV.xlsx",
+      "sha256": "b2eadc2fa432b7559d6e54727cf81dc8f1fddddc211a11c45df4492a42fb01e2",
+      "size_bytes": 5028
+    },
+    {
+      "file": "HC-TD-0001_DebtSchedule_2025_SolarNovaBV.xlsx",
+      "sha256": "8cf243e9a8a3149c412934d05603b5158c4120db0db915371f579d8f2afa6840",
+      "size_bytes": 4949
+    },
+    {
+      "file": "HC-TD-0001_EmailThread_2025_SolarNovaBV.pdf",
+      "sha256": "31ce689cbf15aa5581223aa269cd5ae4205cd6510713b3000e12a1b1921edb32",
+      "size_bytes": 971
+    },
+    {
+      "file": "HC-TD-0001_FinancialForecast_BC_SolarNovaBV.xlsx",
+      "sha256": "72b83151c4191c0cf2c214414054c7ec5359cc5fb8adbb4d70ed62907446b1bd",
+      "size_bytes": 4994
+    },
+    {
+      "file": "HC-TD-0001_InterimFigures_2026_SolarNovaBV.xlsx",
+      "sha256": "13dce7467c3eec6cd27f5fac1bd1adaab2a2bad0aee60e072842614fef88e302",
+      "size_bytes": 5141
+    },
+    {
+      "file": "HC-TD-0001_LatestEstimate_2026_SolarNovaBV.pdf",
+      "sha256": "d8c4fa475d4d3cd341f00c660a77227fe81d9795fe167d3cd3881f605e7a1b8f",
+      "size_bytes": 784
+    }
+  ]
+}

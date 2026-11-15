@@ -1,0 +1,24 @@
+# ==============================================================================
+# Routing & Plausibility Thresholds
+# ==============================================================================
+
+routing:
+  # LLM confidence thresholds for label mapping
+  auto_accept_min_confidence: 0.90
+  review_prefilled_min_confidence: 0.70
+  # If confidence < 0.70, route to REVIEW_REQUIRED
+
+validation:
+  # Arithmetic rounding tolerance (in units of table scale)
+  balance_tolerance_units: 1.0
+  subtotal_tolerance_units: 1.0
+  pnl_chain_tolerance_units: 1.0
+
+ratios:
+  # Plausibility sanity bounds (warnings if breached)
+  solvency_min: 0.05
+  solvency_max: 0.95
+  current_ratio_min: 0.5
+  current_ratio_max: 5.0
+  interest_cover_min: -10.0
+  interest_cover_max: 50.0

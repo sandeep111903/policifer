@@ -1,0 +1,26 @@
+# ==============================================================================
+# Embedding Gateway Configuration
+# ==============================================================================
+
+providers:
+  modal_jina:
+    type: modal_service
+    app_name: "fin-embedder"
+    model: "jinaai/jina-embeddings-v3"
+    dims: 1024
+    max_tokens: 8192
+  openai:
+    type: openai_api
+    model: "text-embedding-3-small"
+    dims: 1536
+    max_tokens: 8191
+
+active_provider: modal_jina
+
+tasks:
+  embed_passage:
+    task_adapter: "retrieval.passage"
+    batch_size: 32
+  embed_query:
+    task_adapter: "retrieval.query"
+    batch_size: 1

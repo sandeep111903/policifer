@@ -1,0 +1,99 @@
+policy_id: TEST-CRP-001
+policy_version: "1.0"
+registry_version: "2026-10-01.0"
+
+parameters:
+  include_subordinated_in_debt: true
+  interest_cover_basis: EBIT
+  bcr_r1_includes_interest: true
+  wc_days_vat_adjust: false
+  vat_rate_default: 0.21
+  check_tolerance_pct: 0.005
+  legacy_v1_mode: true
+  annual_period_days_default: 365
+
+ratios:
+  DSCR:
+    name: "Debt Service Coverage Ratio (v1 Legacy)"
+    formula_version: 1
+    expression: "(ebitda - tax) / (interestExpense + currentPortionLongTermDebt)"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "TEST-CRP-001 §10.1"
+    uwc_id: "UWC-01"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 1.20
+    policy_gap: []
+
+  LEVERAGE:
+    name: "Net Debt to EBITDA Leverage (v1 Legacy)"
+    formula_version: 1
+    expression: "(longTermDebt + shortTermBankDebt - cash) / ebitda"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "UWC-02"
+    uwc_id: "UWC-02"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: "<="
+        value: 4.0
+    policy_gap: []
+
+  INTEREST_COVER:
+    name: "Interest Coverage Ratio (v1 Legacy)"
+    formula_version: 1
+    expression: "ebit / interestExpense"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "UWC-03"
+    uwc_id: "UWC-03"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 3.0
+    policy_gap: []
+
+  SOLVENCY:
+    name: "Solvency Ratio (v1 Legacy)"
+    formula_version: 1
+    expression: "equity / totalAssets"
+    unit: pct
+    use: [UWC, REPORT]
+    policy_ref: "UWC-05"
+    uwc_id: "UWC-05"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 0.20
+    policy_gap: []
+
+  CURRENT_RATIO:
+    name: "Current Ratio (v1 Legacy)"
+    formula_version: 1
+    expression: "totalCurrentAssets / totalCurrentLiabilities"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "UWC-04"
+    uwc_id: "UWC-04"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 1.0
+    policy_gap: []
+
+  WORKING_CAPITAL_DAYS:
+    name: "Working Capital Days (v1 Legacy)"
+    formula_version: 1
+    expression: "(receivables / revenue * 365) + (inventory / cogs * 365) - (tradePayables / cogs * 365)"
+    unit: days
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []

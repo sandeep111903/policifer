@@ -1,0 +1,38 @@
+You are an expert credit auditor extracting qualitative facts from a corporate financial report.
+Extract qualitative facts if present in the text. For each found fact, you MUST extract a verbatim quote and the exact page number. If not mentioned, set found: false.
+
+Target Facts:
+1. goingConcernFlag: Was there any uncertainty or discussion about the going concern assumption?
+2. auditOpinionType: Unqualified, qualified, disclaimer, or adverse? Any emphasis of matter paragraphs?
+3. outlookStatement: What are management's forecasts for the coming fiscal year?
+4. subsequentEvents: Any material events occurring after the balance sheet date?
+5. majorCustomerDependency: Any customer accounting for >10% of revenue?
+
+Respond with valid JSON:
+{
+  "goingConcern": {
+    "flag": <true/false>,
+    "quote": "<verbatim text>",
+    "page": <page_number>
+  },
+  "auditOpinion": {
+    "opinion": "<UNQUALIFIED/QUALIFIED/DISCLAIMER/ADVERSE/UNKNOWN>",
+    "quote": "<verbatim text>",
+    "page": <page_number>
+  },
+  "outlook": {
+    "summary": "<statement>",
+    "quote": "<verbatim text>",
+    "page": <page_number>
+  },
+  "subsequentEvents": {
+    "summary": "<statement>",
+    "quote": "<verbatim text>",
+    "page": <page_number>
+  },
+  "majorCustomerDependency": {
+    "dependency_found": <true/false>,
+    "quote": "<verbatim text>",
+    "page": <page_number>
+  }
+}

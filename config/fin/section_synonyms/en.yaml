@@ -1,0 +1,39 @@
+# Section Synonyms (English)
+sections:
+  DIRECTORS_REPORT:
+    - "management report"
+    - "directors' report"
+    - "report of the board of directors"
+    - "executive committee report"
+    - "business review"
+  OUTLOOK:
+    - "outlook"
+    - "future developments"
+    - "guidance"
+    - "trends and uncertainties"
+  ACCOUNTING_POLICIES:
+    - "significant accounting policies"
+    - "basis of preparation"
+    - "summary of accounting policies"
+    - "accounting principles"
+  NOTE:
+    - "notes to the consolidated financial statements"
+    - "notes to the financial statements"
+    - "notes to the balance sheet"
+    - "notes to the income statement"
+    - "notes"
+  SUBSEQUENT_EVENTS:
+    - "events after the reporting period"
+    - "subsequent events"
+    - "post-balance sheet events"
+  GOING_CONCERN:
+    - "going concern"
+    - "going concern basis of accounting"
+  AUDITOR_REPORT:
+    - "independent auditor's report"
+    - "audit report"
+    - "report of the independent registered public accounting firm"
+  OFF_BALANCE:
+    - "contingent liabilities and commitments"
+    - "off-balance sheet arrangements"
+    - "commitments and contingencies"

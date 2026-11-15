@@ -1,0 +1,214 @@
+{
+  "dataset_id": "HC-TD-0002",
+  "generated_at": "2026-11-10T20:05:36.968883+00:00",
+  "schema_version": "2.0",
+  "company_name": "Zonneklaar BV",
+  "difficulty": "EASY",
+  "documents": [
+    {
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "category": "AnnualAccountsFinal",
+      "policifer_category": "Annual accounts",
+      "fiscalYear": "2025",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0002_InterimFigures_2026_ZonneklaarBV.xlsx",
+      "category": "InterimFigures",
+      "policifer_category": "Interim figures",
+      "fiscalYear": "2026",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0002_LatestEstimate_2026_ZonneklaarBV.pdf",
+      "category": "LatestEstimate",
+      "policifer_category": "Latest estimate",
+      "fiscalYear": "2026",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0002_FinancialForecast_BC_ZonneklaarBV.xlsx",
+      "category": "FinancialForecast",
+      "policifer_category": "FinancialForecast",
+      "fiscalYear": "2027",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0002_BusinessPlan_2026_ZonneklaarBV.pdf",
+      "category": "BusinessPlan",
+      "policifer_category": "Business plan",
+      "fiscalYear": "2026",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0002_BankTransactionData_2025_ZonneklaarBV.csv",
+      "category": "BankTransactionData",
+      "policifer_category": "Transaction data",
+      "fiscalYear": "2025",
+      "format": "CSV"
+    },
+    {
+      "file": "HC-TD-0002_DebtorAgeingList_2025_ZonneklaarBV.xlsx",
+      "category": "DebtorAgeingList",
+      "policifer_category": "Supporting document",
+      "fiscalYear": "2025",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0002_DebtSchedule_2025_ZonneklaarBV.xlsx",
+      "category": "DebtSchedule",
+      "policifer_category": "Supporting document",
+      "fiscalYear": "2025",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0002_EmailThread_2025_ZonneklaarBV.pdf",
+      "category": "EmailThread",
+      "policifer_category": "Supporting document",
+      "fiscalYear": "2025",
+      "format": "DIGITAL_PDF"
+    }
+  ],
+  "fields": [
+    {
+      "fieldId": "revenue",
+      "period": "2025",
+      "value_true": 24000000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "cogs",
+      "period": "2025",
+      "value_true": 16800000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "grossMargin",
+      "period": "2025",
+      "value_true": 7200000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "staffCosts",
+      "period": "2025",
+      "value_true": 2800000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "otherOperatingExpenses",
+      "period": "2025",
+      "value_true": 1200000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "ebitda",
+      "period": "2025",
+      "value_true": 3200000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "depreciation",
+      "period": "2025",
+      "value_true": 500000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "ebit",
+      "period": "2025",
+      "value_true": 2700000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "interestExpense",
+      "period": "2025",
+      "value_true": 300000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "netResult",
+      "period": "2025",
+      "value_true": 1800000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "totalAssets",
+      "period": "2025",
+      "value_true": 17000000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "equity",
+      "period": "2025",
+      "value_true": 6000000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalCurrentAssets",
+      "period": "2025",
+      "value_true": 12500000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalCurrentLiabilities",
+      "period": "2025",
+      "value_true": 7000000.0,
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "revenue",
+      "period": "2026",
+      "value_true": 25200000.0,
+      "file": "HC-TD-0002_InterimFigures_2026_ZonneklaarBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "ebitda",
+      "period": "2026",
+      "value_true": 3648000.0,
+      "file": "HC-TD-0002_InterimFigures_2026_ZonneklaarBV.xlsx",
+      "page": 1
+    }
+  ],
+  "expected_checks": [
+    {
+      "checkId": "C-01",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    }
+  ],
+  "expected_ratios": [
+    {
+      "ratioId": "DSCR",
+      "period": "2025",
+      "value": 4.0,
+      "status": "OK"
+    },
+    {
+      "ratioId": "CURRENT_RATIO",
+      "period": "2025",
+      "value": 1.7857,
+      "status": "OK"
+    },
+    {
+      "ratioId": "EQUITY_RATIO",
+      "period": "2025",
+      "value": 0.3529,
+      "status": "OK"
+    }
+  ]
+}

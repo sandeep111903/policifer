@@ -1,0 +1,275 @@
+# ==============================================================================
+# Dutch GAAP / RGS Synonyms Pack (NL)
+# Version: 2.0 (HyperCred Phase 1 - TEST-CRP-001/002 v1.4)
+# ==============================================================================
+
+synonyms:
+  # Income Statement
+  revenue:
+    - "netto-omzet"
+    - "netto omzet"
+    - "omzet"
+    - "opbrengsten"
+    - "bedrijfsopbrengsten"
+    - "totale baten"
+
+  cogs:
+    - "kostprijs van de omzet"
+    - "inkoopwaarde van de omzet"
+    - "kosten van grond- en hulpstoffen"
+    - "grond- en hulpstoffen"
+    - "kosten uitbesteed werk"
+    - "kosten uitbesteed werk en andere externe kosten"
+    - "verbruik handelsgoederen"
+
+  grossMargin:
+    - "brutomarge"
+    - "bruto marge"
+    - "brutobedrijfsresultaat"
+    - "bruto bedrijfsresultaat"
+
+  staffCosts:
+    - "personeelskosten"
+    - "lonen en salarissen"
+    - "sociale lasten"
+    - "pensioenlasten"
+    - "kosten van personeel"
+    - "beloningen van personeel"
+
+  otherOperatingExpenses:
+    - "overige bedrijfskosten"
+    - "overige exploitatiekosten"
+    - "algemene kosten"
+    - "verkoopkosten"
+    - "huisvestingskosten"
+
+  ebitda:
+    - "ebitda"
+    - "bedrijfsresultaat voor afschrijvingen"
+    - "resultaat voor rente, belasting en afschrijvingen"
+
+  depreciation:
+    - "afschrijvingen"
+    - "afschrijvingen op vaste activa"
+    - "afschrijvingen op (im)materiële vaste activa"
+    - "afschrijvingen op (im)materiele vaste activa"
+    - "afschrijvingen op immaterile en materile vaste activa"
+    - "afschrijvingen op immateriele en materiele vaste activa"
+    - "afschrijvingen materile vaste activa"
+    - "bijzondere waardeverminderingen"
+    - "amortisaties"
+
+  ebit:
+    - "bedrijfsresultaat"
+    - "bedrijfsopbrengst"
+    - "operationeel resultaat"
+    - "resultaat uit operationele activiteiten"
+    - "ebit"
+
+  financialIncome:
+    - "financile baten"
+    - "financiele baten"
+    - "financiële baten"
+    - "rentebaten"
+    - "rentebaten en soortgelijke opbrengsten"
+    - "opbrengsten uit financile vaste activa"
+    - "overige rentebaten"
+
+  interestExpense:
+    - "rentelasten"
+    - "financile lasten"
+    - "financiele lasten"
+    - "financiële lasten"
+    - "rentekosten"
+    - "rente en soortgelijke kosten"
+    - "rentelasten en soortgelijke kosten"
+
+  otherFinancialResult:
+    - "resultaat deelnemingen"
+    - "aandeel in resultaat deelnemingen"
+    - "waardeveranderingen financiële vaste activa"
+    - "waardeveranderingen financiele vaste activa"
+    - "overig financieel resultaat"
+
+  resultBeforeTax:
+    - "resultaat voor belastingen"
+    - "resultaat uit gewone bedrijfsuitoefening voor belastingen"
+    - "winst voor belasting"
+
+  tax:
+    - "belastingen"
+    - "belastingen resultaat uit gewone bedrijfsuitoefening"
+    - "belastingen op het resultaat"
+    - "vennootschapsbelasting"
+    - "belastingdruk"
+
+  netResult:
+    - "resultaat na belastingen"
+    - "nettowinst"
+    - "nettoresultaat"
+    - "resultaat over het boekjaar"
+    - "nettobedrijfsresultaat"
+
+  # Balance Sheet - Assets
+  intangibleFixedAssets:
+    - "immaterile vaste activa"
+    - "immateriele vaste activa"
+    - "immateriële vaste activa"
+    - "goodwill"
+    - "software en licenties"
+    - "ontwikkelingskosten"
+
+  tangibleFixedAssets:
+    - "materile vaste activa"
+    - "materiele vaste activa"
+    - "materiële vaste activa"
+    - "gebouwen en terreinen"
+    - "machines en installaties"
+    - "overige materile vaste activa"
+
+  financialFixedAssets:
+    - "financile vaste activa"
+    - "financiele vaste activa"
+    - "financiële vaste activa"
+    - "deelnemingen"
+    - "vorderingen op groepsmaatschappijen"
+
+  inventory:
+    - "voorraden"
+    - "voorraad grond- en hulpstoffen"
+    - "handelsgoederen"
+    - "gereed product"
+
+  tradeReceivables:
+    - "handelsdebiteuren"
+    - "debiteuren"
+    - "vorderingen op handelsdebiteuren"
+
+  otherReceivables:
+    - "overlopende activa"
+    - "overige vorderingen"
+    - "belastingen en premies sociale verzekeringen (vorderingen)"
+    - "vooruitbetaalde bedragen"
+
+  receivables:
+    - "vorderingen"
+    - "vorderingen (totaal)"
+    - "totaal vorderingen"
+
+  cash:
+    - "liquide middelen"
+    - "kas en bank"
+    - "banktegoeden"
+    - "kas"
+
+  totalCurrentAssets:
+    - "vlottende activa"
+    - "totaal vlottende activa"
+
+  totalAssets:
+    - "totaal activa"
+    - "totaal van de activa"
+    - "balanstotaal activa"
+
+  # Balance Sheet - Liabilities & Equity
+  equity:
+    - "eigen vermogen"
+    - "groepsvermogen"
+    - "geplaatst aandelenkapitaal"
+    - "algemene reserve"
+    - "overige reserves"
+
+  provisions:
+    - "voorzieningen"
+    - "pensioenvoorziening"
+    - "belastingvoorziening"
+
+  longTermDebt:
+    - "langlopende schulden"
+    - "langlopende schulden (rentedragend)"
+    - "schulden op lange termijn"
+    - "bankleningen"
+    - "hypothecaire leningen"
+
+  subordinatedDebt:
+    - "achtergestelde lening"
+    - "achtergestelde leningen"
+    - "achtergestelde schulden"
+
+  leaseLiabilitiesNonCurrent:
+    - "leaseverplichtingen (langlopend)"
+    - "leaseverplichtingen langlopend"
+    - "financial lease"
+
+  otherNonCurrentLiabilities:
+    - "latente belastingverplichtingen"
+    - "overlopende passiva (langlopend)"
+    - "egalisatierekening"
+    - "overige langlopende schulden"
+
+  shortTermBankDebt:
+    - "schulden aan kredietinstellingen (rekening-courant)"
+    - "kortlopend bankkrediet"
+    - "schulden aan kredietinstellingen"
+    - "bankkrediet"
+    - "rekening-courant krediet"
+    - "rekening-courant"
+    - "kredietfaciliteit"
+
+  currentPortionLongTermDebt:
+    - "aflossingsverplichtingen"
+    - "kortlopend deel langlopende schulden"
+    - "aflossingen komend boekjaar"
+
+  currentPortionLeaseLiabilities:
+    - "kortlopend deel leaseverplichtingen"
+    - "kortlopende leaseverplichtingen"
+
+  tradePayables:
+    - "schulden aan leveranciers"
+    - "schulden aan leveranciers en handelskredieten"
+    - "crediteuren"
+    - "handelscrediteuren"
+
+  otherCurrentLiabilities:
+    - "overige kortlopende schulden"
+    - "belastingen en premies sociale verzekeringen"
+    - "overige schulden en overlopende passiva"
+
+  totalCurrentLiabilities:
+    - "kortlopende schulden"
+    - "kortlopende schulden (totaal)"
+    - "totaal kortlopende schulden"
+    - "vlottende passiva"
+
+  totalEquityAndLiabilities:
+    - "totaal passiva"
+    - "totaal van de passiva"
+    - "balanstotaal passiva"
+
+  # Cash Flow & Notes
+  netOperatingCashFlow:
+    - "kasstroom uit operationele activiteiten"
+    - "operationele kasstroom"
+
+  capitalExpenditure:
+    - "investeringen in (im)materiële vaste activa"
+    - "investeringen in (im)materiele vaste activa"
+    - "investeringen in materiële vaste activa"
+    - "investeringen in vaste activa"
+
+  dividends:
+    - "uitgekeerd dividend"
+    - "dividenduitkering"
+    - "betaald dividend"
+
+  otherEquityMovements:
+    - "kapitaalstorting"
+    - "omrekeningsverschillen"
+    - "herwaarderingsreserve"
+    - "overige mutaties eigen vermogen"
+
+  employeesFte:
+    - "gemiddeld aantal werknemers"
+    - "aantal werknemers (fte)"
+    - "personeelsbestand (fte)"

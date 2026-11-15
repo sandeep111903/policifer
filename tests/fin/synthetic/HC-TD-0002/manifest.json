@@ -1,0 +1,52 @@
+{
+  "dataset_id": "HC-TD-0002",
+  "company_name": "Zonneklaar BV",
+  "difficulty": "EASY",
+  "files": [
+    {
+      "file": "HC-TD-0002_AnnualAccountsFinal_2025_ZonneklaarBV.pdf",
+      "sha256": "09d250e9eba221f20e7ec5790206f15a11ca8c7e658279beaf413e00da8056df",
+      "size_bytes": 2791
+    },
+    {
+      "file": "HC-TD-0002_BankTransactionData_2025_ZonneklaarBV.csv",
+      "sha256": "1ff3f1202c7d09a7d9b20f12b500017db7150e9b987b00ae5606dc648812a903",
+      "size_bytes": 195
+    },
+    {
+      "file": "HC-TD-0002_BusinessPlan_2026_ZonneklaarBV.pdf",
+      "sha256": "0c5b7cffd5b1a73465afca166870054ceac09562098442f7f3dac128eb5a7767",
+      "size_bytes": 1011
+    },
+    {
+      "file": "HC-TD-0002_DebtorAgeingList_2025_ZonneklaarBV.xlsx",
+      "sha256": "b2eadc2fa432b7559d6e54727cf81dc8f1fddddc211a11c45df4492a42fb01e2",
+      "size_bytes": 5028
+    },
+    {
+      "file": "HC-TD-0002_DebtSchedule_2025_ZonneklaarBV.xlsx",
+      "sha256": "8cf243e9a8a3149c412934d05603b5158c4120db0db915371f579d8f2afa6840",
+      "size_bytes": 4949
+    },
+    {
+      "file": "HC-TD-0002_EmailThread_2025_ZonneklaarBV.pdf",
+      "sha256": "fe1cc016699300e52c230e1c3092a3763947c57f8c25865815b46a682c327fbd",
+      "size_bytes": 972
+    },
+    {
+      "file": "HC-TD-0002_FinancialForecast_BC_ZonneklaarBV.xlsx",
+      "sha256": "aa0eb5cd881e60ed57c749c480672b06d84484cbd39e3fd722d81e79be5c87b9",
+      "size_bytes": 4995
+    },
+    {
+      "file": "HC-TD-0002_InterimFigures_2026_ZonneklaarBV.xlsx",
+      "sha256": "c4e9414a5c0c0f958bdb761c5ac79095976c523cc15096b04fa50665ccafb2b4",
+      "size_bytes": 5139
+    },
+    {
+      "file": "HC-TD-0002_LatestEstimate_2026_ZonneklaarBV.pdf",
+      "sha256": "1abe776c075645a73a6b1fc40c89fa9457a412f9c62ed297b5f9f52b49a40206",
+      "size_bytes": 785
+    }
+  ]
+}

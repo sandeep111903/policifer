@@ -1,0 +1,90 @@
+# ==============================================================================
+# LLM Gateway Configuration
+# ==============================================================================
+
+providers:
+  modal_vllm:
+    type: openai_compatible
+    base_url: "https://sandeep-111903--fin-llm-serve.modal.run/v1"
+    api_key_env: "FIN_LLM_API_KEY"
+    timeout_s: 60
+  openai:
+    type: openai_compatible
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    timeout_s: 60
+
+active_provider: openai
+
+models:
+  mistral_small:
+    provider: openai
+    model: "gpt-4o-mini"
+  lite_llm:
+    provider: openai
+    model: "gpt-4o-mini"
+  openai_fallback:
+    provider: openai
+    model: "gpt-4o-mini"
+
+tasks:
+  map_labels:
+    model: mistral_small
+    temperature: 0.0
+    seed: 42
+    max_tokens: 2000
+    prompt_version: "map-v1.0"
+  classify_doc:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 200
+    prompt_version: "classify-doc-v1.0"
+  classify_page:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 400
+    prompt_version: "classify-page-v1.0"
+  tag_section:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 150
+    prompt_version: "section-tag-v1.0"
+  semantic_match:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 300
+    prompt_version: "semantic-match-v1.0"
+  detect_scale:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 150
+    prompt_version: "detect-scale-v1.0"
+  section_brief:
+    model: mistral_small
+    temperature: 0.0
+    seed: 42
+    max_tokens: 1500
+    prompt_version: "brief-v1.0"
+  extract_facts:
+    model: mistral_small
+    temperature: 0.0
+    seed: 42
+    max_tokens: 1000
+    prompt_version: "facts-v1.0"
+  generate_synonyms:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 500
+    prompt_version: "generate-synonyms-v1.0"
+  validate_formula:
+    model: lite_llm
+    temperature: 0.0
+    seed: 42
+    max_tokens: 500
+    prompt_version: "validate-formula-v1.0"

@@ -1,0 +1,651 @@
+# ==============================================================================
+# HyperCred Canonical Financial Field Dictionary (v2.0 - TEST-CRP-001/002 v1.4)
+# ==============================================================================
+
+version: "2.0"
+policy_ref: "TEST-CRP-001 v1.4 / TEST-CRP-002 v1.4"
+
+# Deprecated field aliases (mapped automatically with warning logged)
+deprecated_aliases:
+  totalLiabilities: totalEquityAndLiabilities
+
+fields:
+  # ----------------------------------------------------------------------------
+  # Income Statement (14 Extracted Fields)
+  # ----------------------------------------------------------------------------
+  - id: revenue
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Net turnover from goods and services, excluding VAT, for the period."
+    sign: positive
+    multiRow: true
+    required: true
+    usedFor: "Margins, growth, working capital days (DSO)"
+
+  - id: cogs
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Cost of sales. In Dutch categorical format: cost of raw materials and consumables plus cost of subcontracted work (inkoopwaarde). Excludes staff costs and D&A."
+    sign: expense
+    multiRow: true
+    required: false
+    usedFor: "Gross margin, DIO, DPO, working capital days"
+
+  - id: grossMargin
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Gross profit or margin, equal to revenue minus cost of goods sold."
+    sign: positive
+    multiRow: false
+    required: false
+    usedFor: "Profitability checks (C-01), GROSS_MARGIN_PCT"
+
+  - id: staffCosts
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Wages, salaries, social security contributions, pension costs, and other personnel charges."
+    sign: expense
+    multiRow: true
+    required: true
+    usedFor: "Cost structure, STAFF_COST_RATIO, check C-02"
+
+  - id: otherOperatingExpenses
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "General, administrative, selling, and other operating overheads not included in COGS or staff costs."
+    sign: expense
+    multiRow: true
+    required: false
+    usedFor: "Operating margin, check C-02"
+
+  - id: ebitda
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Operating result before depreciation, amortisation and impairments. If not printed: ebit + depreciation."
+    sign: positive
+    multiRow: false
+    required: true
+    attributes:
+      ebitda_source: ["REPORTED", "DERIVED"]
+    usedFor: "DSCR, DEBT_TO_EBITDA, NET_DEBT_TO_EBITDA, EBITDA_MARGIN, CASH_CONVERSION"
+
+  - id: depreciation
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Depreciation of tangible assets, amortisation of intangible assets, and impairments (bijzondere waardeverminderingen), unless impairments are reported separately as non-recurring."
+    sign: expense
+    multiRow: true
+    required: true
+    usedFor: "EBITDA to EBIT reconciliation (C-03), CAPEX_TO_DEPRECIATION"
+
+  - id: ebit
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Operating profit or result (bedrijfsresultaat), earnings before interest and taxes."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "INTEREST_COVER, check C-03, check C-04"
+
+  - id: financialIncome
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Interest received and other financial income."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "P&L reconciliation chain (C-04)"
+
+  - id: interestExpense
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Gross interest and similar charges, including interest on leases, factoring interest and interest on subordinated loans. Not netted with financial income."
+    sign: expense
+    multiRow: true
+    required: true
+    usedFor: "INTEREST_COVER, DSCR, debtService, check C-04"
+
+  - id: otherFinancialResult
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Result from participations, value changes of financial assets, other financial items not in financialIncome / interestExpense."
+    sign: signed
+    multiRow: true
+    required: false
+    usedFor: "P&L check C-04"
+
+  - id: resultBeforeTax
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Result on ordinary activities before corporate taxation."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "P&L reconciliation chain (C-04, C-05)"
+
+  - id: tax
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Corporate income tax for the period. Expense = positive, tax benefit = negative."
+    sign: signed_expense
+    multiRow: false
+    required: true
+    usedFor: "DSCR_AFTER_TAX, net result check (C-05)"
+
+  - id: netResult
+    type: EXTRACTED
+    statement: INCOME_STATEMENT
+    definition: "Net profit or loss after tax attributable to the period."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "NET_MARGIN, equity roll-forward (C-11), check C-05"
+
+  # ----------------------------------------------------------------------------
+  # Balance Sheet - Assets (10 Extracted Fields)
+  # ----------------------------------------------------------------------------
+  - id: intangibleFixedAssets
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Intangible non-current assets: goodwill, patents, software licenses, development costs."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "tangibleNetWorth, TANGIBLE_SOLVENCY, check C-08"
+
+  - id: tangibleFixedAssets
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Property, plant, equipment, machinery, land, buildings, and right-of-use assets."
+    sign: positive
+    multiRow: true
+    required: true
+    usedFor: "Collateral base, asset intensity, check C-08"
+
+  - id: financialFixedAssets
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Participations, equity holdings in associates, long-term loans issued, other non-current financial assets."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "Group exposure, check C-08"
+
+  - id: inventory
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Inventories of raw materials, work in progress, and finished goods."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "DIO, operatingWorkingCapital, QUICK_RATIO, check C-07"
+
+  - id: tradeReceivables
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Trade accounts receivable from customers, net of bad-debt provision. Excludes prepayments, tax receivables, intercompany."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "DSO, operatingWorkingCapital, factoring base, check C-06"
+
+  - id: otherReceivables
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Receivables other than trade: prepayments, accrued income, tax receivables, intercompany, other."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "Check C-06"
+
+  - id: receivables
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Total receivables and prepayments (sum of tradeReceivables and otherReceivables). Kept for balance checks."
+    sign: positive
+    multiRow: true
+    required: true
+    usedFor: "Check C-06, check C-07, DSO fallback"
+
+  - id: cash
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Cash, bank balances, and liquid funds immediately available."
+    sign: positive
+    multiRow: true
+    required: true
+    usedFor: "netDebt, NET_DEBT_TO_EBITDA, check C-07"
+
+  - id: totalCurrentAssets
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Total current assets: inventory, receivables, securities, and cash."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "CURRENT_RATIO, QUICK_RATIO, check C-07, check C-08"
+
+  - id: totalAssets
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Total assets of the company (totaal activa)."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "EQUITY_RATIO, TANGIBLE_SOLVENCY, GUARANTEE_CAPITAL_RATIO, check C-08, check C-10"
+
+  # ----------------------------------------------------------------------------
+  # Balance Sheet - Equity & Liabilities (13 Extracted Fields)
+  # ----------------------------------------------------------------------------
+  - id: equity
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Total shareholders equity: share capital, reserves, share premium, and retained earnings."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "EQUITY_RATIO, DEBT_TO_EQUITY, tangibleNetWorth, guaranteeCapital, check C-10, check C-11"
+
+  - id: provisions
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Provisions for pensions, tax, warranties, and deferred risks."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "Balance equation check C-10"
+
+  - id: longTermDebt
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Non-current interest-bearing debt due after more than 12 months: bank loans, subordinated loans, other loans, non-current lease liabilities. Excludes provisions and non-interest-bearing long-term liabilities."
+    sign: positive
+    multiRow: true
+    required: true
+    usedFor: "grossDebt, netDebt, DEBT_TO_EBITDA, check C-10, check C-12"
+
+  - id: subordinatedDebt
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    parentField: longTermDebt
+    definition: "Total subordinated loans (current + non-current)."
+    sign: positive
+    multiRow: true
+    required: false
+    attributes:
+      lender: string
+      subordinated_to_bank: boolean
+      interest_rate: number
+      maturity_date: date
+    usedFor: "guaranteeCapital, GUARANTEE_CAPITAL_RATIO, check C-12"
+
+  - id: leaseLiabilitiesNonCurrent
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    parentField: longTermDebt
+    definition: "Lease liabilities due after more than 12 months."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "Gross debt check C-12"
+
+  - id: otherNonCurrentLiabilities
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Non-current liabilities that are not interest-bearing and not provisions: deferred tax liabilities, deferred income, other long-term liabilities."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "Balance check C-10"
+
+  - id: shortTermBankDebt
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Bank overdrafts and drawn credit lines only (rekening-courant, kredietfaciliteit), including drawn factoring advances if they are on the balance sheet. Excludes current portion of long-term debt."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "grossDebt, netDebt, check C-09, check C-13"
+
+  - id: currentPortionLongTermDebt
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Principal of long-term loans (bank, subordinated, other) due within 12 months after the balance sheet date, presented under current liabilities. Excludes lease principal (separate field)."
+    sign: positive
+    multiRow: false
+    required: false
+    usedFor: "debtService, grossDebt, DSCR, check C-09"
+
+  - id: currentPortionLeaseLiabilities
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Lease principal due within 12 months."
+    sign: positive
+    multiRow: false
+    required: false
+    usedFor: "debtService, grossDebt, BCR (AL1), check C-09"
+
+  - id: tradePayables
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Trade accounts payable, creditors for goods and services delivered."
+    sign: positive
+    multiRow: true
+    required: true
+    usedFor: "DPO, operatingWorkingCapital, check C-09"
+
+  - id: otherCurrentLiabilities
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Taxes payable, accrued expenses, social security payable, other short-term debts."
+    sign: positive
+    multiRow: true
+    required: false
+    usedFor: "totalCurrentLiabilities, check C-09"
+
+  - id: totalCurrentLiabilities
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    definition: "Sum of all current liabilities: shortTermBankDebt + currentPortionLongTermDebt + currentPortionLeaseLiabilities + tradePayables + otherCurrentLiabilities."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "CURRENT_RATIO, QUICK_RATIO, check C-09, check C-10"
+
+  - id: totalEquityAndLiabilities
+    type: EXTRACTED
+    statement: BALANCE_SHEET
+    aliases: ["totalLiabilities"]
+    definition: "Balance sheet total, liabilities side, including equity (balanstotaal passiva). Must equal totalAssets."
+    sign: positive
+    multiRow: false
+    required: true
+    usedFor: "Balance equation check C-10"
+
+  # ----------------------------------------------------------------------------
+  # Cash Flow & Workforce & Equity Note Details (5 Extracted Fields)
+  # ----------------------------------------------------------------------------
+  - id: netOperatingCashFlow
+    type: EXTRACTED
+    statement: CASH_FLOW
+    definition: "Cash flow from operating activities (after interest and tax paid, as presented)."
+    sign: signed
+    multiRow: false
+    required: false
+    attributes:
+      includes_interest_paid: boolean
+    usedFor: "BCR (NW), CASH_CONVERSION, FREE_CASH_FLOW"
+
+  - id: capitalExpenditure
+    type: EXTRACTED
+    statement: CASH_FLOW
+    definition: "Investments in tangible and intangible fixed assets in the period (cash flow statement), positive number."
+    sign: expense
+    multiRow: true
+    required: false
+    usedFor: "FREE_CASH_FLOW, CAPEX_TO_DEPRECIATION"
+
+  - id: dividends
+    type: EXTRACTED
+    statement: NOTES_TABLE
+    definition: "Dividends paid in cash during the period (from cash flow statement or equity roll-forward)."
+    sign: expense
+    multiRow: false
+    required: false
+    attributes:
+      dividend_basis: ["PAID", "DECLARED"]
+    usedFor: "BCR (PO), equity roll-forward check C-11"
+
+  - id: otherEquityMovements
+    type: EXTRACTED
+    statement: NOTES_TABLE
+    definition: "All equity movements other than net result and dividends: capital contributions, share buy-backs (negative), FX differences, revaluations, direct equity movements. Signed."
+    sign: signed
+    multiRow: false
+    required: false
+    usedFor: "Equity roll-forward check C-11"
+
+  - id: employeesFte
+    type: EXTRACTED
+    statement: NOTES_TABLE
+    definition: "Average number of employees (FTE) in the period."
+    sign: positive
+    multiRow: false
+    required: false
+    unit: FTE
+    usedFor: "Business Analysis text, staff-cost analysis"
+
+# ------------------------------------------------------------------------------
+# Derived Fields (11 Read-Only Calculated Fields)
+# ------------------------------------------------------------------------------
+derived_fields:
+  - id: grossDebt
+    type: DERIVED
+    formula: "longTermDebt + currentPortionLongTermDebt + currentPortionLeaseLiabilities + shortTermBankDebt"
+    definition: "Total interest-bearing debt. longTermDebt already includes subordinated and non-current lease debt. Config flag include_subordinated_in_debt (default true); if false, subtract subordinatedDebt."
+
+  - id: netDebt
+    type: DERIVED
+    formula: "grossDebt - cash"
+    definition: "Gross interest-bearing debt minus cash. Printed values from documents go to netDebt.reported_value for check C-14 only."
+
+  - id: debtService
+    type: DERIVED
+    formula: "interestExpense + currentPortionLongTermDebt + currentPortionLeaseLiabilities"
+    definition: "Annual debt service: interest of the period + principal due in the next 12 months."
+    attributes:
+      period_basis: "interest FY t + principal due FY t+1"
+
+  - id: operatingWorkingCapital
+    type: DERIVED
+    formula: "inventory + tradeReceivables - tradePayables"
+    definition: "Base for the working-capital change."
+
+  - id: changeInOperatingWorkingCapital
+    type: DERIVED
+    formula: "operatingWorkingCapital(t) - operatingWorkingCapital(t-1)"
+    definition: "Period-over-period change in operating working capital."
+
+  - id: normalisedEbitda
+    type: DERIVED
+    formula: "ebitda + sum(nonRecurringAdjustments)"
+    definition: "EBITDA adjusted for specialist-entered non-recurring items."
+
+  - id: tangibleNetWorth
+    type: DERIVED
+    formula: "equity - intangibleFixedAssets"
+    definition: "Equity minus intangible fixed assets."
+
+  - id: guaranteeCapital
+    type: DERIVED
+    formula: "equity + subordinatedDebt (where subordinated_to_bank == true)"
+    definition: "Dutch garantievermogen: equity plus bank-subordinated debt."
+
+  - id: check_pnl_residual
+    type: DERIVED
+    formula: "resultBeforeTax - (ebit + financialIncome - interestExpense + otherFinancialResult)"
+    definition: "Residual for P&L check C-04."
+
+  - id: check_balance_residual
+    type: DERIVED
+    formula: "totalAssets - totalEquityAndLiabilities"
+    definition: "Residual for Balance check C-10."
+
+  - id: check_equity_rollforward_residual
+    type: DERIVED
+    formula: "equity(t) - (equity(t-1) + netResult(t) - dividends(t) + otherEquityMovements(t))"
+    definition: "Residual for Equity roll-forward check C-11."
+
+# ------------------------------------------------------------------------------
+# Context Fields (16 Per-Document and Per-Period Metadata Fields)
+# ------------------------------------------------------------------------------
+context_fields:
+  - id: currency
+    aliases: ["reportingCurrency"]
+    type: string
+    default: "EUR"
+    definition: "ISO 4217 currency code"
+
+  - id: reportingScale
+    aliases: ["scale"]
+    type: number
+    default: 1000
+    options: [1, 1000, 1000000]
+    definition: "1, 1000 or 1000000"
+
+  - id: periodStart
+    type: date
+    definition: "Start date of the financial period"
+
+  - id: periodEnd
+    type: date
+    definition: "End date of the financial period"
+
+  - id: periodDays
+    type: DERIVED
+    formula: "periodEnd - periodStart + 1"
+    default: 365
+    definition: "Number of days in the reporting period (replaces fixed 365)"
+
+  - id: periodType
+    type: enum
+    default: "FINAL"
+    options: ["FINAL", "CONCEPT", "INTERNAL", "LE", "FORECAST_MC", "FORECAST_BC", "FORECAST_BE", "FORECAST_WC", "LTM"]
+    definition: "Period classification for RSME input selection and BCR historical vs projected"
+
+  - id: isConsolidated
+    aliases: ["consolidated"]
+    type: boolean
+    default: true
+    definition: "Consolidated vs company-only figures"
+
+  - id: assuranceType
+    type: enum
+    default: "NONE"
+    options: ["AUDIT", "REVIEW", "COMPILATION", "NONE"]
+    definition: "Level of external accountant assurance (UWC-08)"
+
+  - id: auditOpinion
+    type: enum
+    default: "NOT_APPLICABLE"
+    options: ["UNQUALIFIED", "QUALIFIED", "ADVERSE", "DISCLAIMER", "NOT_APPLICABLE"]
+    definition: "Auditor opinion category"
+
+  - id: goingConcernParagraph
+    type: boolean
+    default: false
+    definition: "Whether a material uncertainty regarding going concern is disclosed"
+
+  - id: fiscalYearEnd
+    type: date
+    definition: "Financial year-end date (UWC-08)"
+
+  - id: figuresSubmissionDate
+    type: CASE_INPUT
+    definition: "Date the bank received the final annual figures (UWC-08 timeliness)"
+
+  - id: legalForm
+    type: string
+    definition: "BV, NV, VOF, eenmanszaak, CV, cooperatie, stichting, other"
+    attributes:
+      is_natural_person: boolean
+
+  - id: kvkRegistrationDate
+    type: date
+    definition: "Registration date at the Chamber of Commerce (UWC-07)"
+
+  - id: naceCode
+    type: string
+    definition: "NACE Rev. 2 code of main activity"
+
+  - id: isCyclicalSector
+    type: LOOKUP
+    default: null
+    definition: "Lookup from cyclical-sector table keyed by NACE (null -> POLICY_UNDEFINED until provided)"
+
+# ------------------------------------------------------------------------------
+# Case Inputs (17 Specialist / External System Inputs)
+# ------------------------------------------------------------------------------
+case_inputs:
+  - id: facilities
+    type: array
+    definition: "Per facility: facility_id, product_type (BBS, LEASE, FACTORING, WC_UNSECURED, TERM_LOAN), limit, drawn, committed, maturity, repayment_schedule, recourse"
+
+  - id: factoringAdvanceOutstanding
+    type: number
+    definition: "Drawn factoring advance from the bank factoring system at assessment date"
+
+  - id: debtorBookTotal
+    type: number
+    definition: "Total outstanding debtor book (factoring, UWC-06)"
+
+  - id: largestDebtorExposure
+    type: number
+    definition: "Outstanding amount of the largest single debtor (UWC-06)"
+
+  - id: guaranteeCoveragePct
+    type: number
+    definition: "Dutch State guarantee coverage, 0-1 (capped at 0.90)"
+
+  - id: nonRecurringAdjustments
+    type: array
+    definition: "Normalisation items with amount, sign, reason, evidence"
+
+  - id: bcr_netOperatingCashflow
+    symbol: NW
+    type: number
+    definition: "Net operating cashflow for the BCR period"
+
+  - id: bcr_assetSaleProceedsCommitted
+    symbol: AS
+    type: number
+    definition: "Committed asset sale proceeds"
+
+  - id: bcr_reservesReleased
+    symbol: R
+    type: number
+    definition: "Reserves released"
+
+  - id: bcr_headroomBuffer
+    symbol: H
+    type: number
+    definition: "Headroom buffer required"
+
+  - id: bcr_payouts
+    symbol: PO
+    type: number
+    definition: "Payouts to shareholders"
+
+  - id: bcr_capitalInjectionCommitted
+    symbol: C
+    type: number
+    definition: "Committed capital injection"
+
+  - id: bcr_requiredRepayments
+    symbol: R1
+    type: number
+    definition: "Required repayments in the BCR period"
+
+  - id: bcr_assetLeaseRepayments
+    symbol: AL1
+    type: number
+    definition: "Lease repayments in the BCR period"
+
+  - id: bcr_otherObligations
+    symbol: O
+    type: number
+    definition: "Other contractual obligations"
+
+  - id: assessmentDate
+    type: date
+    definition: "Date of the credit assessment"
+
+  - id: crcCurrent
+    type: enum
+    options: ["GOOD", "EARLY_WARNING", "FINANCIAL_DIFFICULTY", "DEFAULT"]
+    definition: "Current Customer Risk Classification"
+
+  - id: crcProposed
+    type: enum
+    options: ["GOOD", "EARLY_WARNING", "FINANCIAL_DIFFICULTY", "DEFAULT"]
+    definition: "Proposed Customer Risk Classification"

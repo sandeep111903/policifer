@@ -1,0 +1,39 @@
+# Section Synonyms (Dutch)
+sections:
+  DIRECTORS_REPORT:
+    - "bestuursverslag"
+    - "jaarverslag"
+    - "verslag van de directie"
+    - "verslag van het bestuur"
+    - "directieverslag"
+  OUTLOOK:
+    - "toekomstparagraaf"
+    - "vooruitzichten"
+    - "verwachtingen voor het komend boekjaar"
+    - "verwachte ontwikkelingen"
+  ACCOUNTING_POLICIES:
+    - "grondslagen voor financile verslaggeving"
+    - "grondslagen van waardering en resultaatbepaling"
+    - "algemene grondslagen"
+    - "waarderingsgrondslagen"
+  NOTE:
+    - "toelichting op de balans"
+    - "toelichting op de winst-en-verliesrekening"
+    - "toelichting op de jaarrekening"
+    - "toelichting"
+    - "overige toelichtingen"
+  SUBSEQUENT_EVENTS:
+    - "gebeurtenissen na balansdatum"
+    - "bijzondere gebeurtenissen na het boekjaar"
+  GOING_CONCERN:
+    - "continuiteit"
+    - "continuiteitsveronderstelling"
+    - "onzekerheid omtrent de continuiteit"
+  AUDITOR_REPORT:
+    - "controleverklaring van de onafhankelijke accountant"
+    - "controleverklaring"
+    - "accountantsverklaring"
+  OFF_BALANCE:
+    - "niet in de balans opgenomen verplichtingen"
+    - "voorwaardelijke verplichtingen"
+    - "buitenbalansverplichtingen"

@@ -1,0 +1,348 @@
+policy_id: TEST-CRP-001
+policy_version: "1.4"
+registry_version: "2026-10-28.1"
+
+parameters:
+  include_subordinated_in_debt: true      # G-2: Gross interest-bearing debt includes subordinated and lease debt
+  interest_cover_basis: EBIT               # G-3: EBIT vs EBITDA basis for interest cover
+  bcr_r1_includes_interest: true           # G-5: Follow TEST-CRP-002 §A.7 worked example (principal + interest)
+  wc_days_vat_adjust: false                # Section 6.3: VAT adjustment default false
+  vat_rate_default: 0.21
+  check_tolerance_pct: 0.005               # Section 3: 0.5% tolerance on consistency checks
+  operating_history_days_divisor: 365.25
+  annual_period_days_default: 365
+
+ratios:
+  # ---------------------------------------------------------------------------
+  # Section 4: Corrected Core Ratios
+  # ---------------------------------------------------------------------------
+  DSCR:
+    name: "Debt Service Coverage Ratio"
+    formula_version: 2
+    expression: "ebitda / debtService"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "TEST-CRP-001 §10.1; UWC-01"
+    uwc_id: "UWC-01"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "facility_total > 2500000"
+        operator: ">="
+        value: 1.25
+      - when: "else"
+        operator: ">="
+        value: 1.20
+    policy_gap: [G-1, G-7]
+
+  DSCR_AFTER_TAX:
+    name: "Debt Service Coverage Ratio (After Tax)"
+    formula_version: 1
+    expression: "(ebitda - max(tax, 0)) / debtService"
+    unit: x
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: [G-1, G-7]
+
+  DEBT_TO_EBITDA:
+    name: "Gross Debt to EBITDA"
+    formula_version: 1
+    expression: "grossDebt / ebitda"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "UWC-02"
+    uwc_id: "UWC-02"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "isCyclicalSector == true"
+        operator: "<="
+        value: 3.0
+      - when: "isCyclicalSector == false"
+        operator: "<="
+        value: 4.0
+    policy_gap: [G-2, G-6]
+
+  NET_DEBT_TO_EBITDA:
+    name: "Net Debt to EBITDA"
+    formula_version: 2
+    expression: "netDebt / ebitda"
+    unit: x
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    aliases: [LEVERAGE]
+    policy_gap: [G-2]
+
+  INTEREST_COVER:
+    name: "Interest Coverage Ratio"
+    formula_version: 1
+    expression: "ebit / interestExpense"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "UWC-03"
+    uwc_id: "UWC-03"
+    clause: "TEST-CRP-001 §7"
+    basis: EBIT
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 3.0
+    policy_gap: [G-3]
+
+  EQUITY_RATIO:
+    name: "Equity Ratio (Solvency)"
+    formula_version: 1
+    expression: "equity / totalAssets"
+    unit: pct
+    use: [UWC, REPORT]
+    policy_ref: "UWC-05"
+    uwc_id: "UWC-05"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 0.20
+    aliases: [SOLVENCY]
+    policy_gap: [G-4]
+
+  CURRENT_RATIO:
+    name: "Current Ratio"
+    formula_version: 1
+    expression: "totalCurrentAssets / totalCurrentLiabilities"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "UWC-04"
+    uwc_id: "UWC-04"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 1.0
+    policy_gap: []
+
+  WORKING_CAPITAL_DAYS:
+    name: "Working Capital Days (Cash Conversion Cycle)"
+    formula_version: 2
+    expression: "DSO + DIO - DPO"
+    unit: days
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  # ---------------------------------------------------------------------------
+  # Section 5.1: Policy-Required Ratios
+  # ---------------------------------------------------------------------------
+  BCR_HISTORICAL:
+    name: "Banking Capacity Ratio (Historical)"
+    formula_version: 1
+    expression: "(bcr_netOperatingCashflow + bcr_assetSaleProceedsCommitted + bcr_reservesReleased - bcr_headroomBuffer - bcr_payouts + bcr_capitalInjectionCommitted) / (bcr_requiredRepayments + bcr_assetLeaseRepayments + bcr_otherObligations)"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "TEST-CRP-001 §8.1; §8.2"
+    uwc_id: "BCR-HIST"
+    clause: "TEST-CRP-001 §8.2"
+    thresholds:
+      - when: "facility_total > 2500000"
+        operator: ">="
+        value: 1.25
+      - when: "else"
+        operator: ">="
+        value: 1.20
+    policy_gap: [G-4, G-5]
+
+  BCR_PROJECTED:
+    name: "Banking Capacity Ratio (Projected)"
+    formula_version: 1
+    expression: "(bcr_netOperatingCashflow + bcr_assetSaleProceedsCommitted + bcr_reservesReleased - bcr_headroomBuffer - bcr_payouts + bcr_capitalInjectionCommitted) / (bcr_requiredRepayments + bcr_assetLeaseRepayments + bcr_otherObligations)"
+    unit: x
+    use: [UWC, REPORT]
+    policy_ref: "TEST-CRP-001 §8.1-8.2"
+    uwc_id: "BCR-PROJ"
+    clause: "TEST-CRP-001 §8.2"
+    thresholds:
+      - when: "facility_total > 2500000"
+        operator: ">="
+        value: 1.25
+      - when: "else"
+        operator: ">="
+        value: 1.20
+    policy_gap: [G-4, G-5]
+
+  DEBTOR_CONCENTRATION:
+    name: "Debtor Concentration (Largest Single Debtor Share)"
+    formula_version: 1
+    expression: "largestDebtorExposure / debtorBookTotal"
+    unit: pct
+    use: [UWC, REPORT]
+    policy_ref: "UWC-06"
+    uwc_id: "UWC-06"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: "<="
+        value: 0.25
+    policy_gap: []
+
+  OPERATING_HISTORY_YEARS:
+    name: "Years of Operating History"
+    formula_version: 1
+    expression: "(assessmentDate - kvkRegistrationDate) / 365.25"
+    unit: years
+    use: [UWC, REPORT]
+    policy_ref: "UWC-07"
+    uwc_id: "UWC-07"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: ">="
+        value: 3.0
+    policy_gap: []
+
+  FIGURES_TIMELINESS_MONTHS:
+    name: "Figures Timeliness (Months Since Fiscal Year-End)"
+    formula_version: 1
+    expression: "months_between(fiscalYearEnd, figuresSubmissionDate_or_assessmentDate)"
+    unit: months
+    use: [UWC, REPORT]
+    policy_ref: "UWC-08"
+    uwc_id: "UWC-08"
+    clause: "TEST-CRP-001 §7"
+    thresholds:
+      - when: "else"
+        operator: "<="
+        value: 9.0
+    policy_gap: []
+
+  # ---------------------------------------------------------------------------
+  # Section 5.2: Financial Analysis Ratios
+  # ---------------------------------------------------------------------------
+  REVENUE_GROWTH:
+    name: "Revenue Growth"
+    formula_version: 1
+    expression: "revenue(t) / revenue(t-1) - 1"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  EBITDA_GROWTH:
+    name: "EBITDA Growth"
+    formula_version: 1
+    expression: "ebitda(t) / ebitda(t-1) - 1"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  GROSS_MARGIN_PCT:
+    name: "Gross Margin %"
+    formula_version: 1
+    expression: "grossMargin / revenue"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  EBITDA_MARGIN:
+    name: "EBITDA Margin %"
+    formula_version: 1
+    expression: "ebitda / revenue"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  NET_MARGIN:
+    name: "Net Margin %"
+    formula_version: 1
+    expression: "netResult / revenue"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  STAFF_COST_RATIO:
+    name: "Staff Costs % of Revenue"
+    formula_version: 1
+    expression: "staffCosts / revenue"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  QUICK_RATIO:
+    name: "Quick Ratio (Acid-Test)"
+    formula_version: 1
+    expression: "(totalCurrentAssets - inventory) / totalCurrentLiabilities"
+    unit: x
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  GUARANTEE_CAPITAL_RATIO:
+    name: "Guarantee Capital Ratio (Garantievermogen)"
+    formula_version: 1
+    expression: "guaranteeCapital / totalAssets"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  TANGIBLE_SOLVENCY:
+    name: "Tangible Solvency Ratio"
+    formula_version: 1
+    expression: "tangibleNetWorth / (totalAssets - intangibleFixedAssets)"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  DEBT_TO_EQUITY:
+    name: "Debt to Equity (Gearing)"
+    formula_version: 1
+    expression: "grossDebt / equity"
+    unit: x
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  CASH_CONVERSION:
+    name: "Cash Conversion Ratio"
+    formula_version: 1
+    expression: "netOperatingCashFlow / ebitda"
+    unit: pct
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  FREE_CASH_FLOW:
+    name: "Free Cash Flow"
+    formula_version: 1
+    expression: "netOperatingCashFlow - capitalExpenditure"
+    unit: currency
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []
+
+  CAPEX_TO_DEPRECIATION:
+    name: "Reinvestment Rate (Capex to Depreciation)"
+    formula_version: 1
+    expression: "capitalExpenditure / depreciation"
+    unit: x
+    use: [REPORT]
+    policy_ref: null
+    thresholds: []
+    policy_gap: []

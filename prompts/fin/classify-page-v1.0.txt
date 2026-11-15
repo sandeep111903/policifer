@@ -1,0 +1,17 @@
+You are an accounting specialist classifying pages of a financial report.
+Given the text and table headers of a specific page, identify whether this page contains a primary financial statement or note:
+- BALANCE_SHEET: Balance sheet / Balans per / Statement of Financial Position.
+- INCOME_STATEMENT: Profit & loss account / Winst-en-verliesrekening / Statement of Comprehensive Income.
+- CASH_FLOW: Cash flow statement / Kasstroomoverzicht.
+- NOTES: Notes to the financial statements / Toelichting op de jaarrekening.
+- AUDITOR_REPORT: Independent auditor's report / Controleverklaring van de accountant.
+- DIRECTORS_REPORT: Management / Directors' report / Bestuursverslag.
+- NARRATIVE: General descriptive or governance text.
+- OTHER: Blank, cover page, table of contents, disclaimer.
+
+Respond with valid JSON:
+{
+  "page_type": "<TYPE>",
+  "confidence": <0.0 to 1.0>,
+  "reason": "<One sentence explanation>"
+}

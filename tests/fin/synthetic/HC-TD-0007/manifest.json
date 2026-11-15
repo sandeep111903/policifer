@@ -1,0 +1,37 @@
+{
+  "dataset_id": "HC-TD-0007",
+  "company_name": "DeltaGrid Systems BV",
+  "difficulty": "EASY",
+  "files": [
+    {
+      "file": "HC-TD-0007_AnnualAccountsFinal_2025_DeltaGridSystemsBV.pdf",
+      "sha256": "89e91b771143ea65f20068119539f580bce891dedd76acdd7d514416e8412211",
+      "size_bytes": 2805
+    },
+    {
+      "file": "HC-TD-0007_BankTransactionData_2025_DeltaGridSystemsBV.csv",
+      "sha256": "1ff3f1202c7d09a7d9b20f12b500017db7150e9b987b00ae5606dc648812a903",
+      "size_bytes": 195
+    },
+    {
+      "file": "HC-TD-0007_BusinessPlan_2026_DeltaGridSystemsBV.pdf",
+      "sha256": "ceb2515cc07580eb952a3324db061788ecff68b1fe0446d3a8396ec64206f801",
+      "size_bytes": 1025
+    },
+    {
+      "file": "HC-TD-0007_FinancialForecast_BC_DeltaGridSystemsBV.xlsx",
+      "sha256": "13837176da1274fbc00e88380f8a9a056ac234907ec85b5e5f24fa78c78fc417",
+      "size_bytes": 4999
+    },
+    {
+      "file": "HC-TD-0007_InterimFigures_2026_DeltaGridSystemsBV.xlsx",
+      "sha256": "20c091284eb2d5dae5997070c94655dad79a79a59a48a83496f71388c3ebacb5",
+      "size_bytes": 5145
+    },
+    {
+      "file": "HC-TD-0007_LatestEstimate_2026_DeltaGridSystemsBV.pdf",
+      "sha256": "75c52a4105d58d6474373e76cf3cec3c684da5f215d9b15712f940170334ab4e",
+      "size_bytes": 793
+    }
+  ]
+}

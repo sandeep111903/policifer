@@ -1,0 +1,291 @@
+# ==============================================================================
+# English / IFRS Synonyms Pack (EN)
+# Version: 2.0 (HyperCred Phase 1 - TEST-CRP-001/002 v1.4)
+# ==============================================================================
+
+synonyms:
+  # Income Statement
+  revenue:
+    - "revenue"
+    - "total revenue"
+    - "net revenue"
+    - "turnover"
+    - "net turnover"
+    - "net sales"
+    - "sales revenue"
+    - "revenue related to charging"
+
+  cogs:
+    - "cost of sales"
+    - "cost of goods sold"
+    - "cogs"
+    - "cost of materials"
+    - "raw materials and consumables"
+    - "cost of materials and consumables used"
+    - "subcontracted work"
+
+  grossMargin:
+    - "gross profit"
+    - "gross margin"
+    - "adjusted gross margin"
+    - "net rental income"
+
+  staffCosts:
+    - "employee benefits expense"
+    - "salaries and wages"
+    - "personnel expenses"
+    - "staff costs"
+    - "wages and salaries"
+    - "payroll costs"
+
+  otherOperatingExpenses:
+    - "other operating expenses"
+    - "selling, general and administrative expenses"
+    - "sg&a"
+    - "operating overheads"
+    - "general and administrative expenses"
+    - "administrative expenses"
+    - "selling and distribution expenses"
+
+  ebitda:
+    - "ebitda"
+    - "operating result before depreciation and amortisation"
+    - "operating result before depreciation, amortisation and impairments"
+    - "adjusted ebitda"
+
+  depreciation:
+    - "depreciation and amortisation"
+    - "depreciation and amortization"
+    - "depreciation, amortisation and impairment"
+    - "depreciation and impairment"
+    - "depreciation expense"
+    - "amortisation of intangibles"
+
+  ebit:
+    - "operating profit"
+    - "operating result"
+    - "operating income"
+    - "operating loss"
+    - "ebit"
+    - "results from operating activities"
+
+  financialIncome:
+    - "finance income"
+    - "financial income"
+    - "interest income"
+
+  interestExpense:
+    - "finance costs"
+    - "finance expense"
+    - "finance cost"
+    - "interest expense"
+    - "interest costs"
+    - "interest and similar charges"
+
+  otherFinancialResult:
+    - "share in result of participations"
+    - "results from investments in subsidiaries"
+    - "share of profit of associates"
+    - "other financial result"
+    - "other finance result"
+    - "value changes of financial assets"
+
+  resultBeforeTax:
+    - "profit before tax"
+    - "loss before tax"
+    - "profit / (loss) before tax"
+    - "income before income taxes"
+    - "result before taxation"
+    - "profit before income tax"
+
+  tax:
+    - "income tax expense"
+    - "taxation"
+    - "income taxes"
+    - "corporate income tax"
+    - "tax expense"
+
+  netResult:
+    - "profit for the year"
+    - "loss for the year"
+    - "profit / (loss) for the year"
+    - "net profit"
+    - "net income"
+    - "profit for the period"
+    - "net result"
+    - "net profit / (loss)"
+    - "net profit/loss"
+    - "net loss"
+
+  # Balance Sheet - Assets
+  intangibleFixedAssets:
+    - "intangible assets"
+    - "intangible fixed assets"
+    - "goodwill"
+    - "software and other intangibles"
+
+  tangibleFixedAssets:
+    - "property, plant and equipment"
+    - "tangible fixed assets"
+    - "property and equipment"
+    - "investment property"
+    - "right-of-use assets"
+
+  financialFixedAssets:
+    - "non-current financial assets"
+    - "financial fixed assets"
+    - "investments in associates"
+    - "other non-current financial assets"
+    - "other financial assets"
+
+  inventory:
+    - "inventories"
+    - "inventory"
+    - "stocks"
+    - "raw materials and merchandise"
+
+  tradeReceivables:
+    - "trade receivables"
+    - "trade accounts receivable"
+    - "trade debtors"
+    - "debtors"
+    - "accounts receivable"
+
+  otherReceivables:
+    - "other receivables"
+    - "prepayments"
+    - "prepayments and accrued income"
+    - "tax receivables"
+    - "current tax assets"
+
+  receivables:
+    - "trade and other receivables"
+    - "total receivables"
+    - "receivables and prepayments"
+    - "receivables"
+
+  cash:
+    - "cash and cash equivalents"
+    - "cash and bank balances"
+    - "cash at bank and in hand"
+    - "cash"
+
+  totalCurrentAssets:
+    - "total current assets"
+    - "current assets"
+
+  totalAssets:
+    - "total assets"
+    - "total non-current and current assets"
+
+  # Balance Sheet - Liabilities & Equity
+  equity:
+    - "total equity"
+    - "shareholders' equity"
+    - "total shareholders' equity"
+    - "equity attributable to owners of the company"
+    - "equity"
+
+  provisions:
+    - "provisions"
+    - "non-current provisions"
+    - "pension provisions"
+
+  longTermDebt:
+    - "non-current borrowings"
+    - "long-term borrowings"
+    - "non-current interest-bearing loans"
+    - "long-term debt"
+    - "interest-bearing loans and borrowings (non-current)"
+
+  subordinatedDebt:
+    - "subordinated loan"
+    - "subordinated loans"
+    - "subordinated debt"
+    - "subordinated borrowings"
+
+  leaseLiabilitiesNonCurrent:
+    - "non-current lease liabilities"
+    - "lease liabilities (non-current)"
+    - "long-term lease liabilities"
+    - "financial lease liabilities"
+
+  otherNonCurrentLiabilities:
+    - "other non-current liabilities"
+    - "deferred tax liabilities"
+    - "deferred income (non-current)"
+    - "other long-term liabilities"
+
+  shortTermBankDebt:
+    - "bank overdrafts"
+    - "bank overdraft"
+    - "short-term bank debt"
+    - "drawn credit lines"
+    - "revolving credit facility"
+
+  currentPortionLongTermDebt:
+    - "current portion of long-term borrowings"
+    - "current portion of long-term debt"
+    - "current portion of long-term loans"
+    - "short-term portion of long-term debt"
+
+  currentPortionLeaseLiabilities:
+    - "current lease liabilities"
+    - "current portion of lease liabilities"
+    - "lease liabilities (current)"
+    - "short-term lease liabilities"
+
+  tradePayables:
+    - "trade payables"
+    - "trade accounts payable"
+    - "accounts payable"
+    - "creditors"
+
+  otherCurrentLiabilities:
+    - "other current liabilities"
+    - "trade and other payables"
+    - "accrued expenses"
+    - "tax liabilities"
+    - "current tax liabilities"
+
+  totalCurrentLiabilities:
+    - "total current liabilities"
+    - "current liabilities"
+
+  totalEquityAndLiabilities:
+    - "total equity and liabilities"
+    - "total liabilities and equity"
+    - "total equity and total liabilities"
+
+  # Cash Flow & Notes
+  netOperatingCashFlow:
+    - "cash flow from operating activities"
+    - "net cash from operating activities"
+    - "net cash generated from operating activities"
+    - "net operating cash flow"
+    - "cash flows from operating activities"
+
+  capitalExpenditure:
+    - "capital expenditure"
+    - "capex"
+    - "investments in property, plant and equipment"
+    - "purchase of property, plant and equipment"
+    - "investments in tangible and intangible fixed assets"
+    - "additions to property, plant and equipment"
+
+  dividends:
+    - "dividends paid"
+    - "dividend paid"
+    - "dividends distributed"
+
+  otherEquityMovements:
+    - "other equity movements"
+    - "capital contributions"
+    - "share-based payments"
+    - "currency translation differences"
+
+  employeesFte:
+    - "average number of employees"
+    - "average fte"
+    - "employees (fte)"
+    - "full-time equivalents"
