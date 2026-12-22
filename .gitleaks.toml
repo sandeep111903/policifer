@@ -1,0 +1,32 @@
+title = "Policifer / Standalone FDI Gitleaks Configuration (Milestone 0)"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "postgres-connection-uri-with-password"
+description = "PostgreSQL connection URI containing an embedded password"
+regex = '''postgres(?:ql)?://[^:\s/]+:[^@\s<>{}$]{6,}@[^\s/]+'''
+tags = ["key", "postgres", "credential"]
+
+[[rules]]
+id = "gcp-service-account-private-key"
+description = "GCP Service Account JSON private key block"
+regex = '''"private_key"\s*:\s*"-----BEGIN (?:RSA )?PRIVATE KEY-----'''
+tags = ["key", "gcp", "credential"]
+
+[allowlist]
+description = "Allow synthetic fixtures and placeholder templates only"
+paths = [
+  '''^\.env\.example$''',
+  '''^tests/fin/synthetic/''',
+  '''^docs/''',
+]
+regexes = [
+  '''<[^>]+>''',
+  '''CHANGE_ME''',
+  '''YOUR_[A-Z0-9_]+''',
+  '''example_password''',
+  '''dummy_local_only''',
+  '''postgres(?:ql)?://[^:\s/]+:[^@\s]+@(?:localhost|127\.0\.0\.1|host\.docker\.internal)[:/]''',
+]
