@@ -1,0 +1,5 @@
+date,amount,currency,counterparty,description,balance
+2025-10-15,12450000.00,EUR,Albert Heijn B.V.,Factuur 2025-KC-891 Gouda & Edam leveringen,14850000.00
+2025-11-20,-4500000.00,EUR,FrieslandCampina B.V.,Factuur grondstoffen kaasrijping partij 44,10350000.00
+2025-12-15,18200000.00,EUR,Jumbo Supermarkten B.V.,Factuur 2025-RET-402 Retail kaasleveringen Q4,28550000.00
+2025-12-30,-2550000.00,EUR,NeoBank Commercial Banking,Aflossing lening faciliteit Q4,26000000.00

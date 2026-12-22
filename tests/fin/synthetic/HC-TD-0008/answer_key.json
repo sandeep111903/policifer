@@ -1,0 +1,1141 @@
+{
+  "dataset_id": "HC-TD-0008",
+  "generated_at": "2026-11-18T12:33:05.057863+00:00",
+  "schema_version": "2.0",
+  "company_name": "De Groot Kaashandel B.V.",
+  "difficulty": "MEDIUM",
+  "documents": [
+    {
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "category": "AnnualAccountsFinal",
+      "policifer_category": "Annual accounts",
+      "fiscalYear": "2025",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "category": "InterimFigures",
+      "policifer_category": "Interim figures",
+      "fiscalYear": "2026",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "category": "LatestEstimate",
+      "policifer_category": "Latest estimate",
+      "fiscalYear": "2026",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "category": "FinancialForecast",
+      "policifer_category": "FinancialForecast",
+      "fiscalYear": "2027",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0008_BusinessPlan_2026_DeGrootKaashandelBV.pdf",
+      "category": "BusinessPlan",
+      "policifer_category": "Business plan",
+      "fiscalYear": "2026",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0008_BankTransactionData_2025_DeGrootKaashandelBV.csv",
+      "category": "BankTransactionData",
+      "policifer_category": "Transaction data",
+      "fiscalYear": "2025",
+      "format": "CSV"
+    },
+    {
+      "file": "HC-TD-0008_EmailThread_2025_DeGrootKaashandelBV.pdf",
+      "category": "EmailThread",
+      "policifer_category": "Supporting document",
+      "fiscalYear": "2025",
+      "format": "DIGITAL_PDF"
+    },
+    {
+      "file": "HC-TD-0008_DebtSchedule_2025_DeGrootKaashandelBV.xlsx",
+      "category": "DebtSchedule",
+      "policifer_category": "Supporting document",
+      "fiscalYear": "2025",
+      "format": "XLSX"
+    },
+    {
+      "file": "HC-TD-0008_DebtorAgeingList_2025_DeGrootKaashandelBV.xlsx",
+      "category": "DebtorAgeingList",
+      "policifer_category": "Supporting document",
+      "fiscalYear": "2025",
+      "format": "XLSX"
+    }
+  ],
+  "fields": [
+    {
+      "fieldId": "revenue",
+      "period": "2025",
+      "value_true": 545000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "cogs",
+      "period": "2025",
+      "value_true": 343350000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "grossMargin",
+      "period": "2025",
+      "value_true": 201650000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "staffCosts",
+      "period": "2025",
+      "value_true": 103550000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "otherOperatingExpenses",
+      "period": "2025",
+      "value_true": 41400000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "ebitda",
+      "period": "2025",
+      "value_true": 56700000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "depreciation",
+      "period": "2025",
+      "value_true": 19800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "ebit",
+      "period": "2025",
+      "value_true": 36900000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "operatingMargin",
+      "period": "2025",
+      "value_true": 6.77,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "financialIncome",
+      "period": "2025",
+      "value_true": 1800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "interestExpense",
+      "period": "2025",
+      "value_true": 7200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "otherFinancialResult",
+      "period": "2025",
+      "value_true": -500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "resultBeforeTax",
+      "period": "2025",
+      "value_true": 31000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "tax",
+      "period": "2025",
+      "value_true": 8060000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "netResult",
+      "period": "2025",
+      "value_true": 22940000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "intangibleFixedAssets",
+      "period": "2025",
+      "value_true": 32500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "tangibleFixedAssets",
+      "period": "2025",
+      "value_true": 115200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "financialFixedAssets",
+      "period": "2025",
+      "value_true": 14800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "inventory",
+      "period": "2025",
+      "value_true": 88400000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "tradeReceivables",
+      "period": "2025",
+      "value_true": 92600000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "otherReceivables",
+      "period": "2025",
+      "value_true": 18500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "receivables",
+      "period": "2025",
+      "value_true": 111100000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "cash",
+      "period": "2025",
+      "value_true": 26000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalCurrentAssets",
+      "period": "2025",
+      "value_true": 225500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalAssets",
+      "period": "2025",
+      "value_true": 388000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "equity",
+      "period": "2025",
+      "value_true": 168000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "provisions",
+      "period": "2025",
+      "value_true": 14200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "longTermDebt",
+      "period": "2025",
+      "value_true": 65000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "subordinatedDebt",
+      "period": "2025",
+      "value_true": 15000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "leaseLiabilitiesNonCurrent",
+      "period": "2025",
+      "value_true": 12000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "otherNonCurrentLiabilities",
+      "period": "2025",
+      "value_true": 8800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "shortTermBankDebt",
+      "period": "2025",
+      "value_true": 18500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "currentPortionLongTermDebt",
+      "period": "2025",
+      "value_true": 8000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "currentPortionLeaseLiabilities",
+      "period": "2025",
+      "value_true": 3500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "tradePayables",
+      "period": "2025",
+      "value_true": 64800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "otherCurrentLiabilities",
+      "period": "2025",
+      "value_true": 37200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalCurrentLiabilities",
+      "period": "2025",
+      "value_true": 132000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalEquityAndLiabilities",
+      "period": "2025",
+      "value_true": 388000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "netOperatingCashFlow",
+      "period": "2025",
+      "value_true": 46200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "capitalExpenditure",
+      "period": "2025",
+      "value_true": 24500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "dividends",
+      "period": "2025",
+      "value_true": 7000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "otherEquityMovements",
+      "period": "2025",
+      "value_true": 0.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "employeesFte",
+      "period": "2025",
+      "value_true": 920.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "revenue",
+      "period": "2024",
+      "value_true": 504500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "cogs",
+      "period": "2024",
+      "value_true": 322880000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "grossMargin",
+      "period": "2024",
+      "value_true": 181620000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "staffCosts",
+      "period": "2024",
+      "value_true": 98375000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "otherOperatingExpenses",
+      "period": "2024",
+      "value_true": 38345000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "ebitda",
+      "period": "2024",
+      "value_true": 44900000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "depreciation",
+      "period": "2024",
+      "value_true": 18200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "ebit",
+      "period": "2024",
+      "value_true": 26700000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "operatingMargin",
+      "period": "2024",
+      "value_true": 5.29,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "financialIncome",
+      "period": "2024",
+      "value_true": 1450000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "interestExpense",
+      "period": "2024",
+      "value_true": 6850000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "otherFinancialResult",
+      "period": "2024",
+      "value_true": -400000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "resultBeforeTax",
+      "period": "2024",
+      "value_true": 20900000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "tax",
+      "period": "2024",
+      "value_true": 5434000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "netResult",
+      "period": "2024",
+      "value_true": 15466000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 2
+    },
+    {
+      "fieldId": "intangibleFixedAssets",
+      "period": "2024",
+      "value_true": 28000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "tangibleFixedAssets",
+      "period": "2024",
+      "value_true": 108400000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "financialFixedAssets",
+      "period": "2024",
+      "value_true": 12600000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "inventory",
+      "period": "2024",
+      "value_true": 82500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "tradeReceivables",
+      "period": "2024",
+      "value_true": 85800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "otherReceivables",
+      "period": "2024",
+      "value_true": 16700000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "receivables",
+      "period": "2024",
+      "value_true": 102500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "cash",
+      "period": "2024",
+      "value_true": 22000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalCurrentAssets",
+      "period": "2024",
+      "value_true": 207000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalAssets",
+      "period": "2024",
+      "value_true": 356000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "equity",
+      "period": "2024",
+      "value_true": 152060000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "provisions",
+      "period": "2024",
+      "value_true": 12800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "longTermDebt",
+      "period": "2024",
+      "value_true": 68000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "subordinatedDebt",
+      "period": "2024",
+      "value_true": 15000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "leaseLiabilitiesNonCurrent",
+      "period": "2024",
+      "value_true": 14000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "otherNonCurrentLiabilities",
+      "period": "2024",
+      "value_true": 7140000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "shortTermBankDebt",
+      "period": "2024",
+      "value_true": 20000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "currentPortionLongTermDebt",
+      "period": "2024",
+      "value_true": 7500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "currentPortionLeaseLiabilities",
+      "period": "2024",
+      "value_true": 3500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "tradePayables",
+      "period": "2024",
+      "value_true": 58200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "otherCurrentLiabilities",
+      "period": "2024",
+      "value_true": 26800000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalCurrentLiabilities",
+      "period": "2024",
+      "value_true": 116000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "totalEquityAndLiabilities",
+      "period": "2024",
+      "value_true": 356000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 3
+    },
+    {
+      "fieldId": "netOperatingCashFlow",
+      "period": "2024",
+      "value_true": 38500000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "capitalExpenditure",
+      "period": "2024",
+      "value_true": 21200000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "dividends",
+      "period": "2024",
+      "value_true": 5000000.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "employeesFte",
+      "period": "2024",
+      "value_true": 845.0,
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "page": 4
+    },
+    {
+      "fieldId": "revenue",
+      "period": "2026",
+      "value_true": 595000000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "cogs",
+      "period": "2026",
+      "value_true": 371875000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "grossMargin",
+      "period": "2026",
+      "value_true": 223125000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "staffCosts",
+      "period": "2026",
+      "value_true": 111850000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "otherOperatingExpenses",
+      "period": "2026",
+      "value_true": 44275000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "ebitda",
+      "period": "2026",
+      "value_true": 67000000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "depreciation",
+      "period": "2026",
+      "value_true": 21500000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "ebit",
+      "period": "2026",
+      "value_true": 45500000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "financialIncome",
+      "period": "2026",
+      "value_true": 2100000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "interestExpense",
+      "period": "2026",
+      "value_true": 7500000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "otherFinancialResult",
+      "period": "2026",
+      "value_true": -600000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "resultBeforeTax",
+      "period": "2026",
+      "value_true": 39500000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "tax",
+      "period": "2026",
+      "value_true": 10270000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "netResult",
+      "period": "2026",
+      "value_true": 29230000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "intangibleFixedAssets",
+      "period": "2026",
+      "value_true": 38000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "tangibleFixedAssets",
+      "period": "2026",
+      "value_true": 128000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "financialFixedAssets",
+      "period": "2026",
+      "value_true": 16000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "inventory",
+      "period": "2026",
+      "value_true": 94000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "tradeReceivables",
+      "period": "2026",
+      "value_true": 98500000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "otherReceivables",
+      "period": "2026",
+      "value_true": 19000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "receivables",
+      "period": "2026",
+      "value_true": 117500000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "cash",
+      "period": "2026",
+      "value_true": 31500000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "totalCurrentAssets",
+      "period": "2026",
+      "value_true": 243000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "totalAssets",
+      "period": "2026",
+      "value_true": 425000000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "equity",
+      "period": "2026",
+      "value_true": 189230000.0,
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "page": 1
+    },
+    {
+      "fieldId": "provisions",
+      "period": "2026",
+      "value_true": 14500000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "longTermDebt",
+      "period": "2026",
+      "value_true": 85000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "subordinatedDebt",
+      "period": "2026",
+      "value_true": 15000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "leaseLiabilitiesNonCurrent",
+      "period": "2026",
+      "value_true": 10000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "otherNonCurrentLiabilities",
+      "period": "2026",
+      "value_true": 7270000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "shortTermBankDebt",
+      "period": "2026",
+      "value_true": 16000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "currentPortionLongTermDebt",
+      "period": "2026",
+      "value_true": 8000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "currentPortionLeaseLiabilities",
+      "period": "2026",
+      "value_true": 3500000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "tradePayables",
+      "period": "2026",
+      "value_true": 65500000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "otherCurrentLiabilities",
+      "period": "2026",
+      "value_true": 36000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "totalCurrentLiabilities",
+      "period": "2026",
+      "value_true": 129000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "totalEquityAndLiabilities",
+      "period": "2026",
+      "value_true": 425000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Balance Sheet"
+    },
+    {
+      "fieldId": "netOperatingCashFlow",
+      "period": "2026",
+      "value_true": 52000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Cash Flow & Metrics"
+    },
+    {
+      "fieldId": "capitalExpenditure",
+      "period": "2026",
+      "value_true": 26000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Cash Flow & Metrics"
+    },
+    {
+      "fieldId": "dividends",
+      "period": "2026",
+      "value_true": 8000000.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Cash Flow & Metrics"
+    },
+    {
+      "fieldId": "otherEquityMovements",
+      "period": "2026",
+      "value_true": 0.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Cash Flow & Metrics"
+    },
+    {
+      "fieldId": "employeesFte",
+      "period": "2026",
+      "value_true": 990.0,
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sheet": "Cash Flow & Metrics"
+    },
+    {
+      "fieldId": "revenue",
+      "period": "2027",
+      "value_true": 655000000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "cogs",
+      "period": "2027",
+      "value_true": 406100000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "grossMargin",
+      "period": "2027",
+      "value_true": 248900000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "staffCosts",
+      "period": "2027",
+      "value_true": 121200000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "otherOperatingExpenses",
+      "period": "2027",
+      "value_true": 49200000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "ebitda",
+      "period": "2027",
+      "value_true": 78500000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "depreciation",
+      "period": "2027",
+      "value_true": 24500000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "ebit",
+      "period": "2027",
+      "value_true": 54000000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "capitalExpenditure",
+      "period": "2027",
+      "value_true": 26000000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "totalAssets",
+      "period": "2027",
+      "value_true": 465000000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    },
+    {
+      "fieldId": "equity",
+      "period": "2027",
+      "value_true": 215000000.0,
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "page": 1
+    }
+  ],
+  "expected_checks": [
+    {
+      "checkId": "C-01",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-02",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-03",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-04",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-05",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-06",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-07",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-08",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-09",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-10",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-11",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    },
+    {
+      "checkId": "C-12",
+      "period": "2025",
+      "expected_result": "PASS",
+      "residual": 0.0
+    }
+  ],
+  "expected_ratios": [
+    {
+      "ratioId": "DSCR",
+      "period": "2025",
+      "value": 3.0321,
+      "status": "OK"
+    },
+    {
+      "ratioId": "CURRENT_RATIO",
+      "period": "2025",
+      "value": 1.7083,
+      "status": "OK"
+    },
+    {
+      "ratioId": "EQUITY_RATIO",
+      "period": "2025",
+      "value": 0.433,
+      "status": "OK"
+    },
+    {
+      "ratioId": "NET_DEBT_TO_EBITDA",
+      "period": "2025",
+      "value": 1.2169,
+      "status": "OK"
+    }
+  ],
+  "trade_name": "De Groot Kaas"
+}

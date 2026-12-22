@@ -1,0 +1,53 @@
+{
+  "dataset_id": "HC-TD-0008",
+  "company_name": "De Groot Kaashandel B.V.",
+  "trade_name": "De Groot Kaas",
+  "difficulty": "MEDIUM",
+  "files": [
+    {
+      "file": "HC-TD-0008_AnnualAccountsFinal_2025_DeGrootKaashandelBV.pdf",
+      "sha256": "116ce549a7e53982a0b9078f16e72b632ac7228523b307a645b0b33ad3cb662c",
+      "size_bytes": 9305
+    },
+    {
+      "file": "HC-TD-0008_BankTransactionData_2025_DeGrootKaashandelBV.csv",
+      "sha256": "acab856bca44756d9b03960c702146483ebffe0cd95ca5c46b438b23baabb0c0",
+      "size_bytes": 470
+    },
+    {
+      "file": "HC-TD-0008_BusinessPlan_2026_DeGrootKaashandelBV.pdf",
+      "sha256": "9179e21cf0952b0a8100f286bec52fe0fe2d5ad67a2da901350a796182bc8064",
+      "size_bytes": 2849
+    },
+    {
+      "file": "HC-TD-0008_DebtorAgeingList_2025_DeGrootKaashandelBV.xlsx",
+      "sha256": "9911f28571253f47b5ed248244a445ba29e17864e5ac948edec078741bb7d103",
+      "size_bytes": 5389
+    },
+    {
+      "file": "HC-TD-0008_DebtSchedule_2025_DeGrootKaashandelBV.xlsx",
+      "sha256": "836b4f57932ae2aa81ab9ae36829828f9879f09ec31cae145fea50497483f3d5",
+      "size_bytes": 5244
+    },
+    {
+      "file": "HC-TD-0008_EmailThread_2025_DeGrootKaashandelBV.pdf",
+      "sha256": "39051dff25eea3b12444eca40db895c349541d77566c18a1a45f9413bbdd34db",
+      "size_bytes": 2988
+    },
+    {
+      "file": "HC-TD-0008_FinancialForecast_BC_DeGrootKaashandelBV.xlsx",
+      "sha256": "a391420a8ea5a3c2035fae627ec880d01b2c3254f5ddbe7b6ecb04ae18307a63",
+      "size_bytes": 5245
+    },
+    {
+      "file": "HC-TD-0008_InterimFigures_2026_DeGrootKaashandelBV.xlsx",
+      "sha256": "1703cb8c34db5c6065865785e197705ccde6a4495329a1510826f5c57ef48351",
+      "size_bytes": 7118
+    },
+    {
+      "file": "HC-TD-0008_LatestEstimate_2026_DeGrootKaashandelBV.pdf",
+      "sha256": "e6731775d2e754637787796fc1d9de5b0e933c22c639c03d6d99fb2de5f847e8",
+      "size_bytes": 2588
+    }
+  ]
+}
