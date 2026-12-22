@@ -1,9 +1,9 @@
 # FDI Architecture Blueprint & Build Plan
 
-> **Document Status**: **FINALIZED ARCHITECTURE BLUEPRINT (All 10 Enterprise Decisions Locked — Ready for `fin_v2` Schema / `/v2` DTO Sign-Off & Milestone 0 Execution)** *(Zero application code, DB schema, or API contract changes have been made yet)*
+> **Document Status**: **FINALIZED ARCHITECTURE BLUEPRINT (All 10 Enterprise Decisions Locked — Standardized on `fdi_core` Schema & `/fdi-core` APIs & Milestone 0 Execution)** *(Zero application code, DB schema, or API contract changes have been made yet)*
 > **Date**: 2026-12-22
 > **Locked Core Decisions**:
-> - **Versioning & Reuse Strategy**: **Legacy `v1` stays frozen untouched** (`v1.0-baseline` tag; zero backwards-compatibility burden for legacy Pega `Financial_1`). All standalone product capabilities build cleanly under **`/v2/...` APIs** and a clean **`fin_v2`** Postgres schema, **inheriting/reusing** existing core Python logic (`src/fin/`, `src/policifer/`) and retrofitting only where needed.
+> - **Versioning & Reuse Strategy**: **Legacy `v1` stays frozen untouched** (`v1.0-baseline` tag; zero backwards-compatibility burden for legacy Pega `Financial_1`). All standalone product capabilities build cleanly under **`/fdi-core/...` APIs** and a clean **`fdi_core`** Postgres schema, **inheriting/reusing** existing core Python logic (`src/fin/`, `src/policifer/`) and retrofitting only where needed.
 > - **4 Standardized Enterprise Roles**: **`Financial Specialist`** (1st-line analyst), **`Admin`** (Maker / configurator), **`Credit Risk Officer`** (2nd-line Checker / approver — mandatory 4-eyes SoD), **`Auditor`** (read-only oversight & compliance export).
 > - **Workflow & Approval Engine**: **Temporal** *(MIT; single-container on Docker Postgres 16 in MVP-1 → managed RDS Postgres in Pilot/Prod; pluggable `ApprovalWorkflowPort` for Flowable/Operaton BPMN 2.0)*.
 > - **Unified Calculation & Policy Decision Engine**: **Apache KIE DMN 1.5 (FEEL `BigDecimal`)** *(Apache-2.0; single visual, standards-based, non-Python engine for **both** neutral formulas and bank policy rules, paired with embeddable `@kie-tools/dmn-editor`)*; **`C-01..C-14`** remain locked double-entry integrity invariants.
@@ -16,7 +16,7 @@
 ## 1. Visual Architecture Diagram (Component Reuse & Layer Map)
 
 - **Green** = **Existing Policifer asset reused as-is**
-- **Amber** = **Existing Policifer logic inherited & retrofitted into `/v2` + `fin_v2`**
+- **Amber** = **Existing Policifer logic inherited & retrofitted into `/fdi-core` + `fdi_core`**
 - **Blue** = **New 100% OSI-permissive open-source component**
 
 ```mermaid
@@ -35,15 +35,15 @@ flowchart TD
         DOC["Endpoint 1: PARSER - Docling + RapidOCR (Modal HTTPS in MVP-1 / Bank VPC or BYOC in Launch)"]
         TEX["Retrofitted table_extractor.py (Docling AST + Cell BBoxes + Injection Checks + openpyxl/defusedxml)"]
         VLLM["Endpoint 2 & 3: LLM (Mistral-Small-3.2-24B) & VLM (Qwen2.5-VL-7B/32B Apache-2.0) via HTTPS"]
-        PROMPTREG["Immutable Prompt Registry (fin_v2.prompt_registry + Optional Masked Langfuse MIT)"]
+        PROMPTREG["Immutable Prompt Registry (fdi_core.prompt_registry + Optional Masked Langfuse MIT)"]
         LLMGW["Retrofitted LLMGateway (Dynamic Prompts + Locked JSON Schema + xgrammar + Cold-Start Pause/Retry)"]
         BGE["Endpoint 4: EMBEDDING - BAAI/bge-m3 (MIT, 1024-d via HTTPS - Modal in MVP-1 / VPC in Launch)"]
         EMBGW["Retrofitted EmbeddingGateway (Configurable HTTPS Client Replacing Modal RPC)"]
-        POLRAG["Retrofitted Policy RAG (Onboarded Fresh into fin_v2 via Docling + BGE-M3)"]
+        POLRAG["Retrofitted Policy RAG (Onboarded Fresh into fdi_core via Docling + BGE-M3)"]
     end
 
     subgraph L3["Layer 3: Deterministic Core Engine, Unified DMN and Approvals"]
-        FINAPI["Clean /v2 FastAPI Service (OpenAPI 3.1, Idempotency Keys, RFC 9457, CloudEvents Outbox)"]
+        FINAPI["clean `/fdi-core` FastAPI Service (OpenAPI 3.1, Idempotency Keys, RFC 9457, CloudEvents Outbox)"]
         AGG["Retrofitted CaseAggregator (Carry-Over, 3-Step Precedence, Row Remap, Conflict Cards)"]
         CHK["Locked Double-Entry Integrity Checks (checks.py C-01..C-14)"]
         REG["Retrofitted CanonicalFieldRegistry (Dynamic Synonym Lexicon + Multi-Language Revisions)"]
@@ -53,7 +53,7 @@ flowchart TD
     end
 
     subgraph L4["Layer 4: Data Sovereignty, Storage, Secrets and Observability"]
-        PG["PostgreSQL 16 + pgvector (Clean fin_v2 Schema, Alembic, Non-Owner Role + FORCE RLS + SET LOCAL)"]
+        PG["PostgreSQL 16 + pgvector (Clean fdi_core Schema, Alembic, Non-Owner Role + FORCE RLS + SET LOCAL)"]
         WORM["Append-Only WORM Tables (5-W Hash-Chained Audit Log + Frozen Verified Snapshots)"]
         OBJ["S3-Compatible Object Storage (Per-Tenant Bucket/Prefix + SSE-KMS/BYOK + Object Lock)"]
         KMS["Secrets and KMS (MVP-1: AWS Secrets Manager / Launch: Per-Tenant CMK & OpenBao MPL-2.0)"]
@@ -124,11 +124,11 @@ sequenceDiagram
     actor Admin as Admin (Maker)
     actor CRO as Credit Risk Officer (Checker)
     participant Auth as Keycloak + OPA
-    participant API as /v2 FastAPI Service
+    participant API as `/fdi-core` FastAPI Service
     participant WF as Temporal Workflow Engine
     participant AI as Configurable HTTPS AI Plane (Docling, LLM, VLM, BGE-M3)
     participant Core as Aggregator + C-01..C-14 + Apache KIE DMN 1.5
-    participant DB as Postgres 16 fin_v2 (FORCE RLS + WORM)
+    participant DB as Postgres 16 fdi_core (FORCE RLS + WORM)
 
     Note over Spec,DB: Track A — Multi-Year Case Analysis and Verified Snapshot
     Spec->>Auth: Authenticate via Tenant Keycloak Realm (OIDC/SAML)
@@ -164,22 +164,22 @@ sequenceDiagram
 
 | Capability | Locked Choice | License | Role & Rationale |
 | :--- | :--- | :--- | :--- |
-| **API & Python Stack** *(LOCKED)* | **FastAPI + Pydantic v2 + Python 3.12 + Alembic + pure Python libraries** (`psycopg3`, `httpx`, `openpyxl`, `defusedxml`, `jsonschema`, `PyYAML`) | MIT / BSD | Clean `/v2` APIs inheriting/retrofitting `src/fin/` business logic; deliberately avoids Django, LangChain, and LlamaIndex to minimize CVE surface and keep auditing deterministic. |
+| **API & Python Stack** *(LOCKED)* | **FastAPI + Pydantic v2 + Python 3.12 + Alembic + pure Python libraries** (`psycopg3`, `httpx`, `openpyxl`, `defusedxml`, `jsonschema`, `PyYAML`) | MIT / BSD | Clean `/fdi-core` APIs inheriting/retrofitting `src/fin/` business logic; deliberately avoids Django, LangChain, and LlamaIndex to minimize CVE surface and keep auditing deterministic. |
 | **Workflow & Approval Engine** *(LOCKED)* | **Temporal** *(single-container on Docker Postgres 16 in MVP-1 → managed RDS/clustered Temporal in Launch; dedicated Namespace per tenant)* | **MIT** | Native Python SDK for durable ingestion, cold-start timers, retries, and Phase 2 bulk fan-out; handles 4-eyes approval flows via Signals + Postgres Inbox behind `ApprovalWorkflowPort` *(swappable to Flowable/Operaton BPMN 2.0)*. |
 | **Unified Calculation & Policy Engine** *(LOCKED — Point #7)* | **Apache KIE DMN 1.5 (FEEL `BigDecimal`)** *(lightweight JVM REST service hot-reloading `.dmn` XML from Postgres + embeddable `@kie-tools/dmn-editor`)* + **Locked `checks.py` (`C-01..C-14`)** | **Apache-2.0** | **Single visual, OMG-standard, non-Python engine** for **100% of formulas AND policy rules**—eliminates bespoke Python math-parser validation risk, gives Credit Risk Officers visual DRD auditability, native `BigDecimal` math, and 100% DORA exit portability (`.dmn` XML runs on any compliant engine). |
 | **Document Parsing & OCR** *(LOCKED — Point #2)* | **Configurable HTTPS Endpoint (`PARSER`)**: **Docling + RapidOCR** (reusing existing Modal deployment in MVP-1 → bank VPC/BYOC container in Launch) + local `openpyxl`/`defusedxml` (+ ClamAV in Launch) | **MIT** / **Apache-2.0** | Keeps heavy 2–4 GB RAM PDF parsing completely off the `t4g.medium` control plane; 5–10× faster GPU parsing; extracts tables + cell bounding boxes + hidden-text injection checks behind `DocumentParserPort`. |
 | **Configurable LLM & VLM** *(LOCKED — Point #2)* | **Admin-Studio-configured OpenAI-compatible HTTPS Endpoints + Thin Python Invoker**: **LLM** (`Mistral-Small-3.2-24B`, vLLM + `xgrammar`) & **VLM** (**`Qwen2.5-VL-7B` or `32B` strictly pinned to Apache-2.0 sizes**) — Modal in MVP-1 → EU AWS VPC PrivateLink / Bank BYOC in Launch | **Apache-2.0** | Zero `modal` SDK inside core AWS containers; single thin HTTPS adapter reads `(endpoint_url, vaulted_key, model_id, compute_tier)` from Admin Studio; non-Apache Qwen sizes explicitly prohibited. |
 | **Self-Hosted Embeddings** *(LOCKED — Point #2)* | **Configurable HTTPS Endpoint (`EMBEDDING`)**: **`BAAI/bge-m3`** (`1024-d`, OpenAI-compatible `/v1/embeddings` on Modal in MVP-1 → EU VPC/BYOC in Launch) | **MIT** | Exact `1024-d` multilingual embeddings; eliminates `jina-embeddings-v3` (`CC-BY-NC-4.0`) license trap and `trust_remote_code=True` RCE risk; resolves prior EC2 RAM conflict. |
-| **Prompt Registry & Eval** | **PostgreSQL `fin_v2.prompt_registry`** + optional self-hosted **Langfuse v3** *(masked/metadata-only or omitted in bank deployments)* | **PostgreSQL** / **MIT** | Decouples all 12 prompts from container rebuilds; separates Synonym Lexicon updates from prompt edits; mandatory Golden-Filing eval + Credit Risk Officer promotion. |
-| **Database, Storage, Identity & KMS** | **PostgreSQL 16 + `pgvector`** (`fin_v2`, `FORCE RLS`), **S3-API** (AWS S3 / SeaweedFS / Ceph + Object Lock), **Keycloak + OPA**, **AWS Secrets Manager / OpenBao (MPL-2.0)** | OSI-Permissive | Avoids AGPL-3.0 (MinIO), non-OSI (Camunda 8), and BSL (HashiCorp Vault) license traps. |
-| **Standalone UI** | **React 19 + TypeScript + PDF.js + TanStack Table + `@kie-tools/dmn-editor`** | **MIT** / **Apache-2.0** | Turnkey **FDI Studio** + embeddable Web Components SDK; auto-typed from `contracts/openapi-v2.yaml`. |
+| **Prompt Registry & Eval** | **PostgreSQL `fdi_core.prompt_registry`** + optional self-hosted **Langfuse v3** *(masked/metadata-only or omitted in bank deployments)* | **PostgreSQL** / **MIT** | Decouples all 12 prompts from container rebuilds; separates Synonym Lexicon updates from prompt edits; mandatory Golden-Filing eval + Credit Risk Officer promotion. |
+| **Database, Storage, Identity & KMS** | **PostgreSQL 16 + `pgvector`** (`fdi_core`, `FORCE RLS`), **S3-API** (AWS S3 / SeaweedFS / Ceph + Object Lock), **Keycloak + OPA**, **AWS Secrets Manager / OpenBao (MPL-2.0)** | OSI-Permissive | Avoids AGPL-3.0 (MinIO), non-OSI (Camunda 8), and BSL (HashiCorp Vault) license traps. |
+| **Standalone UI** | **React 19 + TypeScript + PDF.js + TanStack Table + `@kie-tools/dmn-editor`** | **MIT** / **Apache-2.0** | Turnkey **FDI Studio** + embeddable Web Components SDK; auto-typed from `contracts/openapi-fdi-core.yaml`. |
 
 ---
 
 ## 3B. Prompt Versioning, Synonym Isolation & Human-in-the-Loop Governance
 
 1. **Dynamic Synonym Lexicon vs. Prompt Reasoning**: Missed figures caused by regional accounting labels are fixed via Financial Specialist Row Remap → Credit Risk Officer promotion into `CanonicalFieldRegistry` (injected as `{{synonyms}}` / `{{canonical_fields}}`), without touching prompt text or redeploying code.
-2. **Immutable DB Prompt Registry (`fin_v2.prompt_registry`)**: All 12 prompts move out of hardcoded disk reads into versioned, signed DB rows (`prompt_key`, `version`, `sha256`, `template_text`, `scope`, `status`), resolved dynamically by `LLMGateway` (Git files kept only as fail-safe fallback). Every `mapping_runs` row and Verified Snapshot pins `prompt_version + prompt_sha256 + model_version`.
+2. **Immutable DB Prompt Registry (`fdi_core.prompt_registry`)**: All 12 prompts move out of hardcoded disk reads into versioned, signed DB rows (`prompt_key`, `version`, `sha256`, `template_text`, `scope`, `status`), resolved dynamically by `LLMGateway` (Git files kept only as fail-safe fallback). Every `mapping_runs` row and Verified Snapshot pins `prompt_version + prompt_sha256 + model_version`.
 3. **Hard API Contract Isolation & 3-Tier Inheritance**: Output JSON schemas (`response_format`, `xgrammar`, `jsonschema`) stay **code-locked**; prompts compose dynamically (*Locked Platform Safety Header* → *Country/GAAP Pack* → *Optional Tenant Appendix*).
 4. **Mandatory 4-Eyes Promotion & Rollback**: `DRAFT` → Automated Linter + Golden-Filing Regression Eval + LLM Red-Team Check → **Credit Risk Officer Approval** (`OPA` enforces `actor_id != maker_id`) → `ACTIVE` (zero redeploy + 1-click rollback).
 
@@ -226,29 +226,29 @@ Whenever Standalone FDI is deployed for a new tenant (bank), the Admin completes
 
 | Tab | Configuration Domain | Exact Portal Fields Captured | Automated Background Provisioning & Verification |
 | :--- | :--- | :--- | :--- |
-| **Tab 1** | **Tenant Identity, Slug & SSO** *(Mandatory)* | **Unique immutable `tenant_slug`** *(lowercase alphanumeric/hyphens, e.g., `acme-bank-nl` — seeds all isolation walls)*, Legal Entity Name, Primary Country/Jurisdiction, IdP Protocol (`OIDC` / `SAML 2.0`), IdP Issuer/Metadata URL, Client ID & Vaulted Client Secret Ref, Role Claim Mappings (`Financial Specialist`, `Admin`, `Credit Risk Officer`, `Auditor`), 4-Eyes SoD Toggle (`ON` default), `data_residency_mode` (`SYNTHETIC_MVP` \| `EU_VPC_ONLY` \| `BYOC`). | Auto-provisions dedicated **Keycloak Realm (`<tenant_slug>`)**, dedicated **Temporal Namespace (`fdi-<tenant_slug>`)**, and Postgres `fin_v2.tenants` record + `FORCE RLS` context. |
+| **Tab 1** | **Tenant Identity, Slug & SSO** *(Mandatory)* | **Unique immutable `tenant_slug`** *(lowercase alphanumeric/hyphens, e.g., `acme-bank-nl` — seeds all isolation walls)*, Legal Entity Name, Primary Country/Jurisdiction, IdP Protocol (`OIDC` / `SAML 2.0`), IdP Issuer/Metadata URL, Client ID & Vaulted Client Secret Ref, Role Claim Mappings (`Financial Specialist`, `Admin`, `Credit Risk Officer`, `Auditor`), 4-Eyes SoD Toggle (`ON` default), `data_residency_mode` (`SYNTHETIC_MVP` \| `EU_VPC_ONLY` \| `BYOC`). | Auto-provisions dedicated **Keycloak Realm (`<tenant_slug>`)**, dedicated **Temporal Namespace (`fdi-<tenant_slug>`)**, and Postgres `fdi_core.tenants` record + `FORCE RLS` context. |
 | **Tab 2** | **Document Storage Repository (`StoragePort`)** *(Mandatory)* | Provision Mode (`Auto-Create via Bootstrap` \| `Connect Existing Bucket`), Provider (`AWS S3` \| `S3-Compatible` \| `Azure Blob`), `repository_name` (bucket), `region`, optional `endpoint_url`, `base_prefix` (defaults to `<tenant_slug>/`), SSE-KMS Key ARN / BYOK Ref, Object Lock Retention Mode, Vaulted `credential_ref` / IAM Role ARN. | Creates or binds tenant bucket/prefix, verifies SSE-KMS + Object Lock settings, runs write/read/delete `test_connection()` probe. |
 | **Tab 3** | **4 Configurable AI & Parsing Endpoints** *(Mandatory)* | For each of the **4 roles (`PARSER` [Docling], `LLM` [Mistral-Small-3.2-24B], `VLM` [Qwen2.5-VL-7B/32B], `EMBEDDING` [BAAI/bge-m3])**: `endpoint_url`, `model_id`, `compute_tier`, `timeout_s`, `ocr_languages` (for `PARSER`), Vaulted `api_key_ref`, HMAC Signing Secret Ref. | Validates HTTPS TLS 1.3, enforces `data_residency_mode` egress check (blocks public Modal URLs for live bank tenants), verifies Apache-2.0 model allow-list, and probes `/health` / readiness. |
-| **Tab 4** | **Accounting, Schema & Integration Defaults** *(Mandatory)* | Primary Accounting Standard (`Dutch GAAP` \| `IFRS` \| Phase 2 packs), Reporting Currency (`EUR` \| `GBP`), Fiscal Year Convention, Outbound CloudEvents Webhook URL + Egress Allow-List Domains + Vaulted HMAC Signing Secret, Default Cold-Start Max Wait (`180s`). | Seeds tenant's 53 core fields (`fin_v2.canonical_fields`), built-in **`neutral-health-ifrs.dmn`**, immutable v1.0 platform prompts + Country/GAAP pack (`fin_v2.prompt_registry`). |
-| **Tab 5** | **Optional Bank Policy Bundle & RAG** *(Skip for Positive-Path Default)* | Upload Bank Policy PDFs (e.g., `Policy_v1.63.pdf` + annexes) and/or Initial `.dmn` Policy Overlay XML, Policy Version Label, Effective Date. | If uploaded: parses & chunks policy PDFs via `PARSER` (Docling) + embeds fresh into `fin_v2` via **`BAAI/bge-m3` (`1024-d`)**; routes draft Policy Overlay `.dmn` to **Credit Risk Officer** Approval Inbox. If skipped: tenant launches immediately in Neutral Health mode. |
+| **Tab 4** | **Accounting, Schema & Integration Defaults** *(Mandatory)* | Primary Accounting Standard (`Dutch GAAP` \| `IFRS` \| Phase 2 packs), Reporting Currency (`EUR` \| `GBP`), Fiscal Year Convention, Outbound CloudEvents Webhook URL + Egress Allow-List Domains + Vaulted HMAC Signing Secret, Default Cold-Start Max Wait (`180s`). | Seeds tenant's 53 core fields (`fdi_core.canonical_fields`), built-in **`neutral-health-ifrs.dmn`**, immutable v1.0 platform prompts + Country/GAAP pack (`fdi_core.prompt_registry`). |
+| **Tab 5** | **Optional Bank Policy Bundle & RAG** *(Skip for Positive-Path Default)* | Upload Bank Policy PDFs (e.g., `Policy_v1.63.pdf` + annexes) and/or Initial `.dmn` Policy Overlay XML, Policy Version Label, Effective Date. | If uploaded: parses & chunks policy PDFs via `PARSER` (Docling) + embeds fresh into `fdi_core` via **`BAAI/bge-m3` (`1024-d`)**; routes draft Policy Overlay `.dmn` to **Credit Risk Officer** Approval Inbox. If skipped: tenant launches immediately in Neutral Health mode. |
 | **Tab 6** | **Automated Go-Live Verification Gate** *(Mandatory)* | Read-only live verification checklist + **Activate Tenant** button. | Executes: (1) Cross-tenant `FORCE RLS` negative probe, (2) Storage `test_connection()`, (3) Neutral Health DMN Golden-Vector smoke test, (4) Audit WORM write test. Flips tenant `ONBOARDING → ACTIVE` only on 100% pass. |
 
 ---
 
-## 4. Existing Policifer Code Reuse & Retrofit Map (`/v2` + `fin_v2`)
+## 4. Existing Policifer Code Reuse & Retrofit Map (`/fdi-core` + `fdi_core`)
 
-Legacy `v1` (`fin.*` schema and existing 21 `fin-api` routes) remains **100% frozen at tag `v1.0-baseline`** (zero Pega backwards-compatibility burden). New `/v2` services **inherit and reuse** proven Python domain modules and retrofit only where needed:
+Legacy `v1` (`fin.*` schema and existing 21 `fin-api` routes) remains **100% frozen at tag `v1.0-baseline`** (zero Pega backwards-compatibility burden). New `/fdi-core` services **inherit and reuse** proven Python domain modules and retrofit only where needed:
 
-| Existing Module / Asset | `/v2` Reuse & Retrofit Plan |
+| Existing Module / Asset | `/fdi-core` Reuse & Retrofit Plan |
 | :--- | :--- |
-| `src/fin/api/app.py` & `schemas.py` | Keep frozen on `v1.0-baseline`; create clean `/v2` FastAPI routers with Keycloak JWT + OPA + `FORCE RLS`, OpenAPI 3.1 contract export, `Idempotency-Key`, RFC 9457 errors, and CloudEvents v1.0 outbox. |
+| `src/fin/api/app.py` & `schemas.py` | Keep frozen on `v1.0-baseline`; create clean `/fdi-core` FastAPI routers with Keycloak JWT + OPA + `FORCE RLS`, OpenAPI 3.1 contract export, `Idempotency-Key`, RFC 9457 errors, and CloudEvents v1.0 outbox. |
 | `src/fin/orchestrator/job_runner.py` | Inherit 7-step orchestration logic and wrap as idempotent **Temporal Activities** with cold-start pause/retry, carry-over check, and W3C `traceparent` propagation. |
 | `src/fin/preprocess/` & `src/fin/extraction/` | Reuse XLSX/CSV & scale/period normalization logic; retrofit PDF extraction to call configurable HTTPS **`DocumentParserPort` (Docling + RapidOCR)** returning cell bounding boxes & hidden-text injection flags. |
 | `src/fin/mapping/` *(6 modules)* | Reuse deterministic + semantic + LLM mapping logic; wire into Row-Level Remap → Synonym Lexicon 4-eyes promotion (`Admin` → `Credit Risk Officer`) and multi-language synonym packs. |
 | `src/fin/validation/checks.py` | **Reuse as-is** (`C-01..C-14` locked accounting identities); retrofit `CaseAggregator` for Carry-Over, 3-Step Precedence, Conflict Cards, 5-W Cell Override Locks, and `DecisionAndFormulaPort` → **Apache KIE DMN 1.5**. |
 | `src/fin/ratios/ratios.py` | **Retire** hardcoded Python methods; port the verified 11 derived fields + 21 universal health ratios into **`neutral-health-ifrs.dmn`** (Apache KIE DMN 1.5 FEEL `BigDecimal`). |
 | `src/fin/llm/` & `src/fin/embedding/` | Reuse & retrofit `LLMGateway` (configurable HTTPS URLs + `PromptRegistry` + locked schemas + separated transport vs. JSON-repair retries) and `EmbeddingGateway` (configurable HTTPS `BAAI/bge-m3`, removing `jina-v3` and Modal RPC). |
-| `src/policifer/` | Reuse Docling + structure-aware chunking logic to populate `fin_v2` Policy RAG fresh via `BAAI/bge-m3` (`1024-d`) during Tenant Onboarding Tab 5. |
+| `src/policifer/` | Reuse Docling + structure-aware chunking logic to populate `fdi_core` Policy RAG fresh via `BAAI/bge-m3` (`1024-d`) during Tenant Onboarding Tab 5. |
 
 ---
 
@@ -272,22 +272,22 @@ Legacy `v1` (`fin.*` schema and existing 21 `fin-api` routes) remains **100% fro
 
 ### C. Code Security Backlog (Milestone 0), Vulnerability Portal & EU AI Act Controls
 - **Milestone 0 Credential Hygiene**: Rotate live credentials (`DATABASE_URL` Postgres password, `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `HF_TOKEN`, any `secrets/` OAuth keys, Modal/LLM tokens); add strict `.gitignore` + `.gitleaks.toml` + GitHub Actions secret scan; clean local `master` / `github-backup/policifer`. *(GitHub `origin/main` verified clean.)*
-- **Eliminate Legacy Code Findings `F-02`–`F-09` in `/v2`**: Enforce `tenant_slug` + `FORCE RLS` on every route (zero IDOR), remove caller-supplied S3 keys, sanitize filenames, vault all webhook/provider secrets, drop `jina-v3` + `trust_remote_code=True`, gate destructive admin endpoints behind 4-eyes approval, remove `CORS *`.
-- **Admin Portal Vulnerability & SBOM Monitor (`/v2/admin/security/vulnerabilities`, `/v2/admin/security/sbom`)**: Visible to `Admin` and `Auditor`; backed by Syft CycloneDX SBOM + AI-BOM and OWASP Dependency-Track / scheduled Trivy + OSV-Scanner; live `Critical/High/Medium/Low` alerts, SLA countdowns (Critical 7d / High 30d / Medium 90d), VEX triage, and 1-click CRA/DORA audit export.
+- **Eliminate Legacy Code Findings `F-02`–`F-09` in `/fdi-core`**: Enforce `tenant_slug` + `FORCE RLS` on every route (zero IDOR), remove caller-supplied S3 keys, sanitize filenames, vault all webhook/provider secrets, drop `jina-v3` + `trust_remote_code=True`, gate destructive admin endpoints behind 4-eyes approval, remove `CORS *`.
+- **Admin Portal Vulnerability & SBOM Monitor (`/fdi-core/admin/security/vulnerabilities`, `/fdi-core/admin/security/sbom`)**: Visible to `Admin` and `Auditor`; backed by Syft CycloneDX SBOM + AI-BOM and OWASP Dependency-Track / scheduled Trivy + OSV-Scanner; live `Critical/High/Medium/Low` alerts, SLA countdowns (Critical 7d / High 30d / Medium 90d), VEX triage, and 1-click CRA/DORA audit export.
 - **Compliance & EU AI Act**: OWASP ASVS 5.0 L2/L3; DORA, EU CRA, EBA/GL/2019/04 & 2020/06, BCBS 239, UK PRA SS1/23 & PS21/3, GDPR/UK GDPR; written Art. 6(3) non-high-risk record + Art. 49(2) registration + Art. 4 literacy + Art. 50 AI-narrative labeling + narrative guardrail linter blocking evaluative creditworthiness verdicts.
 
 ---
 
-## 6. Target `fin_v2` Data Model, Integration Contracts & Enterprise Readiness Matrix *(Points #3–#10)*
+## 6. Target `fdi_core` Data Model, Integration Contracts & Enterprise Readiness Matrix *(Points #3–#10)*
 
-### A. Clean `fin_v2` Entity Backbone (Alembic-Managed — Pending Line-by-Line Schema Sign-Off)
-All new standalone tables live in a clean **`fin_v2`** Postgres schema with `tenant_id` + **`FORCE ROW LEVEL SECURITY`** from migration `0001`:
+### A. Clean `fdi_core` Entity Backbone (Alembic-Managed — Pending Line-by-Line Schema Sign-Off)
+All new standalone tables live in a clean **`fdi_core`** Postgres schema with `tenant_id` + **`FORCE ROW LEVEL SECURITY`** from migration `0001`:
 - **6-Level Core Domain Chain**: `tenants` (`tenant_slug`, `data_residency_mode`) → `counterparties` (`entity_type = CORPORATE`, registration ID, sector) → `cases` (pinned `policy_pack_version`) → `documents` (Categories 1–5, trust tier, assurance type) → `financial_periods` + `scenario` (`ACTUAL | INTERIM | FORECAST | PRO_FORMA`) → `financial_states` (with `row_mappings`, `conflict_cards`, WORM hash-chained `override_audit_log`) → `verified_snapshots` (SHA-256 sealed, auto-carries over into next review cycle).
 - **Governance, Config & Integration Tables**: `dmn_models` (Neutral Health DMN + Policy Overlay DMN XML + SHA-256), `policy_packs` & `policy_rag_chunks` (`vector(1024)` + `embedding_model_version`, populated fresh via `BAAI/bge-m3` during Onboarding Tab 5), `prompt_registry`, `prompt_eval_runs`, `approval_requests`, `ai_provider_configs` (4 roles: `PARSER | LLM | VLM | EMBEDDING`), `storage_repository_configs`, `idempotency_keys`, `outbox_events` (CloudEvents v1.0), `case_missing_docs`, `kpi_events`.
 
 ### B. 5-Pillar Integration Contracts *(Point #6)*
-1. **OpenAPI 3.1 Contract-First**: Auto-exported from FastAPI + Pydantic v2 to `contracts/openapi-v2.yaml`, generating TypeScript clients for FDI Studio & SDK; CI fails on breaking diffs (`oasdiff`).
-2. **Idempotency Keys**: Mandatory `Idempotency-Key` header (UUID, 24h per-tenant TTL in `fin_v2.idempotency_keys`) on `POST /v2/jobs`, `/cases`, `/snapshots/freeze`, and `/approvals/{id}/decide`.
+1. **OpenAPI 3.1 Contract-First**: Auto-exported from FastAPI + Pydantic v2 to `contracts/openapi-fdi-core.yaml`, generating TypeScript clients for FDI Studio & SDK; CI fails on breaking diffs (`oasdiff`).
+2. **Idempotency Keys**: Mandatory `Idempotency-Key` header (UUID, 24h per-tenant TTL in `fdi_core.idempotency_keys`) on `POST /fdi-core/jobs`, `/cases`, `/snapshots/freeze`, and `/approvals/{id}/decide`.
 3. **CloudEvents v1.0 Outbound Envelopes**: Standardized signed envelopes (`fdi.job.completed`, `fdi.job.warming_up`, `fdi.snapshot.frozen`, `fdi.approval.decided`, `fdi.cve.detected`) via transactional outbox + Temporal retries (webhooks in MVP-1 → Kafka/EventBridge adapter in Launch).
 4. **RFC 9457 Problem Details Errors**: Uniform `application/problem+json` (`error_code`, `correlation_id`, `Retry-After` on `503`).
 5. **Contract Tests & Deprecation**: Automated `oasdiff`/schema checks on every PR; minimum 6-month `Deprecation`/`Sunset` window before retiring any major API version at Launch.
@@ -298,7 +298,7 @@ All new standalone tables live in a clean **`fin_v2`** Postgres schema with `ten
 | :--- | :--- | :--- |
 | **NFRs & DORA Resilience (#4)** | `RPO <= 24h` (nightly encrypted `pg_dump` to S3), `RTO <= 4h`, demo-hours uptime (auto-stop), UI `< 500ms` p95, warm 30p PDF `< 90s`, **1 verified restore drill** before Demo Gate. | **`RPO <= 5 min`** (RDS PITR + WAL), **`RTO <= 1h`** (Multi-AZ), **`99.5%` Pilot / `99.9%` Prod**, `>= 10` concurrent filings/tenant, **quarterly automated restore + WORM hash check**. |
 | **Multi-Tenancy (#5)** | Unique `tenant_slug` → dedicated Keycloak Realm, dedicated Temporal Namespace, shared Postgres 16 + `FORCE RLS` + non-owner app role, per-tenant S3 prefix + shared KMS. | Same + **per-tenant AWS KMS CMK / BYOK** + optional dedicated single-tenant DB or full Bank BYOC cluster. |
-| **Ops, IaC & Release (#8)** | **Terraform** (AWS VPC, EC2, S3, KMS, IAM, Budgets) + **GitHub Actions** (`DEV → Staging`), **Alembic** `fin_v2` migrations, **W3C `traceparent` / `X-Correlation-ID`** across all hops, core operational runbooks (`docs/runbooks/`). | Full **`DEV → Staging/UAT → PROD`** gated promotion + Helm charts for K8s/BYOC + enforced GitHub branch protection on `main` + signed Cosign container provenance. |
+| **Ops, IaC & Release (#8)** | **Terraform** (AWS VPC, EC2, S3, KMS, IAM, Budgets) + **GitHub Actions** (`DEV → Staging`), **Alembic** `fdi_core` migrations, **W3C `traceparent` / `X-Correlation-ID`** across all hops, core operational runbooks (`docs/runbooks/`). | Full **`DEV → Staging/UAT → PROD`** gated promotion + Helm charts for K8s/BYOC + enforced GitHub branch protection on `main` + signed Cosign container provenance. |
 | **Tiered Test Strategy (#10)** | **Minor Changes / PRs (Fast Unit Gate)**: `pytest` (`C-01..C-14`, domain units), **Apache KIE DMN unit & Golden-Vector tests**, `oasdiff` contract diff, `gitleaks`/Semgrep, **ARM64 (`linux/arm64`) Docker build check**. | **Major Changes / Releases (Full Regression Gate)**: Golden Filing E2E regression, **Temporal workflow replay tests**, cross-tenant `FORCE RLS` tests, **load/stress tests (`k6`/`Locust`)**, and Garak/PyRIT LLM red-teaming. |
 
 ---
@@ -310,7 +310,7 @@ All new standalone tables live in a clean **`fin_v2`** Postgres schema with `ten
 ```mermaid
 flowchart LR
     M0["M0: Security Hygiene and Foundation (Rotate Keys, .gitignore + gitleaks CI, Terraform AWS VPC/EC2/Budgets, Temporal, Keycloak/OPA, KIE DMN)"]
-    M1["M1: fin_v2 Alembic Schema and Core Engines (FORCE RLS, Configurable 4-Endpoint AI Plane, Neutral Health DMN + Policy DMN, Prompt Registry, Carry-Over, Remap, 5-W Audit)"]
+    M1["M1: fdi_core Alembic Schema and Core Engines (FORCE RLS, Configurable 4-Endpoint AI Plane, Neutral Health DMN + Policy DMN, Prompt Registry, Carry-Over, Remap, 5-W Audit)"]
     M2["M2: Governance, Onboarding and Audit Exit (6-Tab Onboarding Wizard, 4-Role RBAC, Temporal 4-Eyes Inbox, Verified Snapshot + S3 Object Lock, CloudEvents, KPIs)"]
     M3["M3: FDI Studio UI and Bank Pilot Gate (React Workbench + PDF.js BBoxes + DMN Editor, Public + Synthetic Golden Pack, EU VPC vLLM Parity, Restore Drill, SBOM/Trivy)"]
     M4["M4: Phase 2 Market Expansion (Live SBR/XBRL, PSD2, Accounting/Registry/Bank ERP Connectors, Multi-PDF DMN Compiler, Bulk Portfolio Screening)"]
@@ -326,7 +326,7 @@ flowchart LR
 
 ### B. AWS Ultra-Lean MVP-1 Deployment Profile (`<= €25/month`, Swappable to Enterprise Scale)
 - **Ultra-Lean MVP-1 Control-Plane Host (`t4g.medium` — 2 vCPU ARM64, 4 GB RAM + 4 GB EBS Swap Safety Net)**:
-  - Runs **only** the deterministic control plane: Temporal (~600 MB) + Apache KIE DMN JVM (`-Xmx512m`, ~700 MB RSS) + `/v2` FastAPI & workers (~400 MB) + Docker Postgres 16/`pgvector` (~400 MB) + Keycloak/OPA/Caddy (~600 MB) = **~2.7 GB active RAM** (clean headroom, zero OOMs).
+  - Runs **only** the deterministic control plane: Temporal (~600 MB) + Apache KIE DMN JVM (`-Xmx512m`, ~700 MB RSS) + `/fdi-core` FastAPI & workers (~400 MB) + Docker Postgres 16/`pgvector` (~400 MB) + Keycloak/OPA/Caddy (~600 MB) = **~2.7 GB active RAM** (clean headroom, zero OOMs).
   - **Staying Strictly `<= €25/month` in AWS (`eu-central-1` Frankfurt)**:
     - Run **PostgreSQL 16 + `pgvector` inside Docker on EC2** with nightly encrypted `pg_dump` backups to S3 (promoted to managed RDS PITR for Pilot/Prod).
     - Schedule **auto-stop overnight / start on-demand before demos** (~10–12 hrs/day active = **~€11–14/month**; 30 GB gp3 EBS + S3 + Secrets Manager = **~€4–5/month**).
@@ -336,11 +336,11 @@ flowchart LR
   - **AWS Budgets** (provisioned via Terraform) capped at **$27 USD (~€25/month)** routing via **Amazon SNS** at **50% (€12.50 actual)**, **80% (€20.00 actual & forecasted)**, and **100% (€25.00 actual & forecasted)**—plus optional 100% auto-stop Budget Action, free **AWS Cost Anomaly Detection**, **85% Free Tier alerts**, and mandatory cost tags (`Project=FDI`, `Env=mvp1`, `Owner`).
   - **Modal Native Cap *(MVP-1 Only, Not Core Product)***: Configure Modal's built-in **Spend Limit** and **Environment Budget** directly in Modal's *Usage & Billing* dashboard—zero custom billing watchdog in core code.
 - **4-Endpoint On-Demand Warmup & 7 Cold-Start Controls**:
-  - **Strictly On-Demand Manual Warmup (Never Scheduled)**: `POST /v2/admin/ai-endpoints/warmup` (`202 Accepted` async) + `GET /v2/admin/ai-endpoints/status` (`COLD | WARMING | READY`) wakes all **4 endpoints (`PARSER`, `LLM`, `VLM`, `EMBEDDING`) in parallel** right before a demo.
-  - **7 Built-In Cold-Start Controls**: (1) `'WARMING_UP'` status + live heartbeats in `fin_v2.jobs`, (2) single-flight warmup lock per endpoint ID (prevents thundering herd), (3) strict split between transport/cold-start retries (Temporal non-blocking pause) and JSON-repair retries inside `LLMGateway`, (4) explicit `503 + Retry-After` on synchronous UI calls (zero silent degraded fallbacks), (5) async `202` warmup endpoint (no gateway timeouts), (6) parallel warmup + cold-start retry attached to **every** AI/parser Temporal activity (idempotent against mid-pipeline scale-down), and (7) bounded max wait (`180s` configurable → clean `AI_ENDPOINT_UNAVAILABLE` RFC 9457 error).
+  - **Strictly On-Demand Manual Warmup (Never Scheduled)**: `POST /fdi-core/admin/ai-endpoints/warmup` (`202 Accepted` async) + `GET /fdi-core/admin/ai-endpoints/status` (`COLD | WARMING | READY`) wakes all **4 endpoints (`PARSER`, `LLM`, `VLM`, `EMBEDDING`) in parallel** right before a demo.
+  - **7 Built-In Cold-Start Controls**: (1) `'WARMING_UP'` status + live heartbeats in `fdi_core.jobs`, (2) single-flight warmup lock per endpoint ID (prevents thundering herd), (3) strict split between transport/cold-start retries (Temporal non-blocking pause) and JSON-repair retries inside `LLMGateway`, (4) explicit `503 + Retry-After` on synchronous UI calls (zero silent degraded fallbacks), (5) async `202` warmup endpoint (no gateway timeouts), (6) parallel warmup + cold-start retry attached to **every** AI/parser Temporal activity (idempotent against mid-pipeline scale-down), and (7) bounded max wait (`180s` configurable → clean `AI_ENDPOINT_UNAVAILABLE` RFC 9457 error).
 
 ---
 
 ## 8. Next Step
 1. **Milestone 0 (Active Now)**: Rotate exposed local credentials, enforce `.gitignore` + `gitleaks` CI secret gate, scrub local `master`/backup copies, and stand up the Terraform AWS foundation.
-2. **Pre-Coding Sign-Off**: Line-by-line review and approval of the **`fin_v2` ER Data Model (Alembic `0001`)** and **`contracts/openapi-v2.yaml` DTO contracts** before writing Milestone 1 application code.
+2. **Pre-Coding Sign-Off**: Line-by-line review and approval of the **`fdi_core` ER Data Model (Alembic `0001`)** and **`contracts/openapi-fdi-core.yaml` DTO contracts** before writing Milestone 1 application code.

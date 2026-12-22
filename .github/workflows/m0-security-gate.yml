@@ -2,9 +2,9 @@ name: Milestone 0 Security & Secret Gate
 
 on:
   push:
-    branches: ["main", "v2/**"]
+    branches: ["main", "fdi-core/**"]
   pull_request:
-    branches: ["main", "v2/**"]
+    branches: ["main", "fdi-core/**"]
 
 permissions:
   contents: read
@@ -37,14 +37,14 @@ jobs:
           fi
           echo "OK: Zero forbidden secret/key files tracked in Git."
 
-      - name: Enforce License & Model Safety Guardrails (v2 code)
+      - name: Enforce License & Model Safety Guardrails (fdi_core code)
         shell: bash
         run: |
           set -euo pipefail
-          if [ -d "src/fin_v2" ]; then
-            BAD=$(grep -rnE 'trust_remote_code\s*=\s*True|jina-embeddings-v3|Qwen2\.5-VL-(3B|72B)' src/fin_v2 || true)
+          if [ -d "src/fdi_core" ]; then
+            BAD=$(grep -rnE 'trust_remote_code\s*=\s*True|jina-embeddings-v3|Qwen2\.5-VL-(3B|72B)' src/fdi_core || true)
             if [ -n "$BAD" ]; then
-              echo "::error::Prohibited license or unsafe model loader detected in src/fin_v2:"
+              echo "::error::Prohibited license or unsafe model loader detected in src/fdi_core:"
               echo "$BAD"
               exit 1
             fi

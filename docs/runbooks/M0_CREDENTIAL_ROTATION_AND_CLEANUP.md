@@ -1,7 +1,7 @@
 # Milestone 0 Runbook — Credential Rotation, Local Hygiene & Repo Hardening
 
-> **Scope**: First mandatory security gate before building `fin_v2` / `/v2` services.
-> **Verified Baseline**: GitHub `origin/main` and `origin/v2/development` (`aef58d8`) are **verified clean** (zero `.env`, zero `secrets/`, zero hardcoded DB passwords). Exposure is strictly local (`master` branch in OneDrive workspace + `github-backup/policifer`).
+> **Scope**: First mandatory security gate before building `fdi_core` / `/fdi-core` services.
+> **Verified Baseline**: GitHub `origin/main` and `origin/fdi-core/development` (`aef58d8`) are **verified clean** (zero `.env`, zero `secrets/`, zero hardcoded DB passwords). Exposure is strictly local (`master` branch in OneDrive workspace + `github-backup/policifer`).
 
 ---
 
@@ -11,7 +11,7 @@ Rotate every credential below **in its provider console**, then store the new va
 
 | # | Credential / File Identified Locally | Where Found Locally | Rotation Action Required |
 |---|---|---|---|
-| **1** | **`DATABASE_URL`** *(PostgreSQL password)* | Local `.env`, `secrets/ec2_db_url.txt`, old local `master` (`367624f`), `github-backup/policifer` | Change DB user password in PostgreSQL (and create a separate non-owner runtime app role for `fin_v2` with `FORCE RLS`). |
+| **1** | **`DATABASE_URL`** *(PostgreSQL password)* | Local `.env`, `secrets/ec2_db_url.txt`, old local `master` (`367624f`), `github-backup/policifer` | Change DB user password in PostgreSQL (and create a separate non-owner runtime app role for `fdi_core` with `FORCE RLS`). |
 | **2** | **`AWS_ACCESS_KEY_ID` & `AWS_SECRET_ACCESS_KEY`** | Local `.env` | In AWS IAM Console: create a new least-privilege IAM key (or switch EC2 to an IAM Instance Profile), update local `.env` / Modal secrets, and **deactivate + delete** the old key. |
 | **3** | **`HF_TOKEN`** *(Hugging Face Access Token)* | Local `.env` | In Hugging Face Settings → Access Tokens: revoke the old token and issue a read-only token if needed. |
 | **4** | **GCP Service Account JSON (`secrets/policifer-7efb48c1f055.json`)** | Local `secrets/` directory | In Google Cloud Console → IAM → Service Accounts: disable & delete key `7efb48c1f055` and generate a replacement only if Google Drive integration is still needed. |
