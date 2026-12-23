@@ -1,0 +1,15 @@
+# Local development Caddyfile (mirrors AWS public-edge boundary)
+# Keycloak /admin and Temporal UI are intentionally NOT exposed here.
+
+:8443 {
+    tls internal
+    handle /fdi-core/v1/* {
+        reverse_proxy host.docker.internal:8000
+    }
+    handle /fdi-platform/v1/* {
+        reverse_proxy host.docker.internal:8000
+    }
+    handle {
+        respond "Not Found" 404
+    }
+}

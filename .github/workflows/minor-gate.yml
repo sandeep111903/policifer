@@ -1,0 +1,59 @@
+name: Sprint Minor Gate (Unit, OPA, Terraform, ARM64)
+
+on:
+  push:
+    branches: ["fdi-core/**"]
+  pull_request:
+    branches: ["main", "fdi-core/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  opa-policy-tests:
+    name: OPA RBAC & SoD Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+      - name: Run OPA Rego unit tests
+        run: opa test infra/local/opa -v
+
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+      - name: Check Terraform format
+        run: terraform fmt -check -recursive infra/terraform
+      - name: Validate bootstrap stack
+        working-directory: infra/terraform/bootstrap
+        run: |
+          terraform init -backend=false
+          terraform validate
+      - name: Validate mvp1 stack
+        working-directory: infra/terraform/mvp1
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  docker-compose-and-arm64-check:
+    name: Docker Compose & ARM64 Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.fdi-core.yml syntax
+        run: docker compose -f docker-compose.fdi-core.yml config --quiet
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Verify ARM64 DMN runtime base image builds
+        uses: docker/build-push-action@v6
+        with:
+          context: ./infra/dmn-service
+          platforms: linux/arm64
+          push: false

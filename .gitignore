@@ -35,3 +35,11 @@ data/
 .DS_Store
 Thumbs.db
 *.log
+
+# Terraform local state, providers & sensitive tfvars
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan

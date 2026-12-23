@@ -1,0 +1,66 @@
+package fdi.authz
+
+# Unit tests for Sprint 0 OPA RBAC, SoD, Peer-FS Approval, and Mutual Exclusivity
+
+test_admin_cannot_approve_own_dmn if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-1", "tenant_slug": "acme-nl", "roles": ["ADMIN"], "acr": "mfa", "auth_age_seconds": 60},
+        "resource": {"tenant_slug": "acme-nl", "request_type": "DMN_NEUTRAL_EDIT", "maker_actor_id": "u-1"}
+    }
+}
+
+test_mutually_exclusive_admin_and_cro_blocked if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-2", "tenant_slug": "acme-nl", "roles": ["ADMIN", "CREDIT_RISK_OFFICER"], "acr": "mfa", "auth_age_seconds": 60},
+        "resource": {"tenant_slug": "acme-nl", "request_type": "DMN_NEUTRAL_EDIT", "maker_actor_id": "u-1"}
+    }
+}
+
+test_cro_approves_dmn_with_mfa if {
+    allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-cro", "tenant_slug": "acme-nl", "roles": ["CREDIT_RISK_OFFICER"], "acr": "mfa", "auth_age_seconds": 120},
+        "resource": {"tenant_slug": "acme-nl", "request_type": "DMN_NEUTRAL_EDIT", "maker_actor_id": "u-admin"}
+    }
+}
+
+test_peer_specialist_approves_material_override_same_portfolio if {
+    allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-fs2", "tenant_slug": "acme-nl", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["sme-nl"], "acr": "mfa", "auth_age_seconds": 90},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": "sme-nl", "request_type": "MATERIAL_OVERRIDE", "maker_actor_id": "u-fs1", "bundle_override_actors": ["u-fs1"]}
+    }
+}
+
+test_specialist_cannot_self_approve_override if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-fs1", "tenant_slug": "acme-nl", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["sme-nl"], "acr": "mfa", "auth_age_seconds": 90},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": "sme-nl", "request_type": "MATERIAL_OVERRIDE", "maker_actor_id": "u-fs1", "bundle_override_actors": ["u-fs1"]}
+    }
+}
+
+test_cross_tenant_denied if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "case:read",
+        "actor": {"sub": "u-fs1", "tenant_slug": "bank-a", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["p1"]},
+        "resource": {"tenant_slug": "bank-b", "portfolio_id": "p1"}
+    }
+}
+
+test_integration_client_cannot_freeze if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "snapshot:freeze",
+        "actor": {"sub": "svc-los", "tenant_slug": "acme-nl", "roles": ["INTEGRATION_CLIENT"], "acr": "mfa", "auth_age_seconds": 10},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": "p1"}
+    }
+}

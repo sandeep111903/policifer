@@ -1,138 +1,111 @@
-# Standalone FDI — `fdi_core` (`/fdi-core`) REST API & DTO Contracts (Consultation Draft)
+# Standalone FDI (`fdi_core`) — Hardened REST API & DTO Contracts Specification
 
-> **Status**: **DRAFT FOR REVIEW & SIGN-OFF** *(Zero FastAPI routes or Pydantic DTOs have been coded yet. Legacy `/v1/...` routes stay frozen at `v1.0-baseline`.)*
-> **Contract Standard**: **OpenAPI 3.1** (auto-exported to `contracts/openapi-fdi-core.yaml` + CI `oasdiff` gate + TypeScript client codegen for FDI Studio)
-> **Aligned Blueprint**: [`docs/FDI_ARCHITECTURE_BLUEPRINT.md`](../FDI_ARCHITECTURE_BLUEPRINT.md)
-
----
-
-## 1. Cross-Cutting Contract Standards (Applies to Every `/fdi-core` Route)
-
-### A. Required & Standard HTTP Headers
-| Header | Requirement | Purpose |
-|---|---|---|
-| `Authorization: Bearer <jwt>` | **Required on all routes** (except `/fdi-core/health/live`) | Issued by tenant's **Keycloak Realm**; carries `sub`, `tenant_slug`, `role`, `portfolio_ids`. |
-| `Idempotency-Key: <uuid-v4>` | **Mandatory** on `POST /fdi-core/cases`, `/fdi-core/cases/{id}/documents`, `/fdi-core/cases/{id}/snapshots/freeze`, `/fdi-core/approvals/{id}/decide` | Prevents duplicate Docling/LLM runs or double freezes on retries (24h TTL; returns `409 Conflict` if reused with a different payload). |
-| `X-Correlation-ID` / `traceparent` | Auto-generated if omitted; echoed in all responses | Propagated end-to-end across `FastAPI → Temporal → Apache KIE DMN → Modal` and CloudEvents. |
-
-### B. 4-Role RBAC Matrix (Enforced by OPA)
-| Role Code | Display Title | Core Permissions |
-|---|---|---|
-| `FINANCIAL_SPECIALIST` | **Financial Specialist** | Open cases, upload docs, trigger jobs, remap/split rows, resolve conflicts, apply 5-W overrides, toggle Policy Overlay view, freeze Verified Snapshots. |
-| `ADMIN` | **Admin** *(Maker)* | Run 6-tab Tenant Onboarding, configure Storage & 4 AI endpoints, trigger `/warmup`, draft Neutral/Policy DMN edits, draft Prompt/Synonym updates, view Vulnerability/SBOM & KPIs. **Cannot approve own drafts.** |
-| `CREDIT_RISK_OFFICER` | **Credit Risk Officer** *(Checker)* | Inspect diff reports & visual DMN diffs in Approval Inbox; **Approve / Reject** DMN edits, Policy Packs, Prompts, Synonyms, and material overrides (`actor_id != maker_id`). |
-| `AUDITOR` | **Auditor** | Strict read-only access to cases, WORM 5-W audit logs, Verified Snapshots, DMN versions, SBOM/CVE portal, and 1-click compliance/exit exports. |
-
-### C. Uniform Error Envelope (RFC 9457 `application/problem+json`)
-```json
-{
-  "type": "https://fdi.internal/errors/ai-endpoint-unavailable",
-  "title": "AI Endpoint Temporarily Unavailable",
-  "status": 503,
-  "detail": "Modal PARSER endpoint exceeded 180s cold-start wait window.",
-  "error_code": "AI_ENDPOINT_UNAVAILABLE",
-  "correlation_id": "01JGQ9M8K2...",
-  "retry_after_seconds": 30
-}
-```
-Standard `error_code` values: `AI_ENDPOINT_UNAVAILABLE`, `AI_ENDPOINT_WARMING`, `TIER1_BLOCKERS_OPEN`, `MAKER_CHECKER_VIOLATION`, `NATURAL_PERSON_BLOCKED`, `EGRESS_POLICY_VIOLATION`, `IDEMPOTENCY_PAYLOAD_MISMATCH`, `DMN_VALIDATION_FAILED`, `WORM_IMMUTABLE`.
+> **Status**: **LOCKED (Post-Security Panel Review — All 4 Blockers & 8 High Findings Rectified, Ready for Sprint 1 OpenAPI 3.1 Generation)**
+> **Versioned Prefixes**: **`/fdi-platform/v1/...`** *(Platform Control Plane)* · **`/fdi-core/v1/...`** *(Tenant Runtime & **FDI Control Center**)*
+> **Contract Artifact**: Auto-exported to `contracts/openapi-fdi-core.yaml` (with `x-fdi-permission` per route + CI `oasdiff` gate + TypeScript client codegen for **FDI Studio** & **FDI Control Center**).
 
 ---
 
-## 2. Outbound Event Catalog (CloudEvents v1.0 — HMAC-SHA256 Signed)
+## 1. Cross-Cutting Auth, Security, Concurrency & Contract Standards (Panel-Hardened)
 
-Delivered via `EventDeliveryPort` (Transactional Outbox + Temporal retries; HTTP headers `X-FDI-Signature: sha256=...` and `X-FDI-Timestamp`):
+### A. Zero-Trust Subdomain Realm Resolution & Session Security (Security Blockers #1, #5, #6)
+1. **Tenant Resolution Before Token Parse**: Tenant is resolved strictly from the **request host subdomain** (`https://{tenant_slug}.api.<domain>/fdi-core/v1/...`) or mTLS client cert — NEVER by trusting an unverified `iss` or `tenant_slug` claim inside the JWT! FastAPI calls `fdi_core.resolve_tenant(slug)` to load the expected `keycloak_realm`, computes the exact expected `iss` against a fixed internal Keycloak base URL, and fetches JWKS solely from that internal URL.
+2. **Strict JWT Validation**: Pin `aud = "fdi-core"`, validate `azp`, allow **ONLY `RS256` / `ES256`** (reject `none`/`HS*`), require `iss` realm == host tenant, and derive `tenant_slug`/roles strictly from hardcoded Keycloak realm mappers (federated IdP `role_claim_map` runs inside Keycloak broker mappers, never in FastAPI).
+3. **Short-Lived Tokens, BFF & Step-Up MFA**:
+   - Access tokens **`<= 5 minutes`**. **FDI Studio** & **FDI Control Center** use a **BFF (Backend-for-Frontend)** issuing `HttpOnly` + `SameSite=Lax` + CSRF-protected cookies, refresh-token rotation with reuse detection, and backchannel logout.
+   - **Step-Up MFA (`acr=mfa` + `auth_time <= 5 min`)** required on: `/approvals/{id}/decide`, `/snapshots/freeze`, Tier-1 `/waive`, `/exit-export`, and all post-go-live config/secret changes. Missing step-up returns `401 insufficient_user_authentication` (RFC 9470).
+   - High-impact routes (`/decide`, `/freeze`) verify active user status via Keycloak introspection (cached `<= 60s`).
+4. **Machine-to-Machine Bank LOS / Pega Clients**: Per-tenant Keycloak confidential clients (`client_credentials` + `private_key_jwt` or mTLS RFC 8705) assigned role **`INTEGRATION_CLIENT`** with narrow scopes (`cases:write`, `documents:write`, `snapshots:read`) — **prohibited** from approving, freezing, or waiving. Supports RFC 8693 token exchange so `who_actor_id` records the human specialist.
 
-| Event `type` | Trigger | Key `data` Fields |
+### B. Object-Level RBAC, Mutual Exclusivity & Separation of Duties (Security Blockers #3 & #4)
+| Role Code | Workspace | Core Permissions & Hard SoD Rules |
 |---|---|---|
-| `fdi.job.warming_up` | Pre-flight detected cold Modal endpoint | `job_id`, `case_id`, `cold_roles[]`, `estimated_wait_s` |
-| `fdi.job.completed` | Ingestion + DMN evaluation finished | `job_id`, `case_id`, `document_id`, `tier1_blockers`, `open_conflicts` |
-| `fdi.job.failed` | Terminal error or warmup cap exceeded | `job_id`, `case_id`, `error_code`, `step` |
-| `fdi.snapshot.frozen` | Specialist sealed Verified Snapshot | `snapshot_id`, `counterparty_id`, `case_id`, `periods[]`, `payload_sha256`, `s3_anchor_uri` |
-| `fdi.approval.requested` | Admin submitted draft for 4-eyes sign-off | `approval_id`, `request_type`, `maker_actor_id`, `target_entity_id` |
-| `fdi.approval.decided` | Credit Risk Officer approved or rejected | `approval_id`, `status`, `checker_actor_id`, `activated_version` |
-| `fdi.cve.detected` | Scheduled scan found Critical/High CVE | `cve_id`, `severity`, `service`, `package`, `fixed_version`, `sla_due_date` |
+| `PLATFORM_OPERATOR` | `/fdi-platform/v1` | Network-restricted, MFA-required platform realm role. Sole owner of tenant creation, suspension, offboarding, `sod_enforced`, `data_residency_mode`, and time-boxed dual-authorized break-glass. |
+| `FINANCIAL_SPECIALIST` | **FDI Studio** | Open cases, presigned upload, remap/split, resolve conflicts, apply 5-W overrides, toggle async Policy Overlay, freeze snapshots. **Peer `FINANCIAL_SPECIALIST` (`sub != maker`, same `portfolio_id`) approves Material Case Overrides & Tier-1 Waivers.** |
+| `ADMIN` | **FDI Control Center** | Configure Tabs 2–5, write-only secret rotation, `/warmup`, draft DMN/Policy/Prompt/Synonym/Config changes, view SBOM/KPIs. **Mutually exclusive with `CREDIT_RISK_OFFICER` in OPA; cannot approve own drafts.** |
+| `CREDIT_RISK_OFFICER` | **Governance Inbox** | Approves/rejects **DMN edits, Policy Packs, Prompts, Synonyms, post-go-live `CONFIG_CHANGE`, and Exit Exports** (`sub != maker`). Read-only case context access for governance review. |
+| `AUDITOR` | **Audit Workspace** | Strict read-only access across cases, documents *(metadata + optional download per tenant policy)*, jobs, approval history, redacted admin config, WORM audit logs, SBOM/CVE view, and audited `/audit/export`. *(Exempt from portfolio walls across the tenant.)* |
+
+- **OPA Resource Checks**: OPA evaluates DB-loaded `portfolio_id` and child-object ownership (`snapshot_id` belongs to case's counterparty; `table_row_id`/`cid`/`check_id` belong to `{case_id}`) — returning **uniform `404`** on deny (zero BOLA/IDOR leakage).
+- **Write-Only Secret Endpoints**: Callers NEVER supply arbitrary vault paths; write-only endpoints store secrets under server-derived `/fdi/{tenant_id}/...` paths and validate prefixes.
+
+### C. Standard Headers, Scoped Idempotency, Concurrency, Pagination & Limits
+- **Headers**: `Authorization: Bearer <jwt>`, `Idempotency-Key: <uuid-v4>` (scoped to **`(tenant, principal, endpoint)`**, 24h TTL, **`IN_PROGRESS` lock**, **NEVER caches `5xx`**, mandatory on ALL mutating/create/decide/freeze/override/remap/waive/upload-confirm routes), `If-Match: "<row_version>"` (optimistic concurrency returning `428`/`412` on concurrent edits to `cases`/`financial_states`/`conflict_cards`), `X-Correlation-ID` / `traceparent`.
+- **Strict Input & Rate Limits**: Pydantic `extra="forbid"`, monetary amounts as **decimal strings** (never JSON floats), JSON `<= 1 MB`, DMN XML `<= 2 MB` parsed via `defusedxml`, `top_k <= 50`, `SPLIT` weights must sum to `100.0`, per-tenant & per-principal rate limits (`429 + RateLimit + Retry-After`), SSRF egress validator applied to BOTH webhook URLs AND Admin-supplied AI/Storage `endpoint_url`s.
+- **Cursor Pagination**: All list routes accept `?cursor=<opaque_signed>&limit<=200&sort=<allowlist>`.
+- **RFC 9457 Errors (`application/problem+json`)**: Generic external `detail` (zero internal vendor names or document snippets); uniform `error_code` + `correlation_id`.
+- **Versioning & Deprecation**: `/fdi-core/v1/...` with `Deprecation` + `Sunset` headers and 6-month overlap before any `/v2`.
 
 ---
 
-## 3. Complete `/fdi-core` Endpoint Groups & DTO Contracts (9 Groups)
+## 2. Outbound Event Catalog (Standard Webhooks / CloudEvents v1.0)
 
-### Group 1 — Tenant Onboarding (6-Tab Wizard) & Tenant Config (`ADMIN`)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `POST /fdi-core/admin/onboarding/tenants` | **Tab 1**: Initialize tenant (`ONBOARDING`) with immutable `tenant_slug` | Req: `{ tenant_slug, legal_name, country_code, idp_protocol, idp_issuer_url, client_id, client_secret_ref, role_claim_map, sod_enforced, data_residency_mode }`<br>Res `201`: `{ tenant_id, tenant_slug, status: "ONBOARDING", keycloak_realm, temporal_namespace }` |
-| `PUT /fdi-core/admin/onboarding/storage` | **Tab 2**: Bind/auto-create `StoragePort` repository | Req: `{ provision_mode, provider, repository_name, region, endpoint_url?, base_prefix, kms_key_arn?, object_lock_mode?, credential_ref }`<br>Res `200`: `{ storage_config_id, connection_verified: true, tested_at }` |
-| `PUT /fdi-core/admin/onboarding/ai-endpoints/{role}` | **Tab 3**: Configure 1 of 4 roles (`PARSER` \| `LLM` \| `VLM` \| `EMBEDDING`) | Req: `{ provider_type, endpoint_url, model_id, compute_tier, timeout_s, max_cold_start_wait_s, options, api_key_ref, hmac_secret_ref? }`<br>Res `200`: `{ config_id, endpoint_role, egress_check: "PASSED", license_check: "APACHE_2_0_OR_MIT" }` |
-| `PUT /fdi-core/admin/onboarding/defaults` | **Tab 4**: Accounting GAAP, currency, webhook allow-list & seed neutral DMN/prompts | Req: `{ primary_gaap, default_currency, fiscal_year_convention, webhook_url?, webhook_secret_ref?, webhook_allowlist[] }`<br>Res `200`: `{ seeded_fields: 53, neutral_dmn_id, prompt_pack_version: "1.0" }` |
-| `POST /fdi-core/admin/onboarding/policy-bundle` | **Tab 5 (Optional)**: Upload Policy PDFs (+ optional `.dmn`) to populate `policy_rag_chunks` via `BAAI/bge-m3` | Req: `multipart/form-data` (`files[]`, `pack_code`, `version`, `dmn_xml?`)<br>Res `202`: `{ policy_pack_id, rag_job_id, approval_request_id? }` |
-| `POST /fdi-core/admin/onboarding/activate` | **Tab 6**: Trigger Temporal Go-Live Verification Gate (`ONBOARDING → ACTIVE`) | Res `200`: `{ status: "ACTIVE", checks: { rls_isolation: "PASS", storage_probe: "PASS", neutral_dmn_golden: "PASS", worm_audit: "PASS" } }` |
-
-### Group 2 — Counterparties & Multi-Year Carry-Over (`FINANCIAL_SPECIALIST`, `AUDITOR` read)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `POST /fdi-core/counterparties` | Register corporate counterparty *(blocks natural persons)* | Req: `{ external_ref?, legal_name, entity_type: "CORPORATE", registration_number?, company_registration_date?, country_code, nace_code?, portfolio_id? }`<br>Res `201`: `CounterpartyDTO` |
-| `GET /fdi-core/counterparties/{id}/snapshots` | List prior Verified Snapshots available for carry-over | Res `200`: `{ counterparty_id, snapshots: [{ snapshot_id, case_id, periods_covered[], sealed_at, payload_sha256 }] }` |
-| `GET /fdi-core/cases/{case_id}/carry-over/preview` | Preview period-by-period fill plan (`Snapshot → Attached Doc → Missing`) | Res `200`: `{ periods: [{ period_label, source: "VERIFIED_SNAPSHOT" \| "CASE_DOCUMENT" \| "MISSING", snapshot_id?, field_count }] }` |
-| `POST /fdi-core/cases/{case_id}/carry-over/apply` | Apply selected prior Verified Snapshot periods into current case | Req: `{ snapshot_id, periods_to_import[] }`<br>Res `200`: `{ imported_fields, carried_periods[] }` |
-
-### Group 3 — Cases, Document Intake & Durable Jobs (`FINANCIAL_SPECIALIST`)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `POST /fdi-core/cases` *(Idempotent)* | Open a new multi-year review case | Req: `{ counterparty_id, external_case_ref?, requested_periods[], overlay_enabled?: false, case_inputs? }`<br>Res `201`: `CaseDTO` |
-| `POST /fdi-core/cases/{case_id}/documents` *(Idempotent)* | Upload document (Cat 1–5) & launch Temporal ingestion workflow | Req: `multipart/form-data` (`file`, `doc_category`, `doc_class?`, `assurance_type?`, `scenario?`) — *never accepts caller S3 bucket/key*<br>Res `202`: `{ document_id, job_id, status: "QUEUED", correlation_id }` |
-| `GET /fdi-core/jobs/{job_id}` | Poll job progress (strictly `FORCE RLS` tenant-scoped) | Res `200`: `{ job_id, case_id, status: "WARMING_UP" \| "PARSING" \| ..., current_step, progress_pct, heartbeat_at, error_code? }` |
-| `GET /fdi-core/cases/{case_id}/missing-documents` | List missing periods/categories & chaser status | Res `200`: `{ missing_docs: [{ id, period_label, required_doc_category, reason, status }] }` |
-
-### Group 4 — Financial Spread, Neutral Health vs. Policy Overlay (`FINANCIAL_SPECIALIST`, `AUDITOR` read)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `GET /fdi-core/cases/{case_id}/financials` | Full multi-year spread (53 core fields + provenance bboxes + `C-01..C-14` + DMN ratios) | Query: `?include_overlay=false\|true&scenarios=ACTUAL,INTERIM`<br>Res `200`: `{ case_id, periods[], fields: { [field_id]: { [period_id]: CellValueDTO } }, checks: CheckResultDTO[], neutral_ratios: RatioDTO[], policy_overlay?: { policy_pack_version, ratios: RatioDTO[], exemptions[] }, tier1_blocker_count }` |
-| `PATCH /fdi-core/cases/{case_id}/overlay` | Toggle Neutral Health View vs. Active Bank Policy Overlay | Req: `{ overlay_enabled: true \| false, case_inputs? }`<br>Res `200`: `{ overlay_enabled, pinned_policy_pack_version, recalculated_at_ms }` *(evaluates Apache KIE DMN in ~5–15ms)* |
-| `POST /fdi-core/cases/{case_id}/search` | Hybrid `pgvector` (`BAAI/bge-m3`) + FTS search across case notes & narratives | Req: `{ query, period_labels?, top_k?: 8 }` *(returns `503 + Retry-After` if embedding endpoint is cold)*<br>Res `200`: `{ hits: [{ chunk_id, document_id, page_start, bboxes, snippet, score }] }` |
-
-### Group 5 — Row-Level Remap, Conflict Cards, Exceptions & 5-W Overrides (`FINANCIAL_SPECIALIST`)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `GET /fdi-core/cases/{case_id}/documents/{doc_id}/rows` | Inspect raw extracted table rows + current canonical mapping + unmapped residuals | Res `200`: `{ tables: [{ table_ref, statement_type, rows: [{ row_id, label_orig, values, bbox, mapped_field_id?, action, confidence }] }] }` |
-| `POST /fdi-core/cases/{case_id}/rows/remap` | Remap, split (`weight_pct`), combine, or exclude raw rows → instant DMN recalc | Req: `{ operations: [{ table_row_id, action: "MAP"\|"SPLIT"\|"COMBINE"\|"EXCLUDE", target_field_id?, weight_pct? }], rationale, propose_synonym_promotion?: false }`<br>Res `200`: `{ updated_states[], recalculated_ratios[], synonym_approval_id? }` |
-| `GET /fdi-core/cases/{case_id}/conflicts` & `POST /fdi-core/cases/{case_id}/conflicts/{cid}/resolve` | View & resolve multi-document Conflict Cards (showing all candidate docs, pages, bboxes & confidences) | Resolve Req: `{ chosen_candidate_idx, rationale }`<br>Res `200`: `{ conflict_id, status: "RESOLVED", updated_state, audit_entry_hash }` |
-| `POST /fdi-core/cases/{case_id}/overrides` | Apply **5-W Override Lock** on a cell *(materiality threshold triggers 4-eyes check)* | Req: `{ period_id, field_id, new_value, rationale, evidence_ref? }`<br>Res `200` / `202`: `{ state_id, is_override_locked: true, materiality_approval_id?, audit_entry_hash }` |
-| `POST /fdi-core/cases/{case_id}/exceptions/{check_id}/waive` | Waive a Tier 2 warning (or submit Tier 1 exception waiver) with mandatory 5-W rationale | Req: `{ rationale, supporting_doc_id? }`<br>Res `200`: `{ check_id, status: "WAIVED", audit_entry_hash }` |
-| `GET /fdi-core/cases/{case_id}/audit-trail` | Read-only hash-chained 5-W audit log (`FINANCIAL_SPECIALIST`, `CREDIT_RISK_OFFICER`, `AUDITOR`) | Res `200`: `{ chain_verified: true, entries: [AuditEntryDTO] }` |
-
-### Group 6 — Verified Snapshots & 1-Click Exit Export (`FINANCIAL_SPECIALIST`, `AUDITOR`)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `POST /fdi-core/cases/{case_id}/snapshots/freeze` *(Idempotent)* | Freeze immutable Verified Snapshot (**blocked with `422 TIER1_BLOCKERS_OPEN` if any Tier 1 blocker or open conflict remains**) | Req: `{ signoff_note? }`<br>Res `201`: `{ snapshot_id, snapshot_version, payload_sha256, s3_anchor_uri, sealed_at }` |
-| `GET /fdi-core/snapshots/{snapshot_id}/export` | Download full audit pack (JSON + Excel spread + PDF evidence references + DMN XML snapshot) | Query: `?format=json\|xlsx\|bundle_zip`<br>Res `200`: Signed download / stream |
-| `POST /fdi-core/admin/exit-export` | DORA 1-click full tenant exit export *(requires step-up MFA + 4-eyes approval)* | Res `202`: `{ export_job_id, approval_request_id }` |
-
-### Group 7 — Admin Studio: Unified DMN Models, Policy Packs & Prompt Registry (`ADMIN`)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `GET /fdi-core/admin/dmn-models` & `POST /fdi-core/admin/dmn-models/draft` | List Neutral Health / Policy Overlay `.dmn` models (with immutable IFRS defaults) & save a draft (via Simple Formula Form or `@kie-tools/dmn-editor`) | Draft Req: `{ model_key, layer, version, dmn_xml }`<br>Res `201`: `{ dmn_model_id, xml_sha256, status: "DRAFT" }` |
-| `POST /fdi-core/admin/dmn-models/{id}/dry-run` | Run Apache KIE DMN unit + Golden Test-Vector dry-run returning before/after diff | Res `200`: `{ passed: true, vectors_tested, diffs: [{ vector_id, ratio_id, before, after }] }` |
-| `POST /fdi-core/admin/dmn-models/{id}/submit` | Submit verified DMN draft to **Credit Risk Officer** Approval Inbox | Res `202`: `{ approval_request_id, status: "PENDING_APPROVAL" }` |
-| `POST /fdi-core/admin/prompts/draft` / `/{id}/evaluate` / `/{id}/submit` / `/{id}/rollback` | Full immutable DB Prompt Registry lifecycle (Golden-Filing eval + Red-Team + 4-eyes promotion + 1-click rollback) | Standard draft/eval/approval DTOs |
-
-### Group 8 — 4-Eyes Approval Inbox (`CREDIT_RISK_OFFICER` decides; `ADMIN`/`AUDITOR` read)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `GET /fdi-core/approvals/pending` | List pending 4-eyes requests (DMN edits, Policy Packs, Prompts, Synonyms, Material Overrides) | Res `200`: `{ items: [{ approval_id, request_type, maker_actor_id, created_at, diff_summary }] }` |
-| `POST /fdi-core/approvals/{id}/decide` *(Idempotent)* | Approve or Reject (`OPA` + Postgres `CHECK` enforce `actor_id != maker_actor_id` and role = `CREDIT_RISK_OFFICER`) | Req: `{ decision: "APPROVED" \| "REJECTED", rationale }`<br>Res `200`: `{ approval_id, status, activated_version?, audit_entry_hash }` |
-
-### Group 9 — AI Warmup, Security/SBOM Vulnerability Portal & KPIs (`ADMIN`, `AUDITOR` read)
-| Method & Route | Purpose | Key Request / Response DTOs |
-|---|---|---|
-| `POST /fdi-core/admin/ai-endpoints/warmup` | **Manual on-demand** parallel warmup of all 4 Modal endpoints (`PARSER`, `LLM`, `VLM`, `EMBEDDING`) | Req: `{ roles?: ["PARSER","LLM","VLM","EMBEDDING"] }`<br>Res `202`: `{ warmup_id, status: "WARMING" }` |
-| `GET /fdi-core/admin/ai-endpoints/status` | Poll live readiness of all 4 endpoints | Res `200`: `{ endpoints: [{ role, model_id, status: "COLD"\|"WARMING"\|"READY", last_warmed_at }] }` |
-| `GET /fdi-core/admin/security/vulnerabilities` & `/sbom` | Built-in Vulnerability & CycloneDX SBOM/AI-BOM monitor (Dependency-Track / Trivy / OSV-Scanner) | Res `200`: `{ summary: { critical, high, medium, low }, findings: [{ cve_id, severity, service, package, fixed_version, sla_due_date, vex_status }] }` |
-| `GET /fdi-core/admin/metrics/kpis` | Time-to-spread, auto-accept accuracy, override rate, cold-start wait metrics | Query: `?from=...&to=...`<br>Res `200`: `KpiSummaryDTO` |
+Signed over `id.timestamp.body` (`X-FDI-Signature` with key ID + `<= 5 min` replay tolerance + **dual active secrets** during rotation); DNS-pinned SSRF-blocked HTTPS:443 egress proxy (no redirects); at-least-once delivery with per-`subject` `sequence` (consumers dedupe on CloudEvents `id`); thin payloads (no internal S3 URIs):
+- `fdi.job.warming_up` · `fdi.job.completed` · `fdi.job.failed`
+- `fdi.snapshot.frozen` · `fdi.override.applied` · `fdi.waiver.decided`
+- `fdi.approval.requested` · `fdi.approval.decided`
+- `fdi.config.activated` · `fdi.tenant.lifecycle_changed` · `fdi.cve.detected`
 
 ---
 
-## 4. Key Review Questions Before Generating `contracts/openapi-fdi-core.yaml`
+## 3. Complete Endpoint Groups (Platform Control Plane + 9 Tenant Groups)
 
-1. **Route Granularity**: Does splitting Group 1 (6-Tab Onboarding) into one endpoint per tab fit how you want the Admin Studio Wizard to save & validate progress step-by-step?
-2. **Materiality Dual-Control Threshold**: For Group 5 (`POST /fdi-core/cases/{case_id}/overrides`), what default threshold should trigger Credit Risk Officer dual-control before snapshot freeze (e.g., override delta `> 10%` on `revenue`, `ebitda`, `totalEquity`, or `totalDebt`)?
-3. **Sync vs. Async Policy Toggle**: Confirm `PATCH /fdi-core/cases/{case_id}/overlay` should run synchronously (calling local Apache KIE DMN in ~5–15ms and returning updated ratios immediately).
+### Group 0 — Platform Control Plane (`/fdi-platform/v1` — `PLATFORM_OPERATOR`, MFA + 4-Eyes)
+| Method & Route | Purpose |
+|---|---|
+| `POST /fdi-platform/v1/tenants` *(Idempotent)* | Create tenant (`ONBOARDING`) with immutable `tenant_slug`, `country_code`, `default_language`, `supported_languages[]`, `data_residency_mode`, `sod_enforced`; provisions Keycloak Realm + Temporal Namespace; emails expiring **one-time first-Admin invite**. |
+| `POST /fdi-platform/v1/tenants/{tenant_id}/suspend` & `/offboard` | 4-eyes tenant suspension or DORA/GDPR offboarding (DEK crypto-shredding + retention gate). |
+| `POST /fdi-platform/v1/break-glass` | Time-boxed, dual-authorized, read-only-by-default emergency session (immediately alerts tenant `AUDITOR`). |
+
+### Group 1 — FDI Control Center Onboarding & Config (`/fdi-core/v1/admin/...` — `ADMIN`; post-`ACTIVE` edits require `CONFIG_CHANGE` CRO approval)
+| Method & Route | Purpose |
+|---|---|
+| `PUT /fdi-core/v1/admin/onboarding/idp` | **Tab 1**: Configure tenant Keycloak broker OIDC/SAML & `role_claim_map` (write-only `client_secret`). |
+| `PUT /fdi-core/v1/admin/onboarding/storage` & `POST .../secrets/rotate` | **Tab 2**: Bind/auto-create `StoragePort` bucket + write-only credential storage (`test_connection()`). |
+| `PUT /fdi-core/v1/admin/onboarding/ai-endpoints/{role}` & `POST .../secrets/rotate` | **Tab 3**: Configure 1 of 4 roles (`PARSER` \| `LLM` \| `VLM` \| `EMBEDDING`) with SSRF egress validation, Apache-2.0 license gate, and write-only key/HMAC storage. |
+| `PUT /fdi-core/v1/admin/onboarding/defaults` | **Tab 4**: `primary_gaap`, `default_currency`, `fiscal_year_convention`, language packs; seeds 53 fields, `neutral-health-ifrs.dmn`, and prompts. |
+| `POST /fdi-core/v1/admin/policy-packs/upload-intent` & `.../confirm` | **Tab 5 & Ongoing**: 2-step **Direct-to-S3 Presigned POST** (`<= 250 MB` / 150+ pages, `document_language`) + confirm launching chunked Modal Docling + `BAAI/bge-m3` RAG job & mandatory CRO approval for any `.dmn` overlay. |
+| `POST /fdi-core/v1/admin/onboarding/activate` *(Idempotent)* | **Tab 6**: Runs Temporal Go-Live Gate (RLS probe, Storage probe, Neutral DMN Golden test, WORM test) → `ACTIVE`. |
+| `GET/POST/DELETE /fdi-core/v1/admin/webhooks` + `/test-ping` + `/deliveries` + `/dlq/{id}/redeliver` + `/rotate-secret` | Full webhook subscription, delivery-log, DLQ redelivery & dual-secret rotation lifecycle. |
+
+### Group 2 — Identity, Counterparties & Carry-Over
+- `GET /fdi-core/v1/me` — Returns authenticated actor profile, role, effective OPA permissions, and allowed `portfolio_ids` *(user/role lifecycle delegated explicitly to Keycloak/IdP)*.
+- `GET/POST /fdi-core/v1/counterparties` — List (cursor-paginated) & create corporate counterparty (`entity_type="CORPORATE"`, required `portfolio_id`).
+- `GET /fdi-core/v1/counterparties/{id}/snapshots` · `GET /fdi-core/v1/cases/{id}/carry-over/preview` · `POST /fdi-core/v1/cases/{id}/carry-over/apply` *(Idempotent)*.
+
+### Group 3 — Cases, Direct-to-S3 Document Intake & Durable Jobs
+- `GET/POST /fdi-core/v1/cases` *(Idempotent; supports `?external_case_ref=` for LOS lookups + cursor pagination)*.
+- `POST /fdi-core/v1/cases/{id}/documents/upload-intent` → **S3 Presigned POST policy** (`content-length-range <= 100 MB`, signed SHA-256, `<= 10 min` TTL, server-derived quarantine key) + `POST .../documents/{doc_id}/confirm` *(Idempotent; re-verifies size/SHA/MIME/scan; failed-job SHA reuses `document_id`)*; optional single-call multipart for `<= 15 MB`.
+- `GET /fdi-core/v1/cases/{id}/documents` · `GET .../documents/{doc_id}/viewer-url` *(short-lived `<= 5 min` presigned PDF.js URL, audited)* · `DELETE .../documents/{doc_id}` *(quarantine/soft-delete before freeze)*.
+- `GET /fdi-core/v1/jobs` · `GET /fdi-core/v1/jobs/{job_id}` · `POST /fdi-core/v1/jobs/{job_id}/retry` *(Idempotent)* · `POST /fdi-core/v1/jobs/{job_id}/cancel`.
+- `GET/PATCH /fdi-core/v1/cases/{id}/missing-documents` *(mark `REQUESTED` / `WAIVED`)*.
+
+### Group 4 — Financial Spread, Async Policy Overlay & Search
+- `GET /fdi-core/v1/cases/{id}/financials` *(returns `ETag`/versions, 53 fields, bboxes, `C-01..C-14`, Neutral DMN ratios, and Policy Overlay if enabled)*.
+- **`PATCH /fdi-core/v1/cases/{id}/overlay`** *(**Asynchronous `202 Accepted`**, requires `If-Match` + `Idempotency-Key` → spawns `OVERLAY_RECALC` Temporal job running Apache KIE DMN Policy Overlay without blocking UI)*.
+- `POST /fdi-core/v1/cases/{id}/search` *(exact-KNN `BAAI/bge-m3` + FTS within case; `top_k <= 50`; returns `503 + Retry-After` if embedding endpoint is cold)*.
+
+### Group 5 — Row Remap, Conflicts, Peer-Approved Overrides & WORM Audit
+- `GET /fdi-core/v1/cases/{id}/documents/{doc_id}/rows` · `POST /fdi-core/v1/cases/{id}/rows/remap` *(Idempotent + `If-Match`; `SPLIT` weights sum to 100; `propose_synonym_promotion=true` creates `DRAFT` in `canonical_fields` routed to CRO)*.
+- `GET /fdi-core/v1/cases/{id}/conflicts` · `POST /fdi-core/v1/cases/{id}/conflicts/{cid}/resolve` *(Idempotent + `If-Match`)*.
+- `POST /fdi-core/v1/cases/{id}/overrides` *(Idempotent + `If-Match`; decimal string `new_value`; material delta routes to **peer `FINANCIAL_SPECIALIST`** approval — `sub != maker`, same portfolio)*.
+- `POST /fdi-core/v1/cases/{id}/exceptions/{check_id}/waive` *(Idempotent + step-up MFA; Tier-1 waivers require **peer `FINANCIAL_SPECIALIST`** approval)*.
+- `GET /fdi-core/v1/cases/{id}/audit-trail` *(cursor-paginated + server-verified `chain_head_hash`)* · `GET /fdi-core/v1/audit/export?from=&to=` *(`AUDITOR`, audited export)*.
+
+### Group 6 — Verified Snapshots & Exit Export
+- `POST /fdi-core/v1/cases/{id}/snapshots/freeze` *(Idempotent + `If-Match` pinning `case_row_version` + step-up MFA; writes S3 Object Lock anchor first → WORM insert → `snapshot_anchors`)*.
+- `GET /fdi-core/v1/snapshots/{id}/export` *(returns `<= 5 min` presigned `Content-Disposition: attachment` URL, audited)* · `POST /fdi-core/v1/admin/exit-export` *(Idempotent + step-up MFA + CRO 4-eyes approval)*.
+
+### Group 7 — FDI Control Center: DMN Studio, Policy Packs & Prompt Registry (`ADMIN`)
+- `GET/POST /fdi-core/v1/admin/dmn-models`, `POST .../{id}/dry-run` *(XML/FEEL/completeness + Golden Vectors + Benchmark Impact Diff)*, `POST .../{id}/submit` *(Idempotent)*.
+- `GET /fdi-core/v1/admin/policy-packs`, `POST .../{id}/submit` *(Idempotent — mandatory CRO approval)*.
+- `GET/POST /fdi-core/v1/admin/prompts/draft`, `/{id}/evaluate`, `/{id}/submit`, `/{id}/rollback` *(Idempotent)*.
+
+### Group 8 — Unified 4-Eyes Approval Inbox (`CREDIT_RISK_OFFICER` for governance; peer `FINANCIAL_SPECIALIST` for case overrides/Tier-1 waivers)
+- `GET /fdi-core/v1/approvals/pending` *(cursor-paginated, filtered to caller's eligible role & portfolio)* · `GET /fdi-core/v1/approvals/{id}` · `POST /fdi-core/v1/approvals/{id}/cancel` *(maker only)*.
+- `POST /fdi-core/v1/approvals/{id}/decide` *(Idempotent + step-up MFA + Keycloak active-user check + OPA & DB `checker != maker`)*.
+
+### Group 9 — AI Warmup, Security/SBOM Monitor, KPIs & Health
+- `POST /fdi-core/v1/admin/ai-endpoints/warmup` *(rate-limited cooldown; `202 Accepted` async parallel warmup of all 4 roles)* · `GET .../status`.
+- `GET /fdi-core/v1/admin/security/vulnerabilities` & `/sbom` *(proxied from Dependency-Track/CI artifacts; `ADMIN` & `AUDITOR`)*.
+- `GET /fdi-core/v1/admin/metrics/kpis` · `GET /fdi-core/v1/health/live` *(public minimal `{"status":"ok"}`)* · `GET /fdi-core/v1/health/ready` *(internal-only, zero dependency internals leaked)*.

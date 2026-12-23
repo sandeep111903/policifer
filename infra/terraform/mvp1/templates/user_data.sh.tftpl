@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# FDI MVP-1 ARM64 Control-Plane Bootstrap (Ubuntu 24.04)
+# Applies IT Admin Panel guardrails: 2 GB swap, swappiness=10, earlyoom, capped Docker/journald logs, Docker Engine.
+
+# 1. Configure 2 GB swap + vm.swappiness=10 (avoids JVM GC swap-thrash while absorbing spikes)
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+sysctl -w vm.swappiness=10
+echo 'vm.swappiness=10' > /etc/sysctl.d/99-fdi-swap.conf
+
+# 2. Cap journald disk usage to 200 MB
+mkdir -p /etc/systemd/journald.conf.d
+cat <<'EOF' > /etc/systemd/journald.conf.d/99-fdi-size.conf
+[Journal]
+SystemMaxUse=200M
+EOF
+systemctl restart systemd-journald
+
+# 3. Install Docker Engine, earlyoom, AWS CLI v2 (ARM64), unzip, and jq
+apt-get update -y
+apt-get install -y ca-certificates curl gnupg jq earlyoom unzip
+systemctl enable --now earlyoom
+
+if ! command -v aws >/dev/null 2>&1; then
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/awscliv2.zip
+  unzip -q /tmp/awscliv2.zip -d /tmp
+  /tmp/aws/install --update
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+fi
+
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+chmod a+r /etc/apt/keyrings/docker.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+apt-get update -y
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+
+# 4. Cap Docker container logs (local driver, 10m x 3)
+mkdir -p /etc/docker
+cat <<'EOF' > /etc/docker/daemon.json
+{
+  "log-driver": "local",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}
+EOF
+systemctl enable --now docker
+
+# 5. Create /opt/fdi workspace & weekly image prune cron
+mkdir -p /opt/fdi/scripts
+cat <<'EOF' > /etc/cron.weekly/fdi-docker-prune
+#!/bin/sh
+docker image prune -af --filter "until=168h" >/dev/null 2>&1 || true
+EOF
+chmod +x /etc/cron.weekly/fdi-docker-prune
+
+# 6. Nightly pg_dump script (invoked by EventBridge via SSM at 21:40 before 22:00 stop)
+cat <<'EOF' > /opt/fdi/scripts/backup_pg.sh
+#!/usr/bin/env bash
+set -euo pipefail
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
+docker exec fdi-postgres pg_dumpall --globals-only -U fdi_backup > "$TMPDIR/globals_$TS.sql"
+docker exec fdi-postgres pg_dump -Fc -U fdi_backup fdi_core > "$TMPDIR/fdi_core_$TS.dump"
+docker exec fdi-postgres pg_dump -Fc -U fdi_backup keycloak > "$TMPDIR/keycloak_$TS.dump"
+aws s3 cp "$TMPDIR/" "s3://${backups_bucket}/pg/$TS/" --recursive --sse aws:kms --region "${aws_region}"
+EOF
+chmod +x /opt/fdi/scripts/backup_pg.sh

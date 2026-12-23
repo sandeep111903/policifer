@@ -1,0 +1,153 @@
+name: fdi-core-local
+
+# Production-parity local dev stack mirroring AWS t4g.medium memory & role limits.
+# Uses named Docker volumes (never /mnt/c bind mounts for Postgres on Windows WSL2).
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: ${FDI_PG_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${FDI_PG_SUPERPASS:-local_dev_change_me}
+      POSTGRES_DB: ${FDI_PG_DB:-fdi_core}
+      FDI_MIGRATOR_PASS: ${FDI_MIGRATOR_PASS:-local_migrator_dev}
+      FDI_APP_RW_PASS: ${FDI_APP_RW_PASS:-local_app_rw_dev}
+      FDI_ONBOARDING_PASS: ${FDI_ONBOARDING_PASS:-local_onboarding_dev}
+      FDI_MAINTENANCE_PASS: ${FDI_MAINTENANCE_PASS:-local_maintenance_dev}
+      FDI_BACKUP_PASS: ${FDI_BACKUP_PASS:-local_backup_dev}
+      FDI_KEYCLOAK_DB_PASS: ${FDI_KEYCLOAK_DB_PASS:-local_kc_dev}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "log_min_duration_statement=500"
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - fdi_pg_data:/var/lib/postgresql/data
+      - ./infra/local/postgres/init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FDI_PG_SUPERUSER:-postgres} -d ${FDI_PG_DB:-fdi_core}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - fdi_internal
+
+  temporal:
+    # MVP-1 & Local: SQLite-backed Temporal dev server (~200 MB RSS, supports per-tenant namespaces)
+    image: temporalio/temporal:latest
+    restart: unless-stopped
+    mem_limit: 300m
+    command:
+      - "server"
+      - "start-dev"
+      - "--ip"
+      - "0.0.0.0"
+      - "--db-filename"
+      - "/data/temporal.db"
+      - "--ui-port"
+      - "8233"
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
+    volumes:
+      - fdi_temporal_data:/data
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - fdi_internal
+
+  keycloak:
+    build:
+      context: ./infra/local/keycloak
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: 640m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: fdi_keycloak
+      KC_DB_PASSWORD: ${FDI_KEYCLOAK_DB_PASS:-local_kc_dev}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${FDI_KC_ADMIN:-kcadmin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${FDI_KC_ADMIN_PASS:-local_kc_admin_dev}
+      KC_CACHE: local
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx384m"
+      JAVA_OPTS_APPEND: "-XX:MaxMetaspaceSize=160m -XX:+UseSerialGC -Xss512k"
+    command: ["start", "--optimized", "--hostname-strict=false"]
+    # Admin UI bound to localhost only (never exposed on public Caddy in AWS; use SSM port-forward)
+    ports:
+      - "127.0.0.1:8080:8080"
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - fdi_internal
+
+  opa:
+    image: openpolicyagent/opa:latest-static
+    restart: unless-stopped
+    mem_limit: 96m
+    command:
+      - "run"
+      - "--server"
+      - "--addr=0.0.0.0:8181"
+      - "--set=decision_logs.console=true"
+      - "/policies"
+    ports:
+      - "127.0.0.1:8181:8181"
+    volumes:
+      - ./infra/local/opa:/policies:ro
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - fdi_internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./infra/local/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - fdi_caddy_data:/data
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - fdi_internal
+
+volumes:
+  fdi_pg_data:
+  fdi_temporal_data:
+  fdi_caddy_data:
+
+networks:
+  fdi_internal:
+    driver: bridge

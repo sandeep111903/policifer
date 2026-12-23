@@ -1,110 +1,90 @@
 # Standalone FDI (`fdi_core`) — Sprint Development Playbook & 8-Sprint Breakdown
 
-> **Status**: **LOCKED OPERATING MODEL** *(Approved 2026-12-22 — Zero implementation code written until Data Model, API Contracts, and Terraform drafts are reviewed and signed off)*
+> **Status**: **LOCKED OPERATING MODEL (Revised Post-Panel Review — Sprint 0 Active)**
 > **Development Branch**: `fdi-core/development` *(Legacy `v1` frozen on `origin/main` @ tag `v1.0-baseline`)*
+> **Commit Governance**: **No automatic Git commits or pushes** — all changes remain local until explicit user go-ahead.
+> **UI Standard (Mandatory Across All UI Work)**: Every screen in **FDI Studio** and **FDI Control Center** must adhere to [`docs/UI_DESIGN_SYSTEM.md`](UI_DESIGN_SYSTEM.md) (**WCAG 2.2 AA**, **EN 301 549**, **European Accessibility Act**, UK Public Sector Accessibility Regulations, zero-clutter institutional European banking layout).
 > **Live Tracker**: [`docs/SPRINT_TRACKER.md`](SPRINT_TRACKER.md)
 
 ---
 
 ## 1. The 6-Step Repeatable Sprint Loop (Mandatory for Every Sprint)
 
-Every sprint delivers **one vertical, concrete, testable slice** so we never build new layers on shaky ground:
-
-1. **Step 1 — Sprint Kickoff & Spec Lock**:
-   - Confirm the exact Sprint Goal, ticket list, and any DB schema / OpenAPI DTO changes.
-   - Cut a dedicated branch off `fdi-core/development` (e.g., `fdi-core/sprint-01-onboarding`).
-2. **Step 2 — Contract-First Build Order**:
-   - Always build strictly top-down: **Alembic migration** *(if approved)* → **Pydantic v2 DTOs & `contracts/openapi-fdi-core.yaml`** → **Hexagonal Port Protocol** → **Adapter / Apache KIE DMN model** → **FastAPI route / Temporal workflow** → **UI screen** *(when in scope)*.
+1. **Step 1 — Sprint Kickoff & Spec Lock**: Confirm Sprint Goal, tickets, and schema/API touchpoints; branch off `fdi-core/development` (e.g., `fdi-core/sprint-00-foundation`).
+2. **Step 2 — Contract-First Build Order**: Alembic migration → Pydantic v2 DTOs & `contracts/openapi-fdi-core.yaml` (`/fdi-core/v1/...` + `/fdi-platform/v1/...`) → Hexagonal Port Protocol → Adapter / Apache KIE DMN model → FastAPI route / Temporal workflow → Accessible UI screen (`UI_DESIGN_SYSTEM.md`).
 3. **Step 3 — Automated Exit Gate (Definition of Done)**:
-   - **Minor / Every Sprint Gate**:
-     - `pytest` unit tests: **100% pass**, `>= 80%` line coverage on new `src/fdi_core/` code.
-     - **Apache KIE DMN unit & Golden-Vector tests** (`SCESIM` / automated test vectors) on any formula/rule change.
-     - OpenAPI contract check (`oasdiff` — zero unapproved breaking changes).
-     - Static & secret checks: `ruff`, `mypy`, `gitleaks`, license guardrail check (blocks `trust_remote_code=True`, `jina-embeddings-v3`, non-Apache `Qwen2.5-VL`).
-     - **ARM64 (`linux/arm64`) Docker build check** (ensures `t4g.medium` compatibility).
-   - **Major / Milestone-End Gate** *(Sprints 3, 5, 7)*:
-     - Golden Filing end-to-end regression suite.
-     - **Temporal workflow replay tests** (proves in-flight workflows never break across deploys).
-     - Cross-tenant **`FORCE RLS` negative isolation tests** (Tenant A token attempting to read Tenant B UUID returns 0 rows / 404).
-     - Load/stress test (`k6`/`Locust`) + PostgreSQL S3 restore drill + Syft SBOM/Trivy scan (Sprint 7).
-4. **Step 4 — Sprint Proof Report & Human Sign-Off**:
-   - Agent presents a concise **Sprint Proof Report** (commands run, test pass counts, demoable curl/UI proof, diff summary, open risks).
-   - **Human reviews and approves** before merge.
-5. **Step 5 — Merge, Tag & Push**:
-   - Merge into `fdi-core/development`, tag the concrete checkpoint (`sprint-00-done`, `sprint-01-done`, ...), update `docs/SPRINT_TRACKER.md` and `docs/RESEARCH_AND_MEMORY_LOG.md`, and push to `origin/fdi-core/development`.
-6. **Step 6 — Short Retro & Pull Next Sprint**:
-   - Capture any gotchas or durable rules (via `/learn` or `GEMINI.md`), then open the next sprint branch.
+   - **Minor / Every Sprint Gate**: `pytest` unit tests (`>= 80%` on new `src/fdi_core/` code), Apache KIE DMN unit & Golden-Vector tests, OPA `opa test`, `oasdiff` contract diff, `ruff`, `mypy`, `gitleaks`, license guardrail check, `terraform validate` (when infra touched), and **ARM64 (`linux/arm64`) Docker build check**.
+   - **Major / Milestone-End Gate** *(Sprints 3, 5, 7)*: Golden Filing E2E regression, **Temporal workflow replay tests**, cross-tenant **`FORCE RLS` + composite-FK negative tests**, `axe-core` WCAG 2.2 AA UI checks (Sprint 6–7), load/stress tests, and PostgreSQL S3 restore drill (Sprint 7).
+4. **Step 4 — Sprint Proof Report & Human Sign-Off**: Present commands run, test pass counts, demo proof, and diff summary → **user approves before any commit/merge/push**.
+5. **Step 5 — Lock, Tag & Push (Only on User Go-Ahead)**: Merge into `fdi-core/development`, tag checkpoint (`sprint-00-done`, ...), update `docs/SPRINT_TRACKER.md` + `docs/RESEARCH_AND_MEMORY_LOG.md`, and push.
+6. **Step 6 — Short Retro & Pull Next Sprint**: Capture lessons learned (`/learn` or `GEMINI.md`), then open next sprint branch.
 
 ---
 
 ## 2. Detailed 8-Sprint MVP-1 Implementation Breakdown (Milestone 0 → Milestone 3)
 
-### Sprint 0 — Security Hygiene, AWS Terraform Foundation & Local Stack *(Milestone 0)*
-- **Goal**: Establish a clean, secret-free repo, IaC-managed AWS MVP-1 infrastructure (`<= €25/mo`), and a working local Docker Compose dev stack.
-- **Concrete Deliverables**:
-  1. Complete rotation of the 6 locally exposed credentials (`docs/runbooks/M0_CREDENTIAL_ROTATION_AND_CLEANUP.md`), switch local main workspace cleanly to `fdi-core/development`, purge stale local `master` and `github-backup/policifer`.
-  2. Build Terraform modules (`infra/terraform/mvp1/`): VPC/SG (port `443` only via Caddy + SSM access), `t4g.medium` ARM64 + 30 GB gp3 + 4 GB swap + EventBridge overnight auto-stop, S3 document & backup buckets (SSE-KMS + Object Lock), AWS Secrets Manager slots, IAM least-privilege instance profile, and **`$27 (~€25/mo)` AWS Budgets + SNS 50%/80%/100% alerts + Cost Anomaly Detection**.
-  3. Stand up local `docker-compose.fdi-core.yml` running Postgres 16 (`pgvector`), Temporal (`auto-setup`), Keycloak, OPA, and Apache KIE DMN 1.5 REST container.
-  4. Configure GitHub Actions Minor Gate workflow (`pytest`, `ruff`, `gitleaks`, `linux/arm64` Docker build).
-- **Exit Gate Proof**: `terraform validate` & `plan` clean; all 5 local containers healthy; AWS Budget SNS test email received; `gitleaks` CI green.
+### Sprint 0 — Security Hygiene, AWS Terraform Foundation & Local Stack *(Milestone 0 — ACTIVE)*
+- **Goal**: Clean secret-free repo, cost-trap-free AWS Terraform MVP-1 (`<= €25/mo`), working local Docker Compose stack, and custom ARM64 Kogito/Quarkus DMN container scaffold.
+- **Deliverables**:
+  1. Replace AWS root CLI keys with least-privilege IAM user/profile; rotate 6 locally exposed credentials (`M0_CREDENTIAL_ROTATION_AND_CLEANUP.md`); sunset legacy `policifer-postgres` (`t3.micro` in `eu-north-1`) after confirming v1 data disposition; switch main local repo to `fdi-core/development` and purge stale `master` + `github-backup/policifer`.
+  2. Build `infra/terraform/bootstrap/` + `infra/terraform/mvp1/`: public subnet only (NO NAT GW, NO SSM interface endpoints), free S3 Gateway endpoint, `t4g.medium` (`cpu_credits="standard"`, IMDSv2 hop limit `2`, 2 GB swap + `vm.swappiness=10` + `earlyoom`), EventBridge `21:40` SSM `pg_dump` → `22:00` stop + `23:00` DLM snapshots (keep 3), Cloudflare DNS boot updater (no Elastic IP), S3 Object Lock Governance (per-object anchors only), SSM Parameter Store SecureString (free), `$20` warning / `$27` cap AWS Budgets + Cost Anomaly Detection.
+  3. Stand up local `docker-compose.fdi-core.yml`: Postgres 16 (`pgvector`, split roles `fdi_owner` / `fdi_migrator` / `fdi_app_rw` / `fdi_onboarding` / `fdi_maintenance`), **Temporal dev server on SQLite** (`~200 MB` RAM), **Keycloak `--optimized`** (`KC_CACHE=local`, capped heap), OPA (4-role + SoD starter Rego), Caddy, and custom ARM64 Kogito/Quarkus DMN service scaffold.
+  4. Add `.github/workflows/minor-gate.yml` + `.gitattributes` (`*.sh eol=lf`).
+- **Exit Proof**: `terraform validate` clean, `docker compose config` & containers healthy, `opa test` green, `gitleaks` CI green, AWS Budget SNS alert verified.
 
-### Sprint 1 — `fdi_core` Alembic Schema, 4-Role Auth & 6-Tab Tenant Onboarding *(Milestone 1A)*
-- **Goal**: Lock the database foundation (`fdi_core`), tenant isolation (`FORCE RLS`), Keycloak/OPA RBAC, and the complete 6-Tab Tenant Onboarding API flow.
-- **Concrete Deliverables**:
-  1. Alembic `0001_create_fdi_core_schema.py` creating all approved `fdi_core` tables, non-owner runtime DB role (`fdi_app_rw`), **`FORCE ROW LEVEL SECURITY`** policies on every tenant table, WORM immutability triggers (`override_audit_log`, `verified_snapshots`), and DB constraints (`entity_type = 'CORPORATE'`, `checker_actor_id <> maker_actor_id`).
-  2. FastAPI `/fdi-core` app scaffold (`src/fdi_core/`): Keycloak JWT verification, OPA 4-role middleware (`Financial Specialist`, `Admin`, `Credit Risk Officer`, `Auditor`), `Idempotency-Key` middleware, RFC 9457 error handler, W3C `traceparent` / `X-Correlation-ID` middleware, and auto-exported `contracts/openapi-fdi-core.yaml` + `oasdiff` CI gate.
-  3. **Group 1 APIs (6-Tab Onboarding)** + Temporal `TenantOnboardingWorkflow`: unique `tenant_slug` provisioning dedicated Keycloak Realm, Temporal Namespace, `StoragePort` (`test_connection()`), 4 AI endpoint configs (with egress & Apache-2.0 license validation), GAAP/53-field seeding, and Tab 6 Automated Go-Live Gate (`ONBOARDING → ACTIVE`).
-- **Exit Gate Proof**: Automated cross-tenant `FORCE RLS` negative test passes; WORM `UPDATE/DELETE` blocked test passes; all 6 Onboarding tab unit/integration tests pass; `oasdiff` green.
+### Sprint 1 — `fdi_core` Alembic `0001`, Platform Control Plane, Auth & 6-Tab Onboarding *(Milestone 1A)*
+- **Goal**: Lock hardened `fdi_core` schema (`0001`), platform control plane (`/fdi-platform/v1`), subdomain Keycloak/OPA auth, and 6-Tab Onboarding APIs.
+- **Deliverables**:
+  1. Alembic `0001_create_fdi_core_schema.py`: all confirmed `fdi_core` tables + `fdi_platform` read-only reference tables, composite tenant FKs (`(tenant_id, id)`), pooled-safe `FORCE RLS` (`NULLIF(current_setting(...),'')::uuid`), `tenants` revoked + `resolve_tenant(slug)`, hardened WORM (`BEFORE TRUNCATE`, `ENABLE ALWAYS`, NOLOGIN `fdi_owner`, serialized `chain_seq` + advisory lock + `audit_anchors` + `snapshot_anchors`), `row_version`, `entity_type = 'CORPORATE'`, `checker_actor_id <> maker_actor_id`, partial unique `ACTIVE` indexes, and `default_language`/`supported_languages[]`.
+  2. FastAPI `/fdi-core/v1` + `/fdi-platform/v1` scaffold (`src/fdi_core/`): subdomain-based tenant/realm JWKS pinning (`iss`, `aud`, `azp`, RS256/ES256, `<= 5m` access token, BFF cookie support, step-up MFA `acr`), `INTEGRATION_CLIENT` machine auth, OPA DB-loaded `portfolio_id` + mutually exclusive `ADMIN`/`CREDIT_RISK_OFFICER`, scoped `(tenant, principal, endpoint)` idempotency (never caching `5xx`), `If-Match` optimistic concurrency, RFC 9457 errors, cursor pagination, and auto-exported `contracts/openapi-fdi-core.yaml` + `oasdiff`.
+  3. Platform tenant creation (`PLATFORM_OPERATOR` + one-time first-Admin invite) + **FDI Control Center** Tabs 2–6 (`StoragePort`, write-only secret endpoints, 4 AI endpoints, GAAP/language seeding, Tab 6 Go-Live Gate).
+- **Exit Proof**: Cross-tenant composite-FK & `FORCE RLS` negative tests pass; WORM `TRUNCATE/UPDATE/DELETE` & concurrent hash-chain tests pass; Onboarding + `/fdi-platform/v1` tests pass; `oasdiff` green.
 
-### Sprint 2 — Unified Apache KIE DMN 1.5 Neutral Health Engine & Locked `C-01..C-14` *(Milestone 1B)*
-- **Goal**: Deliver the zero-policy positive-path financial calculation engine in OMG Apache KIE DMN 1.5 (`BigDecimal`) + locked double-entry integrity checks.
-- **Concrete Deliverables**:
-  1. Author `neutral-health-ifrs.dmn` (Apache KIE DMN 1.5 FEEL `BigDecimal`) containing all **11 derived fields + 21 universal health ratios** with explicit null/missing status handling (`INSUFFICIENT_DATA`, `DIV_BY_ZERO`) and zero policy thresholds.
-  2. Implement `DecisionAndFormulaPort` + `ApacheKieDmnAdapter` (calling local KIE DMN over private network in ~5–15 ms, capturing `dmn_model_id`, `xml_sha256`, and `input_trace`).
-  3. Wire reused `src/fin/validation/checks.py` (`C-01..C-14` locked accounting identities) + exception tiering (`TIER1_BLOCKER`, `TIER2_WARNING`, `TIER3_INFO`).
-  4. Group 7 Neutral DMN read/draft/dry-run APIs (preserving immutable `default_ifrs_xml` alongside Admin edits).
-- **Exit Gate Proof**: **100% Golden Test-Vector parity** across all 11 derived fields and 21 universal health ratios (verified against legacy v1 reference outputs); DMN unit suite green; `C-01..C-14` unit tests green.
+### Sprint 2 — Unified Apache KIE DMN 1.5 Neutral Health Engine & Golden Vectors *(Milestone 1B)*
+- **Goal**: Freeze v1 Golden Test Vectors, build the ARM64 Kogito/Quarkus DMN 1.5 service, and ship `neutral-health-ifrs.dmn` + locked `C-01..C-14`.
+- **Deliverables**:
+  1. Extract and freeze reference **Golden Test Vectors** (15–30 edge-case filings/vectors) from legacy v1 + synthetic test sets before porting.
+  2. Build multi-arch ARM64/AMD64 Kogito/Quarkus Apache KIE DMN 1.5 REST service (`-Xmx256m`) loading `neutral-health-ifrs.dmn` (11 derived fields + 21 universal health ratios in FEEL `BigDecimal`).
+  3. Wire `DecisionAndFormulaPort` + reused locked `C-01..C-14` (`checks.py`) + Neutral DMN read/draft/dry-run APIs.
+- **Exit Proof**: **100% Golden Test-Vector parity** on all 11 derived fields & 21 ratios; ARM64 Kogito image passes DMN unit suite under 300 MB RSS.
 
-### Sprint 3 — 4-Endpoint HTTPS AI Plane, Cold-Start Controls & Temporal Ingestion *(Milestone 1C — Major Gate)*
-- **Goal**: Connect all 4 configurable Modal HTTPS endpoints (`PARSER`/Docling, `LLM`, `VLM` `Qwen2.5-VL-7B/32B`, `EMBEDDING`/`BAAI/bge-m3`), ship the 7 cold-start controls, and parse a full corporate filing end-to-end into `fdi_core`.
-- **Concrete Deliverables**:
-  1. Implement `DocumentParserPort` (HTTPS Docling wrapper reusing existing Modal Docling + local `openpyxl`/`defusedxml`), `LLMProviderPort` / `VLMProviderPort` (`LLMGateway` with locked JSON schema + `xgrammar` + separated transport vs. JSON-repair retries), and `EmbeddingProviderPort` (`BAAI/bge-m3` `1024-d`). Zero `modal` SDK imports inside AWS containers.
-  2. Implement manual on-demand **`POST /fdi-core/admin/ai-endpoints/warmup`** (`202 Accepted` parallel warmup of all 4 roles) + **`GET /status`**, single-flight warmup lock, and Temporal `WARMING_UP` non-blocking pause/retry (`<= 180s` bounded wait → `AI_ENDPOINT_UNAVAILABLE`).
-  3. Group 2/3/4 Core Intake & Spread APIs: Corporate Counterparty creation (blocking natural persons), Case creation, Document upload (server-derived `<tenant_slug>/...` S3 key, UUID filename), Temporal `DocumentIngestionWorkflow` (7 idempotent activities), multi-period `financial_states` population, `GET /financials` (Neutral Health View), and `POST /search` (hybrid `BGE-M3` + FTS).
-- **Exit Gate Proof (Major Gate)**: Cold-start `503`/timeout simulation & single-flight lock test pass; **Temporal workflow replay test** passes; synthetic filing (`HC-TD-0008` / Dutch GAAP SME) ingested end-to-end with verified bounding boxes and neutral ratios.
+### Sprint 3 — 4-Endpoint HTTPS AI Plane, Presigned S3 & Temporal Ingestion *(Milestone 1C — Major Gate)*
+- **Goal**: Connect all 4 configurable Modal HTTPS endpoints (`PARSER`/Docling, `LLM`, `VLM` `Qwen2.5-VL-7B/32B`, `EMBEDDING`/`BAAI/bge-m3`), ship Direct-to-S3 Presigned POST uploads, 7 cold-start controls, and E2E ingestion.
+- **Deliverables**:
+  1. Configurable HTTPS adapters (`DocumentParserPort` incl. Modal Docling wrapper + chunked large-PDF parsing, `LLMProviderPort`, `VLMProviderPort`, `EmbeddingProviderPort` — zero `modal` SDK in AWS).
+  2. 2-Step **Direct-to-S3 Presigned POST** upload + confirm (`<= 250 MB` policies / `<= 100 MB` filings), manual `/warmup` (`202 Accepted`), single-flight lock, `POST /jobs/{id}/retry`, failed-document SHA reuse, and Temporal `WARMING_UP` pause/retry.
+  3. Corporate Counterparties, Cases, Temporal `DocumentIngestionWorkflow`, multi-period `financial_states`, exact-KNN case search (`BGE-M3` + FTS), and `GET /financials`.
+- **Exit Proof (Major Gate)**: Cold-start & single-flight tests pass; **Temporal workflow replay test** passes; large PDF presigned upload test passes; synthetic filing (`HC-TD-0008`) ingested E2E.
 
-### Sprint 4 — Analyst Trust Loop: Row Remap, Conflicts, Carry-Over & Verified Snapshots *(Milestone 1D–2A)*
-- **Goal**: Give Financial Specialists complete human-in-the-loop control, multi-year carry-over, immutable 5-W auditability, and sealed snapshots with CloudEvents delivery.
-- **Concrete Deliverables**:
-  1. Group 5 APIs: Raw table row viewer + `POST /rows/remap` (Map / Split by `%` / Combine / Exclude + unmapped residual + optional `DRAFT` synonym promotion), multi-doc **Conflict Cards** resolution, and **5-W Override Lock** with materiality check & hash-chained `override_audit_log`.
-  2. Group 2 Counterparty **Carry-Over** (`/carry-over/preview` & `/apply`: fill order `Verified Snapshot → Attached Doc → Missing Doc Chaser`) + `GET/PATCH /missing-documents`.
-  3. Group 6 **Verified Snapshot Freeze** (`POST /snapshots/freeze` blocked on `TIER1_BLOCKERS_OPEN`, SHA-256 seal + S3 Object Lock anchor) + Snapshot Export (`JSON` + `XLSX` bundle).
-  4. `EventDeliveryPort`: Transactional `outbox_events` + Temporal **HMAC-SHA256 signed CloudEvents v1.0** webhook delivery with SSRF allow-list enforcement.
-- **Exit Gate Proof**: WORM hash-chain verification & immutability test pass; 3-year carry-over test passes; Tier-1 blocker freeze-rejection test passes; signed CloudEvent + SSRF block test pass.
+### Sprint 4 — Analyst Trust Loop, Peer Overrides, Carry-Over & CloudEvents *(Milestone 1D–2A)*
+- **Goal**: Ship Financial Specialist row control, Conflict Cards, **peer Financial Specialist** 4-eyes approval for material overrides & Tier-1 waivers, Carry-Over, Verified Snapshots, and Standard Webhooks.
+- **Deliverables**:
+  1. Row viewer + `POST /rows/remap` (Map/Split sum=100%/Combine/Exclude + `DRAFT` synonym proposal), Conflict Cards, 5-W Override Lock with `If-Match` concurrency + **peer `FINANCIAL_SPECIALIST`** approval routing (`actor != maker`, same portfolio).
+  2. Counterparty Carry-Over (`/carry-over/preview` & `/apply`), `GET/PATCH /missing-documents`, and presigned PDF.js viewer URL.
+  3. Verified Snapshot Freeze (`POST /snapshots/freeze` pinning `case_version`, writing S3 Object Lock anchor first + `snapshot_anchors`), JSON/XLSX export, and `EventDeliveryPort` (DNS-pinned SSRF-safe Standard Webhooks + dual-secret rotation + delivery log/DLQ redeliver).
+- **Exit Proof**: Concurrent `If-Match` conflict test (`412`), peer-FS SoD test, WORM chain integrity test, 3-year carry-over test, and SSRF-block webhook test pass.
 
-### Sprint 5 — Governance, Policy Overlay DMN, Prompt Registry & 4-Eyes Inbox *(Milestone 2B — Major Gate)*
-- **Goal**: Enable toggleable bank Policy Overlays, Policy RAG onboarding, immutable DB Prompt Registry, mandatory 4-Eyes `Admin → Credit Risk Officer` approvals, and the Admin Security/SBOM Portal.
-- **Concrete Deliverables**:
-  1. Policy Overlay `.dmn` support (`PATCH /fdi-core/cases/{id}/overlay` toggling Neutral Health vs. Active Policy Pack in ~5–15 ms, supporting BCR, thresholds, `EXEMPT_IF`, UWC clause citations) + post-onboarding Policy Pack APIs (`GET/POST /admin/policy-packs`) + Tab 5 Policy RAG ingestion (`Policy_v1.63.pdf` chunked & embedded via `BAAI/bge-m3`).
-  2. Group 7 Immutable DB **Prompt Registry** (`/admin/prompts/draft`, `/evaluate`, `/submit`, `/rollback`) with 3-tier prompt composition & 1-click rollback.
-  3. Group 8 **4-Eyes Approval Inbox** (`GET /approvals/pending`, `POST /approvals/{id}/decide`) powered by Temporal Signals + OPA + Postgres `maker != checker` enforcement (`Admin` → `Credit Risk Officer`).
-  4. Group 9 **Security/SBOM Vulnerability API** (`/admin/security/vulnerabilities`, `/sbom`) + **KPI Telemetry API** (`/admin/metrics/kpis`) + DORA 1-click Exit Export workflow.
-- **Exit Gate Proof (Major Gate)**: Mandatory 4-Eyes SoD test (`Admin` self-approval rejected by both OPA and Postgres) passes; Policy Overlay toggle & BCR exemption test pass; Prompt rollback & Temporal replay tests pass.
+### Sprint 5 — Governance, Async Policy Overlay DMN, Policy RAG & 4-Eyes Inbox *(Milestone 2B — Major Gate)*
+- **Goal**: Enable async Policy Overlay `.dmn` toggle, multilingual Policy RAG onboarding (`BAAI/bge-m3` + pgvector iterative scan), Prompt Registry, **Credit Risk Officer** 4-Eyes Governance Inbox, and Security/SBOM & Auditor Export APIs.
+- **Deliverables**:
+  1. **Async `PATCH /fdi-core/v1/cases/{id}/overlay`** (`202 Accepted` + `OVERLAY_RECALC` job) + Policy Overlay `.dmn` (BCR, thresholds, `EXEMPT_IF`, UWC clauses) + post-onboarding Policy Pack APIs + multilingual Tab 5 Policy RAG (`document_language`, chunked 150-page parse).
+  2. Immutable DB Prompt Registry (`/admin/prompts/*`), `CONFIG_CHANGE` 4-eyes approval for post-go-live Storage/AI/Webhook edits, and **Credit Risk Officer** Governance Inbox (`DMN`, `Policy Pack`, `Prompt`, `Synonym`, `Config Change`).
+  3. Security/SBOM Vulnerability API (Dependency-Track), KPI API, `GET /audit/export` (audited), and DORA Exit Export workflow.
+- **Exit Proof (Major Gate)**: Mutually exclusive `ADMIN`/`CRO` & `maker != checker` OPA+DB tests pass; async overlay toggle & BCR exemption tests pass; Prompt rollback & Temporal replay tests pass.
 
-### Sprint 6 — FDI Studio Workbench UI *(Milestone 3A)*
-- **Goal**: Deliver the turnkey React 19 + TypeScript **FDI Studio** workbench with auto-generated types from `contracts/openapi-fdi-core.yaml`.
-- **Concrete Deliverables**:
-  1. React 19 + Vite + TypeScript + TanStack Table scaffold with auto-generated OpenAPI client + Keycloak OIDC login (role-aware navigation for all 4 roles).
-  2. **Admin Studio Views**: 6-Tab Tenant Onboarding Wizard, 4-Endpoint AI Config + Manual Warmup button (`COLD | WARMING | READY`), Simple Formula Form + embedded **`@kie-tools/dmn-editor`**, Prompt Registry Studio, Security/SBOM Vulnerability Monitor, and KPI dashboard.
-  3. **Financial Specialist Workbench**: Counterparty Carry-Over banner, Multi-Year Financial Spread Grid, side-by-side **PDF.js bounding-box highlighter** (clicking any cell jumps to source page/box), Row Remap/Split drawer, Conflict Cards, 5-W Override Lock modal, Neutral vs. Policy Overlay toggle, and Freeze Snapshot flow.
-  4. **Credit Risk Officer & Auditor Views**: 4-Eyes Approval Inbox with visual DMN & numeric diffs; read-only Auditor Workspace with WORM chain verifier & export buttons.
-- **Exit Gate Proof**: TypeScript zero-error build against `openapi-fdi-core.yaml`; Playwright/UI smoke walkthrough passing across all 4 roles.
+### Sprint 6 — FDI Studio & FDI Control Center UI *(Milestone 3A — UK/EU Accessible)*
+- **Goal**: Deliver clean, uncluttered React 19 + TypeScript UIs strictly adhering to [`docs/UI_DESIGN_SYSTEM.md`](UI_DESIGN_SYSTEM.md) (**WCAG 2.2 AA** / **EN 301 549**) backed by the BFF session layer.
+- **Deliverables**:
+  1. BFF auth wrapper (HttpOnly cookies, CSRF, step-up MFA prompt) + auto-generated TypeScript client from `contracts/openapi-fdi-core.yaml`.
+  2. **FDI Control Center** (`Admin`): 6-Tab Onboarding Wizard, 4-Endpoint AI & Warmup Panel, Simple Formula Form + `@kie-tools/dmn-editor`, Prompt Studio, Security/SBOM Monitor, KPIs.
+  3. **FDI Studio** (`Financial Specialist`): Carry-Over banner, tabular-numeral Multi-Year Spread + side-by-side PDF.js BBox Viewer, Row Remap/Conflict drawers, Peer Override Approval tab, Async Policy Overlay toggle, Freeze Snapshot.
+  4. **Governance Inbox** (`Credit Risk Officer`) & **Audit Workspace** (`Auditor`).
+- **Exit Proof**: TypeScript zero-error build; **`axe-core` WCAG 2.2 AA CI gate passes with 0 Critical/Serious violations**; full keyboard & 4-role Playwright walkthrough passes.
 
-### Sprint 7 — ARM64 AWS Deploy, Major Regression & Bank Demo Readiness Gate *(Milestone 3B — Final MVP-1 Gate)*
-- **Goal**: Deploy the full stack to AWS `t4g.medium` (`<= €25/mo`), pass the full Major Regression & Resilience Gate, and certify the Zero-PII Synthetic Demo Pack.
-- **Concrete Deliverables**:
-  1. Deploy via Terraform + GitHub Actions to `eu-central-1` `t4g.medium` (ARM64) with Caddy TLS 1.3, overnight auto-stop, and AWS Budgets active.
-  2. Run **1 live PostgreSQL S3 encrypted `pg_dump` restore drill** into a clean container + WORM hash-chain integrity check.
-  3. Execute full **Major Regression Suite**: Golden Synthetic Demo Pack (Dutch GAAP SME, UK engineering restatement, cyclical group Policy Overlay), Temporal replay suite, cross-tenant `FORCE RLS` suite, `k6`/`Locust` concurrency + cold-start stress test, Syft CycloneDX SBOM/AI-BOM + Trivy + OWASP ZAP baseline scan.
-  4. Publish operational runbooks (`docs/runbooks/`: Cold-Start Recovery, Postgres Restore Drill, CVE Incident Response) and Demo Walkthrough script.
-- **Exit Gate Proof**: Zero Critical/High unmitigated CVEs, zero Tier-1 defects, verified restore proof logged, monthly AWS run-rate verified `<= €25/mo`.
+### Sprint 7 — ARM64 AWS Deploy, Major Regression & Bank Demo Gate *(Milestone 3B — Final MVP-1 Gate)*
+- **Goal**: Deploy to AWS `t4g.medium` (`<= €25/mo`), verify 21:40 backup + restore drill, and certify the Zero-PII Synthetic Demo Pack.
+- **Deliverables**:
+  1. Terraform apply + GitHub Actions deploy to `t4g.medium` (ARM64) with Caddy TLS 1.3 + Cloudflare DNS boot updater + SSM-only admin access + `21:40` `pg_dump` / `22:00` stop / `23:00` DLM snapshots.
+  2. Live **PostgreSQL S3 restore drill** into a clean container + WORM hash-chain verification + `earlyoom`/memory soak test (`< 3.0 GB` peak RSS).
+  3. Full **Major Regression Suite**: Synthetic Demo Pack E2E, Temporal replay, cross-tenant `FORCE RLS`, `k6`/`Locust` load + cold-start stress test, Syft SBOM/AI-BOM + Trivy + OWASP ZAP baseline, and operational runbooks.
+- **Exit Proof**: Zero Critical/High CVEs, zero WCAG AA blockers, verified restore proof, monthly AWS run-rate verified `<= €25/mo`.

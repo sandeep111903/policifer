@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (NEVER commit terraform.tfvars — ignored by .gitignore)
+aws_region         = "eu-central-1" # or "eu-north-1"
+owner              = "sandeep"
+alert_email        = "YOUR_EMAIL@example.com"
+monthly_budget_usd = 27
+domain_name        = "YOUR_DOMAIN.com"
