@@ -1,0 +1,770 @@
+openapi: 3.1.0
+info:
+  title: Standalone FDI (fdi_core) API
+  description: "Sovereign Financial Document Intelligence \u2014 Platform Control\
+    \ Plane (/fdi-platform/v1) & Tenant Runtime (/fdi-core/v1)."
+  version: 1.0.0
+paths:
+  /fdi-core/v1/health/live:
+    get:
+      tags:
+      - Health
+      summary: Health Live
+      operationId: health_live_fdi_core_v1_health_live_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+      x-fdi-permission: public
+  /fdi-core/v1/health/ready:
+    get:
+      tags:
+      - Health
+      summary: Health Ready
+      operationId: health_ready_fdi_core_v1_health_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+      x-fdi-permission: internal
+  /fdi-core/v1/me:
+    get:
+      tags:
+      - Identity
+      summary: Get Me
+      operationId: get_me_fdi_core_v1_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+      x-fdi-permission: authenticated
+  /fdi-platform/v1/tenants:
+    post:
+      tags:
+      - Platform Control Plane
+      summary: Create Tenant
+      operationId: create_tenant_fdi_platform_v1_tenants_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreatedResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: platform:tenant:create
+  /fdi-platform/v1/tenants/{tenant_id}/suspend:
+    post:
+      tags:
+      - Platform Control Plane
+      summary: Suspend Tenant
+      operationId: suspend_tenant_fdi_platform_v1_tenants__tenant_id__suspend_post
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Tenant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantLifecycleRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantLifecycleResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: platform:tenant:suspend
+  /fdi-core/v1/admin/onboarding/idp:
+    put:
+      tags:
+      - FDI Control Center Onboarding
+      summary: Onboarding Tab1 Idp
+      operationId: onboarding_tab1_idp_fdi_core_v1_admin_onboarding_idp_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnboardingIdpRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingIdpResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: onboarding:configure
+  /fdi-core/v1/admin/onboarding/storage:
+    put:
+      tags:
+      - FDI Control Center Onboarding
+      summary: Onboarding Tab2 Storage
+      operationId: onboarding_tab2_storage_fdi_core_v1_admin_onboarding_storage_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnboardingStorageRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingStorageResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: onboarding:configure
+  /fdi-core/v1/admin/onboarding/ai-endpoints/{role}:
+    put:
+      tags:
+      - FDI Control Center Onboarding
+      summary: Onboarding Tab3 Ai Endpoint
+      operationId: onboarding_tab3_ai_endpoint_fdi_core_v1_admin_onboarding_ai_endpoints__role__put
+      parameters:
+      - name: role
+        in: path
+        required: true
+        schema:
+          enum:
+          - PARSER
+          - LLM
+          - VLM
+          - EMBEDDING
+          type: string
+          title: Role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnboardingAiEndpointRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingAiEndpointResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: onboarding:configure
+  /fdi-core/v1/admin/onboarding/defaults:
+    put:
+      tags:
+      - FDI Control Center Onboarding
+      summary: Onboarding Tab4 Defaults
+      operationId: onboarding_tab4_defaults_fdi_core_v1_admin_onboarding_defaults_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnboardingDefaultsRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingDefaultsResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: onboarding:configure
+  /fdi-core/v1/admin/onboarding/activate:
+    post:
+      tags:
+      - FDI Control Center Onboarding
+      summary: Onboarding Tab6 Activate
+      operationId: onboarding_tab6_activate_fdi_core_v1_admin_onboarding_activate_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingActivateResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: onboarding:configure
+components:
+  schemas:
+    CreateTenantRequest:
+      properties:
+        tenant_slug:
+          type: string
+          maxLength: 32
+          minLength: 3
+          pattern: ^[a-z0-9][a-z0-9-]{2,31}$
+          title: Tenant Slug
+        legal_name:
+          type: string
+          maxLength: 200
+          minLength: 2
+          title: Legal Name
+        country_code:
+          type: string
+          pattern: ^[A-Z]{2}$
+          title: Country Code
+        default_language:
+          type: string
+          maxLength: 10
+          minLength: 2
+          title: Default Language
+          default: en
+        supported_languages:
+          items:
+            type: string
+          type: array
+          maxItems: 12
+          minItems: 1
+          title: Supported Languages
+        data_residency_mode:
+          type: string
+          enum:
+          - SYNTHETIC_MVP
+          - EU_VPC_ONLY
+          - BYOC
+          title: Data Residency Mode
+          default: SYNTHETIC_MVP
+        sod_enforced:
+          type: boolean
+          title: Sod Enforced
+          default: true
+        portfolio_walls_enabled:
+          type: boolean
+          title: Portfolio Walls Enabled
+          default: true
+        first_admin_email:
+          type: string
+          maxLength: 254
+          minLength: 5
+          title: First Admin Email
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_slug
+      - legal_name
+      - country_code
+      - first_admin_email
+      title: CreateTenantRequest
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: HealthResponse
+    MeResponse:
+      properties:
+        sub:
+          type: string
+          title: Sub
+        tenant_slug:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tenant Slug
+        roles:
+          items:
+            type: string
+          type: array
+          title: Roles
+        allowed_portfolios:
+          items:
+            type: string
+          type: array
+          title: Allowed Portfolios
+        mfa_fresh:
+          type: boolean
+          title: Mfa Fresh
+      additionalProperties: false
+      type: object
+      required:
+      - sub
+      - tenant_slug
+      - roles
+      - allowed_portfolios
+      - mfa_fresh
+      title: MeResponse
+    OnboardingActivateResponse:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        status:
+          type: string
+          const: ACTIVE
+          title: Status
+        checks:
+          additionalProperties:
+            type: string
+            const: PASS
+          type: object
+          title: Checks
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - status
+      - checks
+      title: OnboardingActivateResponse
+    OnboardingAiEndpointRequest:
+      properties:
+        provider_type:
+          type: string
+          enum:
+          - MODAL_HTTPS
+          - AWS_VPC_VLLM
+          - BEDROCK_EU
+          - BYOC_HTTPS
+          title: Provider Type
+        endpoint_url:
+          type: string
+          maxLength: 500
+          minLength: 8
+          title: Endpoint Url
+        model_id:
+          type: string
+          maxLength: 200
+          minLength: 2
+          title: Model Id
+        compute_tier:
+          type: string
+          maxLength: 40
+          title: Compute Tier
+          default: GPU
+        timeout_s:
+          type: integer
+          maximum: 900.0
+          minimum: 5.0
+          title: Timeout S
+          default: 120
+        max_cold_start_wait_s:
+          type: integer
+          maximum: 600.0
+          minimum: 10.0
+          title: Max Cold Start Wait S
+          default: 180
+        options:
+          additionalProperties: true
+          type: object
+          title: Options
+        api_key:
+          type: string
+          maxLength: 500
+          minLength: 8
+          title: Api Key
+          description: Write-only; vaulted server-side
+        hmac_secret:
+          anyOf:
+          - type: string
+            maxLength: 500
+            minLength: 16
+          - type: 'null'
+          title: Hmac Secret
+      additionalProperties: false
+      type: object
+      required:
+      - provider_type
+      - endpoint_url
+      - model_id
+      - api_key
+      title: OnboardingAiEndpointRequest
+    OnboardingAiEndpointResponse:
+      properties:
+        config_id:
+          type: string
+          title: Config Id
+        endpoint_role:
+          type: string
+          enum:
+          - PARSER
+          - LLM
+          - VLM
+          - EMBEDDING
+          title: Endpoint Role
+        model_id:
+          type: string
+          title: Model Id
+        egress_check:
+          type: string
+          const: PASSED
+          title: Egress Check
+        license_check:
+          type: string
+          const: APACHE_2_0_OR_MIT
+          title: License Check
+      additionalProperties: false
+      type: object
+      required:
+      - config_id
+      - endpoint_role
+      - model_id
+      - egress_check
+      - license_check
+      title: OnboardingAiEndpointResponse
+    OnboardingDefaultsRequest:
+      properties:
+        primary_gaap:
+          type: string
+          enum:
+          - DUTCH_GAAP
+          - IFRS
+          - UK_GAAP
+          - HGB
+          title: Primary Gaap
+          default: IFRS
+        default_currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Default Currency
+          default: EUR
+        fiscal_year_convention:
+          type: string
+          enum:
+          - CALENDAR
+          - CUSTOM
+          title: Fiscal Year Convention
+          default: CALENDAR
+      additionalProperties: false
+      type: object
+      title: OnboardingDefaultsRequest
+    OnboardingDefaultsResponse:
+      properties:
+        seeded_fields:
+          type: integer
+          title: Seeded Fields
+        neutral_dmn_version:
+          type: integer
+          title: Neutral Dmn Version
+        prompt_pack_version:
+          type: integer
+          title: Prompt Pack Version
+      additionalProperties: false
+      type: object
+      required:
+      - seeded_fields
+      - neutral_dmn_version
+      - prompt_pack_version
+      title: OnboardingDefaultsResponse
+    OnboardingIdpRequest:
+      properties:
+        idp_protocol:
+          type: string
+          enum:
+          - OIDC
+          - SAML
+          title: Idp Protocol
+        idp_issuer_url:
+          type: string
+          maxLength: 500
+          minLength: 8
+          title: Idp Issuer Url
+        client_id:
+          type: string
+          maxLength: 200
+          minLength: 2
+          title: Client Id
+        client_secret:
+          type: string
+          maxLength: 500
+          minLength: 8
+          title: Client Secret
+          description: Write-only; vaulted server-side
+        role_claim_map:
+          additionalProperties:
+            type: string
+          type: object
+          title: Role Claim Map
+      additionalProperties: false
+      type: object
+      required:
+      - idp_protocol
+      - idp_issuer_url
+      - client_id
+      - client_secret
+      title: OnboardingIdpRequest
+    OnboardingIdpResponse:
+      properties:
+        idp_config_id:
+          type: string
+          title: Idp Config Id
+        idp_protocol:
+          type: string
+          enum:
+          - OIDC
+          - SAML
+          title: Idp Protocol
+        secret_stored:
+          type: boolean
+          title: Secret Stored
+          default: true
+      additionalProperties: false
+      type: object
+      required:
+      - idp_config_id
+      - idp_protocol
+      title: OnboardingIdpResponse
+    OnboardingStorageRequest:
+      properties:
+        provision_mode:
+          type: string
+          enum:
+          - AUTO_CREATE
+          - CONNECT_EXISTING
+          title: Provision Mode
+        provider:
+          type: string
+          enum:
+          - AWS_S3
+          - S3_COMPAT
+          - AZURE_BLOB
+          title: Provider
+        repository_name:
+          type: string
+          maxLength: 128
+          minLength: 3
+          title: Repository Name
+        region:
+          type: string
+          maxLength: 40
+          minLength: 2
+          title: Region
+        endpoint_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Endpoint Url
+        base_prefix:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Base Prefix
+        kms_key_arn:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Kms Key Arn
+        object_lock_mode:
+          type: string
+          enum:
+          - NONE
+          - GOVERNANCE
+          title: Object Lock Mode
+          default: GOVERNANCE
+        credential_secret:
+          type: string
+          maxLength: 1000
+          minLength: 8
+          title: Credential Secret
+          description: Write-only; vaulted server-side
+      additionalProperties: false
+      type: object
+      required:
+      - provision_mode
+      - provider
+      - repository_name
+      - region
+      - base_prefix
+      - credential_secret
+      title: OnboardingStorageRequest
+    OnboardingStorageResponse:
+      properties:
+        storage_config_id:
+          type: string
+          title: Storage Config Id
+        connection_verified:
+          type: boolean
+          title: Connection Verified
+        object_lock_mode:
+          type: string
+          enum:
+          - NONE
+          - GOVERNANCE
+          title: Object Lock Mode
+      additionalProperties: false
+      type: object
+      required:
+      - storage_config_id
+      - connection_verified
+      - object_lock_mode
+      title: OnboardingStorageResponse
+    TenantCreatedResponse:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        tenant_slug:
+          type: string
+          title: Tenant Slug
+        status:
+          type: string
+          enum:
+          - ONBOARDING
+          - ACTIVE
+          - SUSPENDED
+          - OFFBOARDED
+          title: Status
+        keycloak_realm:
+          type: string
+          title: Keycloak Realm
+        temporal_namespace:
+          type: string
+          title: Temporal Namespace
+        first_admin_invite_issued:
+          type: boolean
+          title: First Admin Invite Issued
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - tenant_slug
+      - status
+      - keycloak_realm
+      - temporal_namespace
+      - first_admin_invite_issued
+      title: TenantCreatedResponse
+    TenantLifecycleRequest:
+      properties:
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 10
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      title: TenantLifecycleRequest
+    TenantLifecycleResponse:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        status:
+          type: string
+          enum:
+          - ONBOARDING
+          - ACTIVE
+          - SUSPENDED
+          - OFFBOARDED
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - status
+      title: TenantLifecycleResponse
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

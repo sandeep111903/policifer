@@ -1,0 +1,207 @@
+"""Subdomain tenant resolution, pinned JWKS JWT verification, and OPA authorization."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from fastapi import Request
+
+from src.fdi_core.config import settings
+from src.fdi_core.errors import FdiProblemError
+from src.fdi_core.ports.interfaces import (
+    ActorPrincipal,
+    TenantContext,
+    TenantRepositoryPort,
+)
+
+
+def extract_tenant_slug_from_host(host_header: str) -> str | None:
+    """Resolve tenant_slug strictly from request Host subdomain (never from unverified JWT claims)."""
+    host = host_header.split(":", 1)[0].strip().lower()
+    suffix = settings.api_host_suffix.lower()
+    if host.endswith(suffix) and len(host) > len(suffix):
+        slug = host[: -len(suffix)]
+        if "." not in slug and slug:
+            return slug
+    return None
+
+
+def expected_issuer_for_realm(realm: str) -> str:
+    base = settings.keycloak_internal_base_url.rstrip("/")
+    return f"{base}/realms/{realm}"
+
+
+def validate_jwt_claims(
+    *,
+    claims: dict[str, Any],
+    algorithm: str,
+    expected_realm: str,
+    expected_tenant_slug: str | None,
+) -> ActorPrincipal:
+    """Enforce Security Blocker #1: RS256/ES256 only, pinned iss/aud/azp, tenant == host."""
+    if algorithm not in settings.allowed_jwt_algorithms:
+        raise FdiProblemError(
+            status=401,
+            error_code="INVALID_TOKEN_ALGORITHM",
+            title="Unauthorized",
+            detail="Authentication token algorithm is not permitted.",
+        )
+    expected_iss = expected_issuer_for_realm(expected_realm)
+    if claims.get("iss") != expected_iss:
+        raise FdiProblemError(
+            status=401,
+            error_code="TOKEN_ISSUER_MISMATCH",
+            title="Unauthorized",
+            detail="Token issuer does not match the resolved realm.",
+        )
+    aud = claims.get("aud")
+    aud_ok = aud == settings.jwt_audience or (isinstance(aud, list) and settings.jwt_audience in aud)
+    if not aud_ok:
+        raise FdiProblemError(
+            status=401,
+            error_code="TOKEN_AUDIENCE_MISMATCH",
+            title="Unauthorized",
+            detail="Token audience is invalid for this API.",
+        )
+    if not claims.get("azp"):
+        raise FdiProblemError(
+            status=401,
+            error_code="TOKEN_AZP_MISSING",
+            title="Unauthorized",
+            detail="Authorized party claim is missing.",
+        )
+    now = int(time.time())
+    if int(claims.get("exp", 0)) <= now:
+        raise FdiProblemError(
+            status=401,
+            error_code="TOKEN_EXPIRED",
+            title="Unauthorized",
+            detail="Authentication token has expired.",
+        )
+    token_slug = claims.get("tenant_slug")
+    if expected_tenant_slug is not None and token_slug != expected_tenant_slug:
+        raise FdiProblemError(
+            status=403,
+            error_code="TENANT_MISMATCH",
+            title="Forbidden",
+            detail="Token tenant does not match request host.",
+        )
+
+    auth_time = int(claims.get("auth_time", 0))
+    auth_age = max(0, now - auth_time) if auth_time else 999999
+    roles = frozenset(claims.get("roles", []))
+    portfolios = frozenset(claims.get("allowed_portfolios", []))
+    return ActorPrincipal(
+        sub=str(claims["sub"]),
+        tenant_slug=token_slug,
+        roles=roles,
+        acr=str(claims.get("acr", "pwd")),
+        auth_age_seconds=auth_age,
+        allowed_portfolios=portfolios,
+    )
+
+
+def require_step_up_mfa(actor: ActorPrincipal) -> None:
+    """RFC 9470 step-up MFA enforcement for high-impact actions."""
+    if actor.acr != "mfa" or actor.auth_age_seconds > settings.max_step_up_mfa_age_s:
+        raise FdiProblemError(
+            status=401,
+            error_code="INSUFFICIENT_USER_AUTHENTICATION",
+            title="Step-Up MFA Required",
+            detail="Recent multi-factor authentication is required for this operation.",
+            headers={
+                "WWW-Authenticate": f'Bearer error="insufficient_user_authentication", acr_values="mfa", max_age="{settings.max_step_up_mfa_age_s}"'
+            },
+        )
+
+
+def evaluate_policy_local(
+    *,
+    plane: str,
+    action: str,
+    actor: ActorPrincipal,
+    resource_tenant_slug: str | None = None,
+    resource_portfolio_id: str | None = None,
+    request_type: str | None = None,
+    maker_actor_id: str | None = None,
+) -> bool:
+    """Mirror of infra/local/opa/policy.rego for deterministic unit testing and defense-in-depth."""
+    if "ADMIN" in actor.roles and "CREDIT_RISK_OFFICER" in actor.roles:
+        return False
+
+    mfa_ok = actor.acr == "mfa" and actor.auth_age_seconds <= settings.max_step_up_mfa_age_s
+
+    if plane == "platform":
+        return "PLATFORM_OPERATOR" in actor.roles and mfa_ok
+
+    if resource_tenant_slug is not None and actor.tenant_slug != resource_tenant_slug:
+        return False
+
+    portfolio_ok = (
+        "AUDITOR" in actor.roles
+        or resource_portfolio_id is None
+        or resource_portfolio_id in actor.allowed_portfolios
+    )
+    if not portfolio_ok:
+        return False
+
+    if "ADMIN" in actor.roles and action in {
+        "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
+        "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
+        "ai_endpoint:warmup", "security:read", "kpi:read",
+    }:
+        return True
+
+    if "FINANCIAL_SPECIALIST" in actor.roles and action == "approval:decide":
+        return (
+            request_type in {"MATERIAL_OVERRIDE", "TIER1_WAIVER"}
+            and actor.sub != maker_actor_id
+            and mfa_ok
+        )
+
+    if "CREDIT_RISK_OFFICER" in actor.roles and action == "approval:decide":
+        return (
+            request_type in {
+                "DMN_NEUTRAL_EDIT", "POLICY_PACK_PROMOTE", "PROMPT_PROMOTE",
+                "SYNONYM_PROMOTE", "CONFIG_CHANGE", "EXIT_EXPORT", "DESTRUCTIVE_ADMIN",
+            }
+            and actor.sub != maker_actor_id
+            and mfa_ok
+        )
+
+    return bool(
+        "AUDITOR" in actor.roles
+        and action
+        in {
+            "case:read",
+            "spread:read",
+            "document:read",
+            "job:read",
+            "approval:read",
+            "audit:read",
+            "audit:export",
+            "security:read",
+            "config:read_redacted",
+        }
+    )
+
+
+def resolve_host_tenant(request: Request, repo: TenantRepositoryPort) -> TenantContext:
+    slug = extract_tenant_slug_from_host(request.headers.get("host", ""))
+    if not slug:
+        raise FdiProblemError(
+            status=400,
+            error_code="TENANT_HOST_REQUIRED",
+            title="Tenant Subdomain Required",
+            detail="Tenant API requests must target a valid tenant subdomain.",
+        )
+    tenant = repo.resolve_by_slug(slug)
+    if tenant is None:
+        raise FdiProblemError(
+            status=404,
+            error_code="RESOURCE_NOT_FOUND",
+            title="Not Found",
+            detail="Requested resource was not found.",
+        )
+    return tenant

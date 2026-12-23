@@ -1,0 +1,54 @@
+"""RFC 9457 Problem Details (application/problem+json) error contract."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+
+class FdiProblemError(Exception):
+    """Structured domain/security error rendered strictly as RFC 9457 Problem Details."""
+
+    def __init__(
+        self,
+        *,
+        status: int,
+        error_code: str,
+        title: str,
+        detail: str,
+        headers: dict[str, str] | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.error_code = error_code
+        self.title = title
+        self.detail = detail
+        self.headers = dict(headers or {})
+        self.retry_after_seconds = retry_after_seconds
+        if retry_after_seconds is not None:
+            self.headers["Retry-After"] = str(retry_after_seconds)
+
+
+async def fdi_problem_handler(request: Request, exc: FdiProblemError) -> JSONResponse:
+    correlation_id = getattr(request.state, "correlation_id", "unknown")
+    payload: dict[str, Any] = {
+        "type": f"https://fdi.internal/errors/{exc.error_code.lower().replace('_', '-')}",
+        "title": exc.title,
+        "status": exc.status,
+        "detail": exc.detail,
+        "instance": str(request.url.path),
+        "error_code": exc.error_code,
+        "correlation_id": correlation_id,
+    }
+    if exc.retry_after_seconds is not None:
+        payload["retry_after_seconds"] = exc.retry_after_seconds
+    headers = {"X-Correlation-ID": correlation_id, **exc.headers}
+    return JSONResponse(
+        status_code=exc.status,
+        content=payload,
+        media_type="application/problem+json",
+        headers=headers,
+    )

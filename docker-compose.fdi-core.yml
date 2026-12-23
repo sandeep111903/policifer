@@ -6,6 +6,7 @@ name: fdi-core-local
 services:
   postgres:
     image: pgvector/pgvector:pg16
+    container_name: fdi-postgres
     restart: unless-stopped
     mem_limit: 512m
     environment:
@@ -91,7 +92,7 @@ services:
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
       JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx384m"
-      JAVA_OPTS_APPEND: "-XX:MaxMetaspaceSize=160m -XX:+UseSerialGC -Xss512k"
+      JAVA_OPTS_APPEND: "-XX:MaxMetaspaceSize=160m -Xss512k"
     command: ["start", "--optimized", "--hostname-strict=false"]
     # Admin UI bound to localhost only (never exposed on public Caddy in AWS; use SSM port-forward)
     ports:

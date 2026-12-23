@@ -1,0 +1,91 @@
+"""Hexagonal Port protocols (zero vendor SDK imports in core domain/API)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+
+@dataclass(frozen=True)
+class TenantContext:
+    tenant_id: str
+    tenant_slug: str
+    keycloak_realm: str
+    temporal_namespace: str
+    status: str
+    data_residency_mode: str
+    portfolio_walls_enabled: bool = True
+    sod_enforced: bool = True
+    default_language: str = "en"
+    supported_languages: tuple[str, ...] = ("en",)
+
+
+@dataclass(frozen=True)
+class ActorPrincipal:
+    sub: str
+    tenant_slug: str | None
+    roles: frozenset[str]
+    acr: str = "pwd"
+    auth_age_seconds: int = 9999
+    allowed_portfolios: frozenset[str] = field(default_factory=frozenset)
+
+
+class TenantRepositoryPort(Protocol):
+    def resolve_by_slug(self, slug: str) -> TenantContext | None: ...
+    def create_tenant(self, data: dict[str, Any]) -> TenantContext: ...
+    def update_tenant_status(self, tenant_id: str, status: str) -> TenantContext: ...
+    def save_idp_config(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
+    def save_storage_config(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
+    def save_ai_endpoint(self, tenant_id: str, role: str, data: dict[str, Any]) -> dict[str, Any]: ...
+    def save_defaults(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
+    def activate_tenant(self, tenant_id: str) -> dict[str, Any]: ...
+
+
+class SecretStorePort(Protocol):
+    """Write-only secret storage under server-derived /fdi/<env>/tenants/<id>/... paths."""
+
+    def put_secret(self, path: str, plaintext: str) -> str: ...
+
+
+class StoragePort(Protocol):
+    def test_connection(self, config: dict[str, Any]) -> bool: ...
+
+
+class IdentityProviderPort(Protocol):
+    def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]: ...
+
+
+class WorkflowPort(Protocol):
+    def provision_namespace(self, temporal_namespace: str) -> bool: ...
+
+
+class IdempotencyStorePort(Protocol):
+    def acquire(
+        self,
+        *,
+        tenant_id: str,
+        principal: str,
+        endpoint: str,
+        key: str,
+        request_hash: str,
+    ) -> tuple[str, int | None, dict[str, Any] | None]: ...
+
+    def complete(
+        self,
+        *,
+        tenant_id: str,
+        principal: str,
+        endpoint: str,
+        key: str,
+        status_code: int,
+        body: dict[str, Any],
+    ) -> None: ...
+
+    def release_on_server_error(
+        self,
+        *,
+        tenant_id: str,
+        principal: str,
+        endpoint: str,
+        key: str,
+    ) -> None: ...

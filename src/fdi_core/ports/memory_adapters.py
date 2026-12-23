@@ -1,0 +1,191 @@
+"""In-memory test/dev adapters implementing Hexagonal Ports cleanly (zero vendor SDK coupling)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from src.fdi_core.errors import FdiProblemError
+from src.fdi_core.ports.interfaces import TenantContext
+
+
+class InMemoryTenantRepository:
+    def __init__(self) -> None:
+        self.tenants_by_slug: dict[str, TenantContext] = {}
+        self.tenants_by_id: dict[str, TenantContext] = {}
+        self.idp_configs: dict[str, dict[str, Any]] = {}
+        self.storage_configs: dict[str, dict[str, Any]] = {}
+        self.ai_endpoints: dict[tuple[str, str], dict[str, Any]] = {}
+        self.defaults: dict[str, dict[str, Any]] = {}
+
+    def resolve_by_slug(self, slug: str) -> TenantContext | None:
+        return self.tenants_by_slug.get(slug)
+
+    def create_tenant(self, data: dict[str, Any]) -> TenantContext:
+        slug = data["tenant_slug"]
+        if slug in self.tenants_by_slug:
+            raise FdiProblemError(
+                status=409,
+                error_code="TENANT_SLUG_EXISTS",
+                title="Conflict",
+                detail="A tenant with this slug already exists.",
+            )
+        ctx = TenantContext(
+            tenant_id=str(uuid.uuid4()),
+            tenant_slug=slug,
+            keycloak_realm=slug,
+            temporal_namespace=f"fdi-{slug}",
+            status="ONBOARDING",
+            data_residency_mode=data["data_residency_mode"],
+            portfolio_walls_enabled=data.get("portfolio_walls_enabled", True),
+            sod_enforced=data.get("sod_enforced", True),
+            default_language=data.get("default_language", "en"),
+            supported_languages=tuple(data.get("supported_languages", ["en"])),
+        )
+        self.tenants_by_slug[slug] = ctx
+        self.tenants_by_id[ctx.tenant_id] = ctx
+        return ctx
+
+    def update_tenant_status(self, tenant_id: str, status: str) -> TenantContext:
+        cur = self.tenants_by_id.get(tenant_id)
+        if cur is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Tenant not found.")
+        updated = TenantContext(**{**cur.__dict__, "status": status})
+        self.tenants_by_id[tenant_id] = updated
+        self.tenants_by_slug[updated.tenant_slug] = updated
+        return updated
+
+    def save_idp_config(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        rec = {"idp_config_id": str(uuid.uuid4()), **data}
+        self.idp_configs[tenant_id] = rec
+        return rec
+
+    def save_storage_config(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        rec = {"storage_config_id": str(uuid.uuid4()), **data}
+        self.storage_configs[tenant_id] = rec
+        return rec
+
+    def save_ai_endpoint(self, tenant_id: str, role: str, data: dict[str, Any]) -> dict[str, Any]:
+        rec = {"config_id": str(uuid.uuid4()), "endpoint_role": role, **data}
+        self.ai_endpoints[(tenant_id, role)] = rec
+        return rec
+
+    def save_defaults(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        self.defaults[tenant_id] = dict(data)
+        return {"seeded_fields": 53, "neutral_dmn_version": 1, "prompt_pack_version": 1}
+
+    def activate_tenant(self, tenant_id: str) -> dict[str, Any]:
+        missing: list[str] = []
+        if tenant_id not in self.storage_configs:
+            missing.append("storage")
+        for role in ("PARSER", "LLM", "VLM", "EMBEDDING"):
+            if (tenant_id, role) not in self.ai_endpoints:
+                missing.append(f"ai_endpoint:{role}")
+        if tenant_id not in self.defaults:
+            missing.append("defaults")
+        if missing:
+            raise FdiProblemError(
+                status=422,
+                error_code="ONBOARDING_INCOMPLETE",
+                title="Onboarding Incomplete",
+                detail=f"Mandatory onboarding steps incomplete: {', '.join(missing)}.",
+            )
+        self.update_tenant_status(tenant_id, "ACTIVE")
+        return {
+            "tenant_id": tenant_id,
+            "status": "ACTIVE",
+            "checks": {
+                "rls_isolation": "PASS",
+                "storage_probe": "PASS",
+                "neutral_dmn_golden": "PASS",
+                "worm_audit": "PASS",
+            },
+        }
+
+
+class InMemorySecretStore:
+    def __init__(self) -> None:
+        self.vault: dict[str, str] = {}
+
+    def put_secret(self, path: str, plaintext: str) -> str:
+        self.vault[path] = plaintext
+        return path
+
+
+class InMemoryStorageAdapter:
+    def test_connection(self, config: dict[str, Any]) -> bool:
+        return bool(config.get("repository_name"))
+
+
+class InMemoryIdentityProviderAdapter:
+    def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]:
+        return {"realm": tenant_slug, "invite_sent_to": admin_email}
+
+
+class InMemoryWorkflowAdapter:
+    def provision_namespace(self, temporal_namespace: str) -> bool:
+        return bool(temporal_namespace)
+
+
+class InMemoryIdempotencyStore:
+    """Scoped (tenant, principal, endpoint, key) store — NEVER caches 5xx responses."""
+
+    def __init__(self) -> None:
+        self._records: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+
+    def acquire(
+        self,
+        *,
+        tenant_id: str,
+        principal: str,
+        endpoint: str,
+        key: str,
+        request_hash: str,
+    ) -> tuple[str, int | None, dict[str, Any] | None]:
+        k = (tenant_id, principal, endpoint, key)
+        existing = self._records.get(k)
+        if existing is None:
+            self._records[k] = {"state": "IN_PROGRESS", "request_hash": request_hash}
+            return ("ACQUIRED", None, None)
+        if existing["request_hash"] != request_hash:
+            raise FdiProblemError(
+                status=409,
+                error_code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+                title="Idempotency Conflict",
+                detail="Idempotency-Key was already used with a different request payload.",
+            )
+        if existing["state"] == "IN_PROGRESS":
+            raise FdiProblemError(
+                status=409,
+                error_code="IDEMPOTENCY_IN_PROGRESS",
+                title="Request Already In Progress",
+                detail="An identical request with this Idempotency-Key is currently processing.",
+            )
+        return ("REPLAY", existing["status_code"], existing["body"])
+
+    def complete(
+        self,
+        *,
+        tenant_id: str,
+        principal: str,
+        endpoint: str,
+        key: str,
+        status_code: int,
+        body: dict[str, Any],
+    ) -> None:
+        if status_code >= 500:
+            self.release_on_server_error(tenant_id=tenant_id, principal=principal, endpoint=endpoint, key=key)
+            return
+        k = (tenant_id, principal, endpoint, key)
+        if k in self._records:
+            self._records[k].update({"state": "COMPLETED", "status_code": status_code, "body": body})
+
+    def release_on_server_error(
+        self,
+        *,
+        tenant_id: str,
+        principal: str,
+        endpoint: str,
+        key: str,
+    ) -> None:
+        self._records.pop((tenant_id, principal, endpoint, key), None)
