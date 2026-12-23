@@ -6,13 +6,23 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
+from src.fdi_core.adapters.kie_dmn_adapter import (
+    InMemoryDmnModelRepository,
+    LocalReferenceDmnAdapter,
+    run_golden_dry_run,
+    validate_dmn_xml_safe,
+)
 from src.fdi_core.errors import FdiProblemError, fdi_problem_handler
+from src.fdi_core.ports.dmn_port import (
+    DecisionAndFormulaPort,
+    DmnModelRepositoryPort,
+)
 from src.fdi_core.ports.interfaces import (
     ActorPrincipal,
     IdempotencyStorePort,
@@ -29,6 +39,15 @@ from src.fdi_core.ports.memory_adapters import (
     InMemoryStorageAdapter,
     InMemoryTenantRepository,
     InMemoryWorkflowAdapter,
+)
+from src.fdi_core.schemas.dmn import (
+    CreateDmnDraftRequest,
+    DmnDraftResponse,
+    DmnDryRunResponse,
+    DmnGoldenSummary,
+    DmnModelListResponse,
+    DmnModelSummary,
+    DmnValidationSummary,
 )
 from src.fdi_core.schemas.onboarding import (
     CreateTenantRequest,
@@ -69,6 +88,8 @@ class AppContainer:
     workflow: WorkflowPort
     idempotency: IdempotencyStorePort
     actor_resolver: Callable[[Request], ActorPrincipal]
+    dmn_engine: DecisionAndFormulaPort = field(default_factory=LocalReferenceDmnAdapter)
+    dmn_models: DmnModelRepositoryPort = field(default_factory=InMemoryDmnModelRepository)
 
 
 def _hash_payload(obj: Any) -> str:
@@ -256,10 +277,10 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     # =========================================================================
     # Group 1: FDI Control Center 6-Tab Onboarding (/fdi-core/v1/admin/onboarding/*)
     # =========================================================================
-    def _require_tenant_admin(request: Request, actor: ActorPrincipal):
+    def _require_tenant_admin(request: Request, actor: ActorPrincipal, action: str = "onboarding:configure"):
         tenant = resolve_host_tenant(request, container.tenants)
         if not evaluate_policy_local(
-            plane="tenant", action="onboarding:configure", actor=actor, resource_tenant_slug=tenant.tenant_slug
+            plane="tenant", action=action, actor=actor, resource_tenant_slug=tenant.tenant_slug
         ):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
         return tenant
@@ -406,6 +427,152 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                 tenant_id=tenant.tenant_id, principal=actor.sub, endpoint="POST:/fdi-core/v1/admin/onboarding/activate", key=key
             )
             raise
+
+    # =========================================================================
+    # Group 7: FDI Control Center — Neutral DMN Studio (/fdi-core/v1/admin/dmn-models)
+    # =========================================================================
+    @app.get(
+        "/fdi-core/v1/admin/dmn-models",
+        response_model=DmnModelListResponse,
+        tags=["FDI Control Center DMN Studio"],
+        openapi_extra={"x-fdi-permission": "dmn:draft"},
+    )
+    def list_dmn_models(
+        request: Request,
+        actor: ActorDep,
+    ) -> DmnModelListResponse:
+        tenant = _require_tenant_admin(request, actor, action="dmn:draft")
+        records = container.dmn_models.list_models(tenant.tenant_id)
+        return DmnModelListResponse(
+            models=[
+                DmnModelSummary(
+                    model_id=r.model_id,
+                    model_key=r.model_key,
+                    layer=r.layer,  # type: ignore[arg-type]
+                    version=r.version,
+                    status=r.status,  # type: ignore[arg-type]
+                    xml_sha256=r.xml_sha256,
+                    is_platform_baseline=r.is_platform_baseline,
+                    row_version=r.row_version,
+                    has_dry_run_report=r.golden_vector_report is not None,
+                )
+                for r in records
+            ]
+        )
+
+    @app.post(
+        "/fdi-core/v1/admin/dmn-models/draft",
+        response_model=DmnDraftResponse,
+        status_code=201,
+        tags=["FDI Control Center DMN Studio"],
+        openapi_extra={"x-fdi-permission": "dmn:draft"},
+    )
+    def create_dmn_draft(
+        request: Request,
+        body: CreateDmnDraftRequest,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
+        tenant = _require_tenant_admin(request, actor, action="dmn:draft")
+        key = _validate_uuid(idempotency_key)
+        # Validate XXE safety and <= 2 MiB cap before hashing/storing
+        xml_sha, _, _, _, _ = validate_dmn_xml_safe(body.dmn_xml)
+        req_hash = _hash_payload({"model_key": body.model_key, "layer": body.layer, "xml_sha256": xml_sha})
+
+        endpoint = "POST:/fdi-core/v1/admin/dmn-models/draft"
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, request_hash=req_hash
+        )
+        if state == "REPLAY" and cached_status is not None and cached_body is not None:
+            return JSONResponse(status_code=cached_status, content=cached_body)
+
+        try:
+            corr_id = getattr(request.state, "correlation_id", None)
+            val = container.dmn_engine.validate_dmn(body.dmn_xml, correlation_id=corr_id)
+            if not val.valid:
+                raise FdiProblemError(
+                    status=422,
+                    error_code="DMN_VALIDATION_FAILED",
+                    title="DMN Validation Failed",
+                    detail="Submitted DMN XML failed schema, FEEL, or decision-table validation.",
+                )
+            rec = container.dmn_models.create_draft(
+                tenant.tenant_id,
+                model_key=body.model_key,
+                layer=body.layer,
+                dmn_xml=body.dmn_xml,
+                xml_sha256=val.xml_sha256,
+                created_by_actor_id=actor.sub,
+            )
+            resp = DmnDraftResponse(
+                model_id=rec.model_id,
+                model_key=rec.model_key,
+                layer=rec.layer,  # type: ignore[arg-type]
+                version=rec.version,
+                status="DRAFT",
+                xml_sha256=rec.xml_sha256,
+                validation=DmnValidationSummary(
+                    valid=val.valid,
+                    xml_sha256=val.xml_sha256,
+                    model_name=val.model_name,
+                    model_namespace=val.model_namespace,
+                    decision_count=val.decision_count,
+                    input_count=val.input_count,
+                    errors=list(val.errors),
+                    warnings=list(val.warnings),
+                ),
+            ).model_dump()
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint,
+                key=key, status_code=201, body=resp,
+            )
+            return JSONResponse(status_code=201, content=resp)
+        except FdiProblemError:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key
+            )
+            raise
+        except Exception as exc:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key
+            )
+            raise FdiProblemError(status=500, error_code="INTERNAL_ERROR", title="Internal Server Error", detail="DMN draft creation failed.") from exc
+
+    @app.post(
+        "/fdi-core/v1/admin/dmn-models/{model_id}/dry-run",
+        response_model=DmnDryRunResponse,
+        tags=["FDI Control Center DMN Studio"],
+        openapi_extra={"x-fdi-permission": "dmn:dry_run"},
+    )
+    def dry_run_dmn_model(
+        request: Request,
+        model_id: str,
+        actor: ActorDep,
+    ) -> DmnDryRunResponse:
+        tenant = _require_tenant_admin(request, actor, action="dmn:dry_run")
+        target = container.dmn_models.get_model(tenant.tenant_id, model_id)
+        if target is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+
+        baseline = container.dmn_models.get_active_neutral_baseline(tenant.tenant_id)
+        corr_id = getattr(request.state, "correlation_id", None)
+        report = run_golden_dry_run(
+            engine=container.dmn_engine,
+            candidate_xml=target.dmn_xml,
+            baseline_xml=baseline.dmn_xml,
+            correlation_id=corr_id,
+        )
+        container.dmn_models.save_dry_run_report(tenant.tenant_id, target.model_id, report)
+
+        return DmnDryRunResponse(
+            model_id=target.model_id,
+            baseline_model_id=baseline.model_id,
+            baseline_xml_sha256=baseline.xml_sha256,
+            candidate_xml_sha256=target.xml_sha256,
+            validation=DmnValidationSummary(**report["validation"]),
+            golden_summary=DmnGoldenSummary(**report["golden_summary"]),
+            impact_diff=report["impact_diff"],
+        )
 
     return app
 

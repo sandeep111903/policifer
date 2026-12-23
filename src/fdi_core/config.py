@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     api_host_suffix: str = ".api.localhost"
     keycloak_internal_base_url: str = "http://keycloak:8080"
     opa_url: str = "http://opa:8181/v1/data/fdi/authz/allow"
+    dmn_service_url: str = "http://dmn-service:8090"
+    dmn_timeout_s: float = 15.0
     jwt_audience: str = "fdi-core"
     allowed_jwt_algorithms: tuple[str, ...] = ("RS256", "ES256")
     max_step_up_mfa_age_s: int = 300

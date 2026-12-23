@@ -1,0 +1,722 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/"
+             xmlns:feel="https://www.omg.org/spec/DMN/20230324/FEEL/"
+             id="_neutral_health_ifrs_v1"
+             name="neutral-health-ifrs"
+             namespace="https://fdi-core.platform/dmn/neutral-health-ifrs/v1"
+             expressionLanguage="https://www.omg.org/spec/DMN/20230324/FEEL/"
+             typeLanguage="https://www.omg.org/spec/DMN/20230324/FEEL/"
+             exporter="Standalone FDI Platform"
+             exporterVersion="1.0.0">
+
+  <!-- ===================================================================== -->
+  <!-- Input Data Definitions (Canonical IFRS Fields + Neutral Parameters)   -->
+  <!-- Zero policy thresholds; zero TEST-CRP-001 references.                 -->
+  <!-- ===================================================================== -->
+
+  <!-- Neutral calculation parameters -->
+  <inputData id="_in_include_subordinated_in_debt" name="include_subordinated_in_debt">
+    <variable name="include_subordinated_in_debt" typeRef="boolean"/>
+  </inputData>
+  <inputData id="_in_interest_cover_basis" name="interest_cover_basis">
+    <variable name="interest_cover_basis" typeRef="string"/>
+  </inputData>
+  <inputData id="_in_wc_days_vat_adjust" name="wc_days_vat_adjust">
+    <variable name="wc_days_vat_adjust" typeRef="boolean"/>
+  </inputData>
+  <inputData id="_in_vatRate" name="vatRate">
+    <variable name="vatRate" typeRef="number"/>
+  </inputData>
+
+  <!-- Income Statement inputs -->
+  <inputData id="_in_revenue" name="revenue"><variable name="revenue" typeRef="number"/></inputData>
+  <inputData id="_in_cogs" name="cogs"><variable name="cogs" typeRef="number"/></inputData>
+  <inputData id="_in_grossMargin" name="grossMargin"><variable name="grossMargin" typeRef="number"/></inputData>
+  <inputData id="_in_staffCosts" name="staffCosts"><variable name="staffCosts" typeRef="number"/></inputData>
+  <inputData id="_in_ebitda" name="ebitda"><variable name="ebitda" typeRef="number"/></inputData>
+  <inputData id="_in_depreciation" name="depreciation"><variable name="depreciation" typeRef="number"/></inputData>
+  <inputData id="_in_ebit" name="ebit"><variable name="ebit" typeRef="number"/></inputData>
+  <inputData id="_in_financialIncome" name="financialIncome"><variable name="financialIncome" typeRef="number"/></inputData>
+  <inputData id="_in_interestExpense" name="interestExpense"><variable name="interestExpense" typeRef="number"/></inputData>
+  <inputData id="_in_otherFinancialResult" name="otherFinancialResult"><variable name="otherFinancialResult" typeRef="number"/></inputData>
+  <inputData id="_in_resultBeforeTax" name="resultBeforeTax"><variable name="resultBeforeTax" typeRef="number"/></inputData>
+  <inputData id="_in_tax" name="tax"><variable name="tax" typeRef="number"/></inputData>
+  <inputData id="_in_netResult" name="netResult"><variable name="netResult" typeRef="number"/></inputData>
+
+  <!-- Balance Sheet - Assets -->
+  <inputData id="_in_intangibleFixedAssets" name="intangibleFixedAssets"><variable name="intangibleFixedAssets" typeRef="number"/></inputData>
+  <inputData id="_in_inventory" name="inventory"><variable name="inventory" typeRef="number"/></inputData>
+  <inputData id="_in_tradeReceivables" name="tradeReceivables"><variable name="tradeReceivables" typeRef="number"/></inputData>
+  <inputData id="_in_receivables" name="receivables"><variable name="receivables" typeRef="number"/></inputData>
+  <inputData id="_in_cash" name="cash"><variable name="cash" typeRef="number"/></inputData>
+  <inputData id="_in_totalCurrentAssets" name="totalCurrentAssets"><variable name="totalCurrentAssets" typeRef="number"/></inputData>
+  <inputData id="_in_totalAssets" name="totalAssets"><variable name="totalAssets" typeRef="number"/></inputData>
+
+  <!-- Balance Sheet - Equity & Liabilities -->
+  <inputData id="_in_equity" name="equity"><variable name="equity" typeRef="number"/></inputData>
+  <inputData id="_in_longTermDebt" name="longTermDebt"><variable name="longTermDebt" typeRef="number"/></inputData>
+  <inputData id="_in_subordinatedDebt" name="subordinatedDebt"><variable name="subordinatedDebt" typeRef="number"/></inputData>
+  <inputData id="_in_subordinated_to_bank" name="subordinated_to_bank"><variable name="subordinated_to_bank" typeRef="boolean"/></inputData>
+  <inputData id="_in_shortTermBankDebt" name="shortTermBankDebt"><variable name="shortTermBankDebt" typeRef="number"/></inputData>
+  <inputData id="_in_currentPortionLongTermDebt" name="currentPortionLongTermDebt"><variable name="currentPortionLongTermDebt" typeRef="number"/></inputData>
+  <inputData id="_in_currentPortionLeaseLiabilities" name="currentPortionLeaseLiabilities"><variable name="currentPortionLeaseLiabilities" typeRef="number"/></inputData>
+  <inputData id="_in_tradePayables" name="tradePayables"><variable name="tradePayables" typeRef="number"/></inputData>
+  <inputData id="_in_totalCurrentLiabilities" name="totalCurrentLiabilities"><variable name="totalCurrentLiabilities" typeRef="number"/></inputData>
+  <inputData id="_in_totalEquityAndLiabilities" name="totalEquityAndLiabilities"><variable name="totalEquityAndLiabilities" typeRef="number"/></inputData>
+
+  <!-- Cash Flow & Equity Movements -->
+  <inputData id="_in_netOperatingCashFlow" name="netOperatingCashFlow"><variable name="netOperatingCashFlow" typeRef="number"/></inputData>
+  <inputData id="_in_capitalExpenditure" name="capitalExpenditure"><variable name="capitalExpenditure" typeRef="number"/></inputData>
+  <inputData id="_in_dividends" name="dividends"><variable name="dividends" typeRef="number"/></inputData>
+  <inputData id="_in_otherEquityMovements" name="otherEquityMovements"><variable name="otherEquityMovements" typeRef="number"/></inputData>
+  <inputData id="_in_nonRecurringAdjustmentsSum" name="nonRecurringAdjustmentsSum"><variable name="nonRecurringAdjustmentsSum" typeRef="number"/></inputData>
+
+  <!-- Period & Prior-Period Inputs -->
+  <inputData id="_in_periodDays" name="periodDays"><variable name="periodDays" typeRef="number"/></inputData>
+  <inputData id="_in_prior_periodDays" name="prior_periodDays"><variable name="prior_periodDays" typeRef="number"/></inputData>
+  <inputData id="_in_prior_revenue" name="prior_revenue"><variable name="prior_revenue" typeRef="number"/></inputData>
+  <inputData id="_in_prior_ebitda" name="prior_ebitda"><variable name="prior_ebitda" typeRef="number"/></inputData>
+  <inputData id="_in_prior_equity" name="prior_equity"><variable name="prior_equity" typeRef="number"/></inputData>
+  <inputData id="_in_prior_inventory" name="prior_inventory"><variable name="prior_inventory" typeRef="number"/></inputData>
+  <inputData id="_in_prior_tradeReceivables" name="prior_tradeReceivables"><variable name="prior_tradeReceivables" typeRef="number"/></inputData>
+  <inputData id="_in_prior_tradePayables" name="prior_tradePayables"><variable name="prior_tradePayables" typeRef="number"/></inputData>
+  <inputData id="_in_prior_operatingWorkingCapital" name="prior_operatingWorkingCapital"><variable name="prior_operatingWorkingCapital" typeRef="number"/></inputData>
+
+  <!-- ===================================================================== -->
+  <!-- Helper & 11 Derived Fields (Exact BigDecimal FEEL Math)               -->
+  <!-- ===================================================================== -->
+
+  <decision id="_dec_effectiveEbitda" name="effectiveEbitda">
+    <variable name="effectiveEbitda" typeRef="number"/>
+    <informationRequirement id="_ir_eff_eb1"><requiredInput href="#_in_ebitda"/></informationRequirement>
+    <informationRequirement id="_ir_eff_eb2"><requiredInput href="#_in_ebit"/></informationRequirement>
+    <informationRequirement id="_ir_eff_eb3"><requiredInput href="#_in_depreciation"/></informationRequirement>
+    <literalExpression id="_le_effectiveEbitda">
+      <text><![CDATA[
+        if ebitda != null then ebitda
+        else if ebit != null and depreciation != null then ebit + depreciation
+        else null
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 1: grossDebt -->
+  <decision id="_dec_grossDebt" name="grossDebt">
+    <variable name="grossDebt" typeRef="number"/>
+    <informationRequirement id="_ir_gd1"><requiredInput href="#_in_longTermDebt"/></informationRequirement>
+    <informationRequirement id="_ir_gd2"><requiredInput href="#_in_currentPortionLongTermDebt"/></informationRequirement>
+    <informationRequirement id="_ir_gd3"><requiredInput href="#_in_currentPortionLeaseLiabilities"/></informationRequirement>
+    <informationRequirement id="_ir_gd4"><requiredInput href="#_in_shortTermBankDebt"/></informationRequirement>
+    <informationRequirement id="_ir_gd5"><requiredInput href="#_in_subordinatedDebt"/></informationRequirement>
+    <informationRequirement id="_ir_gd6"><requiredInput href="#_in_include_subordinated_in_debt"/></informationRequirement>
+    <literalExpression id="_le_grossDebt">
+      <text><![CDATA[
+        if longTermDebt = null or currentPortionLongTermDebt = null or shortTermBankDebt = null then null
+        else (
+          longTermDebt
+          + currentPortionLongTermDebt
+          + (if currentPortionLeaseLiabilities != null then currentPortionLeaseLiabilities else 0)
+          + shortTermBankDebt
+          - (if include_subordinated_in_debt = false and subordinatedDebt != null then subordinatedDebt else 0)
+        )
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 2: netDebt -->
+  <decision id="_dec_netDebt" name="netDebt">
+    <variable name="netDebt" typeRef="number"/>
+    <informationRequirement id="_ir_nd1"><requiredDecision href="#_dec_grossDebt"/></informationRequirement>
+    <informationRequirement id="_ir_nd2"><requiredInput href="#_in_cash"/></informationRequirement>
+    <literalExpression id="_le_netDebt">
+      <text><![CDATA[
+        if grossDebt = null or cash = null then null
+        else grossDebt - cash
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 3: debtService -->
+  <decision id="_dec_debtService" name="debtService">
+    <variable name="debtService" typeRef="number"/>
+    <informationRequirement id="_ir_ds1"><requiredInput href="#_in_interestExpense"/></informationRequirement>
+    <informationRequirement id="_ir_ds2"><requiredInput href="#_in_currentPortionLongTermDebt"/></informationRequirement>
+    <informationRequirement id="_ir_ds3"><requiredInput href="#_in_currentPortionLeaseLiabilities"/></informationRequirement>
+    <literalExpression id="_le_debtService">
+      <text><![CDATA[
+        if interestExpense = null or currentPortionLongTermDebt = null then null
+        else interestExpense + currentPortionLongTermDebt + (if currentPortionLeaseLiabilities != null then currentPortionLeaseLiabilities else 0)
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 4: operatingWorkingCapital -->
+  <decision id="_dec_operatingWorkingCapital" name="operatingWorkingCapital">
+    <variable name="operatingWorkingCapital" typeRef="number"/>
+    <informationRequirement id="_ir_owc1"><requiredInput href="#_in_inventory"/></informationRequirement>
+    <informationRequirement id="_ir_owc2"><requiredInput href="#_in_tradeReceivables"/></informationRequirement>
+    <informationRequirement id="_ir_owc3"><requiredInput href="#_in_tradePayables"/></informationRequirement>
+    <literalExpression id="_le_operatingWorkingCapital">
+      <text><![CDATA[
+        if inventory = null or tradeReceivables = null or tradePayables = null then null
+        else inventory + tradeReceivables - tradePayables
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 5: changeInOperatingWorkingCapital -->
+  <decision id="_dec_changeInOperatingWorkingCapital" name="changeInOperatingWorkingCapital">
+    <variable name="changeInOperatingWorkingCapital" typeRef="number"/>
+    <informationRequirement id="_ir_cowc1"><requiredDecision href="#_dec_operatingWorkingCapital"/></informationRequirement>
+    <informationRequirement id="_ir_cowc2"><requiredInput href="#_in_prior_operatingWorkingCapital"/></informationRequirement>
+    <informationRequirement id="_ir_cowc3"><requiredInput href="#_in_prior_inventory"/></informationRequirement>
+    <informationRequirement id="_ir_cowc4"><requiredInput href="#_in_prior_tradeReceivables"/></informationRequirement>
+    <informationRequirement id="_ir_cowc5"><requiredInput href="#_in_prior_tradePayables"/></informationRequirement>
+    <literalExpression id="_le_changeInOperatingWorkingCapital">
+      <text><![CDATA[
+        if operatingWorkingCapital = null then null
+        else if prior_operatingWorkingCapital != null then operatingWorkingCapital - prior_operatingWorkingCapital
+        else if prior_inventory != null and prior_tradeReceivables != null and prior_tradePayables != null then operatingWorkingCapital - (prior_inventory + prior_tradeReceivables - prior_tradePayables)
+        else null
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 6: normalisedEbitda -->
+  <decision id="_dec_normalisedEbitda" name="normalisedEbitda">
+    <variable name="normalisedEbitda" typeRef="number"/>
+    <informationRequirement id="_ir_neb1"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_neb2"><requiredInput href="#_in_nonRecurringAdjustmentsSum"/></informationRequirement>
+    <literalExpression id="_le_normalisedEbitda">
+      <text><![CDATA[
+        if effectiveEbitda = null then null
+        else effectiveEbitda + (if nonRecurringAdjustmentsSum != null then nonRecurringAdjustmentsSum else 0)
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 7: tangibleNetWorth -->
+  <decision id="_dec_tangibleNetWorth" name="tangibleNetWorth">
+    <variable name="tangibleNetWorth" typeRef="number"/>
+    <informationRequirement id="_ir_tnw1"><requiredInput href="#_in_equity"/></informationRequirement>
+    <informationRequirement id="_ir_tnw2"><requiredInput href="#_in_intangibleFixedAssets"/></informationRequirement>
+    <literalExpression id="_le_tangibleNetWorth">
+      <text><![CDATA[
+        if equity = null or intangibleFixedAssets = null then null
+        else equity - intangibleFixedAssets
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 8: guaranteeCapital -->
+  <decision id="_dec_guaranteeCapital" name="guaranteeCapital">
+    <variable name="guaranteeCapital" typeRef="number"/>
+    <informationRequirement id="_ir_gc1"><requiredInput href="#_in_equity"/></informationRequirement>
+    <informationRequirement id="_ir_gc2"><requiredInput href="#_in_subordinatedDebt"/></informationRequirement>
+    <informationRequirement id="_ir_gc3"><requiredInput href="#_in_subordinated_to_bank"/></informationRequirement>
+    <literalExpression id="_le_guaranteeCapital">
+      <text><![CDATA[
+        if equity = null then null
+        else if subordinatedDebt = null or subordinatedDebt = 0 then equity
+        else if subordinated_to_bank = true then equity + subordinatedDebt
+        else if subordinated_to_bank = false then equity
+        else null
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 9: check_pnl_residual -->
+  <decision id="_dec_check_pnl_residual" name="check_pnl_residual">
+    <variable name="check_pnl_residual" typeRef="number"/>
+    <informationRequirement id="_ir_cpnl1"><requiredInput href="#_in_resultBeforeTax"/></informationRequirement>
+    <informationRequirement id="_ir_cpnl2"><requiredInput href="#_in_ebit"/></informationRequirement>
+    <informationRequirement id="_ir_cpnl3"><requiredInput href="#_in_financialIncome"/></informationRequirement>
+    <informationRequirement id="_ir_cpnl4"><requiredInput href="#_in_interestExpense"/></informationRequirement>
+    <informationRequirement id="_ir_cpnl5"><requiredInput href="#_in_otherFinancialResult"/></informationRequirement>
+    <literalExpression id="_le_check_pnl_residual">
+      <text><![CDATA[
+        if resultBeforeTax = null or ebit = null or interestExpense = null then null
+        else decimal(resultBeforeTax - (ebit + (if financialIncome != null then financialIncome else 0) - interestExpense + (if otherFinancialResult != null then otherFinancialResult else 0)), 6)
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 10: check_balance_residual -->
+  <decision id="_dec_check_balance_residual" name="check_balance_residual">
+    <variable name="check_balance_residual" typeRef="number"/>
+    <informationRequirement id="_ir_cbal1"><requiredInput href="#_in_totalAssets"/></informationRequirement>
+    <informationRequirement id="_ir_cbal2"><requiredInput href="#_in_totalEquityAndLiabilities"/></informationRequirement>
+    <literalExpression id="_le_check_balance_residual">
+      <text><![CDATA[
+        if totalAssets = null or totalEquityAndLiabilities = null then null
+        else decimal(totalAssets - totalEquityAndLiabilities, 6)
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Derived 11: check_equity_rollforward_residual -->
+  <decision id="_dec_check_equity_rollforward_residual" name="check_equity_rollforward_residual">
+    <variable name="check_equity_rollforward_residual" typeRef="number"/>
+    <informationRequirement id="_ir_ceq1"><requiredInput href="#_in_equity"/></informationRequirement>
+    <informationRequirement id="_ir_ceq2"><requiredInput href="#_in_prior_equity"/></informationRequirement>
+    <informationRequirement id="_ir_ceq3"><requiredInput href="#_in_netResult"/></informationRequirement>
+    <informationRequirement id="_ir_ceq4"><requiredInput href="#_in_dividends"/></informationRequirement>
+    <informationRequirement id="_ir_ceq5"><requiredInput href="#_in_otherEquityMovements"/></informationRequirement>
+    <literalExpression id="_le_check_equity_rollforward_residual">
+      <text><![CDATA[
+        if equity = null or prior_equity = null or netResult = null then null
+        else decimal(equity - (prior_equity + netResult - (if dividends != null then dividends else 0) + (if otherEquityMovements != null then otherEquityMovements else 0)), 6)
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- ===================================================================== -->
+  <!-- 21 Universal Financial Health Ratios (Profitability, Liquidity,       -->
+  <!-- Solvency, Coverage & Cash Flow — Zero Policy Thresholds)              -->
+  <!-- ===================================================================== -->
+
+  <!-- Ratio 1: REVENUE_GROWTH -->
+  <decision id="_dec_REVENUE_GROWTH" name="REVENUE_GROWTH">
+    <variable name="REVENUE_GROWTH" typeRef="Any"/>
+    <informationRequirement id="_ir_rg1"><requiredInput href="#_in_revenue"/></informationRequirement>
+    <informationRequirement id="_ir_rg2"><requiredInput href="#_in_prior_revenue"/></informationRequirement>
+    <informationRequirement id="_ir_rg3"><requiredInput href="#_in_periodDays"/></informationRequirement>
+    <informationRequirement id="_ir_rg4"><requiredInput href="#_in_prior_periodDays"/></informationRequirement>
+    <literalExpression id="_le_REVENUE_GROWTH">
+      <text><![CDATA[
+        if revenue = null or prior_revenue = null then { value: null, status: "MISSING_INPUTS" }
+        else if periodDays != null and prior_periodDays != null and abs(periodDays - prior_periodDays) > 5 then { value: null, status: "NOT_APPLICABLE" }
+        else if prior_revenue <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal((revenue / prior_revenue) - 1, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 2: EBITDA_GROWTH -->
+  <decision id="_dec_EBITDA_GROWTH" name="EBITDA_GROWTH">
+    <variable name="EBITDA_GROWTH" typeRef="Any"/>
+    <informationRequirement id="_ir_eg1"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_eg2"><requiredInput href="#_in_prior_ebitda"/></informationRequirement>
+    <informationRequirement id="_ir_eg3"><requiredInput href="#_in_periodDays"/></informationRequirement>
+    <informationRequirement id="_ir_eg4"><requiredInput href="#_in_prior_periodDays"/></informationRequirement>
+    <literalExpression id="_le_EBITDA_GROWTH">
+      <text><![CDATA[
+        if effectiveEbitda = null or prior_ebitda = null then { value: null, status: "MISSING_INPUTS" }
+        else if periodDays != null and prior_periodDays != null and abs(periodDays - prior_periodDays) > 5 then { value: null, status: "NOT_APPLICABLE" }
+        else if prior_ebitda <= 0 then { value: null, status: "NOT_APPLICABLE" }
+        else { value: decimal((effectiveEbitda / prior_ebitda) - 1, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 3: GROSS_MARGIN_PCT -->
+  <decision id="_dec_GROSS_MARGIN_PCT" name="GROSS_MARGIN_PCT">
+    <variable name="GROSS_MARGIN_PCT" typeRef="Any"/>
+    <informationRequirement id="_ir_gm1"><requiredInput href="#_in_grossMargin"/></informationRequirement>
+    <informationRequirement id="_ir_gm2"><requiredInput href="#_in_revenue"/></informationRequirement>
+    <literalExpression id="_le_GROSS_MARGIN_PCT">
+      <text><![CDATA[
+        if grossMargin = null or revenue = null then { value: null, status: "MISSING_INPUTS" }
+        else if revenue <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal(grossMargin / revenue, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 4: EBITDA_MARGIN -->
+  <decision id="_dec_EBITDA_MARGIN" name="EBITDA_MARGIN">
+    <variable name="EBITDA_MARGIN" typeRef="Any"/>
+    <informationRequirement id="_ir_em1"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_em2"><requiredInput href="#_in_revenue"/></informationRequirement>
+    <literalExpression id="_le_EBITDA_MARGIN">
+      <text><![CDATA[
+        if effectiveEbitda = null or revenue = null then { value: null, status: "MISSING_INPUTS" }
+        else if revenue <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal(effectiveEbitda / revenue, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 5: NET_MARGIN -->
+  <decision id="_dec_NET_MARGIN" name="NET_MARGIN">
+    <variable name="NET_MARGIN" typeRef="Any"/>
+    <informationRequirement id="_ir_nm1"><requiredInput href="#_in_netResult"/></informationRequirement>
+    <informationRequirement id="_ir_nm2"><requiredInput href="#_in_revenue"/></informationRequirement>
+    <literalExpression id="_le_NET_MARGIN">
+      <text><![CDATA[
+        if netResult = null or revenue = null then { value: null, status: "MISSING_INPUTS" }
+        else if revenue <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal(netResult / revenue, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 6: STAFF_COST_RATIO -->
+  <decision id="_dec_STAFF_COST_RATIO" name="STAFF_COST_RATIO">
+    <variable name="STAFF_COST_RATIO" typeRef="Any"/>
+    <informationRequirement id="_ir_sc1"><requiredInput href="#_in_staffCosts"/></informationRequirement>
+    <informationRequirement id="_ir_sc2"><requiredInput href="#_in_revenue"/></informationRequirement>
+    <literalExpression id="_le_STAFF_COST_RATIO">
+      <text><![CDATA[
+        if staffCosts = null or revenue = null then { value: null, status: "MISSING_INPUTS" }
+        else if revenue <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal(staffCosts / revenue, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 7: CURRENT_RATIO -->
+  <decision id="_dec_CURRENT_RATIO" name="CURRENT_RATIO">
+    <variable name="CURRENT_RATIO" typeRef="Any"/>
+    <informationRequirement id="_ir_cr1"><requiredInput href="#_in_totalCurrentAssets"/></informationRequirement>
+    <informationRequirement id="_ir_cr2"><requiredInput href="#_in_totalCurrentLiabilities"/></informationRequirement>
+    <literalExpression id="_le_CURRENT_RATIO">
+      <text><![CDATA[
+        if totalCurrentAssets = null or totalCurrentLiabilities = null then { value: null, status: "MISSING_INPUTS" }
+        else if totalCurrentLiabilities = 0 then { value: null, status: "NOT_APPLICABLE" }
+        else if totalCurrentLiabilities < 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal(totalCurrentAssets / totalCurrentLiabilities, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 8: QUICK_RATIO -->
+  <decision id="_dec_QUICK_RATIO" name="QUICK_RATIO">
+    <variable name="QUICK_RATIO" typeRef="Any"/>
+    <informationRequirement id="_ir_qr1"><requiredInput href="#_in_totalCurrentAssets"/></informationRequirement>
+    <informationRequirement id="_ir_qr2"><requiredInput href="#_in_inventory"/></informationRequirement>
+    <informationRequirement id="_ir_qr3"><requiredInput href="#_in_totalCurrentLiabilities"/></informationRequirement>
+    <literalExpression id="_le_QUICK_RATIO">
+      <text><![CDATA[
+        if totalCurrentAssets = null or inventory = null or totalCurrentLiabilities = null then { value: null, status: "MISSING_INPUTS" }
+        else if totalCurrentLiabilities = 0 then { value: null, status: "NOT_APPLICABLE" }
+        else if totalCurrentLiabilities < 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal((totalCurrentAssets - inventory) / totalCurrentLiabilities, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 9: WORKING_CAPITAL_DAYS (with DSO, DIO, DPO sub-metrics) -->
+  <decision id="_dec_WORKING_CAPITAL_DAYS" name="WORKING_CAPITAL_DAYS">
+    <variable name="WORKING_CAPITAL_DAYS" typeRef="Any"/>
+    <informationRequirement id="_ir_wc1"><requiredInput href="#_in_periodDays"/></informationRequirement>
+    <informationRequirement id="_ir_wc2"><requiredInput href="#_in_tradeReceivables"/></informationRequirement>
+    <informationRequirement id="_ir_wc3"><requiredInput href="#_in_receivables"/></informationRequirement>
+    <informationRequirement id="_ir_wc4"><requiredInput href="#_in_revenue"/></informationRequirement>
+    <informationRequirement id="_ir_wc5"><requiredInput href="#_in_inventory"/></informationRequirement>
+    <informationRequirement id="_ir_wc6"><requiredInput href="#_in_cogs"/></informationRequirement>
+    <informationRequirement id="_ir_wc7"><requiredInput href="#_in_tradePayables"/></informationRequirement>
+    <informationRequirement id="_ir_wc8"><requiredInput href="#_in_wc_days_vat_adjust"/></informationRequirement>
+    <informationRequirement id="_ir_wc9"><requiredInput href="#_in_vatRate"/></informationRequirement>
+    <literalExpression id="_le_WORKING_CAPITAL_DAYS">
+      <text><![CDATA[
+        if periodDays = null then {
+          value: null,
+          status: "MISSING_INPUTS",
+          DSO: { value: null, status: "MISSING_INPUTS" },
+          DIO: { value: null, status: "MISSING_INPUTS" },
+          DPO: { value: null, status: "MISSING_INPUTS" }
+        } else (
+          {
+            recUsed: if tradeReceivables != null then tradeReceivables else receivables,
+            vatDiv: if wc_days_vat_adjust = true then (1 + (if vatRate != null then vatRate else 0.21)) else 1,
+            dsoObj: if recUsed = null or revenue = null then { value: null, status: "MISSING_INPUTS" }
+                    else if revenue <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+                    else { value: decimal(((recUsed / vatDiv) / revenue) * periodDays, 4), status: "OK" },
+            dioObj: if inventory = null or cogs = null then { value: null, status: "MISSING_INPUTS" }
+                    else if cogs <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+                    else { value: decimal((inventory / cogs) * periodDays, 4), status: "OK" },
+            dpoObj: if tradePayables = null or cogs = null then { value: null, status: "MISSING_INPUTS" }
+                    else if cogs <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+                    else { value: decimal(((tradePayables / vatDiv) / cogs) * periodDays, 4), status: "OK" },
+            okCount: (if dsoObj.status = "OK" then 1 else 0) + (if dioObj.status = "OK" then 1 else 0) + (if dpoObj.status = "OK" then 1 else 0),
+            anyDiv0: dsoObj.status = "DIVISION_BY_ZERO" or dioObj.status = "DIVISION_BY_ZERO" or dpoObj.status = "DIVISION_BY_ZERO",
+            res: {
+              value: if okCount = 3 then decimal(dsoObj.value + dioObj.value - dpoObj.value, 4) else null,
+              status: if okCount = 3 then "OK"
+                      else if okCount > 0 then "PARTIAL"
+                      else if anyDiv0 then "DIVISION_BY_ZERO"
+                      else "MISSING_INPUTS",
+              DSO: dsoObj,
+              DIO: dioObj,
+              DPO: dpoObj
+            }
+          }.res
+        )
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 10: EQUITY_RATIO -->
+  <decision id="_dec_EQUITY_RATIO" name="EQUITY_RATIO">
+    <variable name="EQUITY_RATIO" typeRef="Any"/>
+    <informationRequirement id="_ir_er1"><requiredInput href="#_in_equity"/></informationRequirement>
+    <informationRequirement id="_ir_er2"><requiredInput href="#_in_totalAssets"/></informationRequirement>
+    <literalExpression id="_le_EQUITY_RATIO">
+      <text><![CDATA[
+        if equity = null or totalAssets = null then { value: null, status: "MISSING_INPUTS" }
+        else if totalAssets <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else if equity < 0 then { value: decimal(equity / totalAssets, 4), status: "NEGATIVE_EQUITY" }
+        else { value: decimal(equity / totalAssets, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 11: GUARANTEE_CAPITAL_RATIO -->
+  <decision id="_dec_GUARANTEE_CAPITAL_RATIO" name="GUARANTEE_CAPITAL_RATIO">
+    <variable name="GUARANTEE_CAPITAL_RATIO" typeRef="Any"/>
+    <informationRequirement id="_ir_gcr1"><requiredDecision href="#_dec_guaranteeCapital"/></informationRequirement>
+    <informationRequirement id="_ir_gcr2"><requiredInput href="#_in_totalAssets"/></informationRequirement>
+    <literalExpression id="_le_GUARANTEE_CAPITAL_RATIO">
+      <text><![CDATA[
+        if guaranteeCapital = null or totalAssets = null then { value: null, status: "MISSING_INPUTS" }
+        else if totalAssets <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else if guaranteeCapital < 0 then { value: decimal(guaranteeCapital / totalAssets, 4), status: "NEGATIVE_EQUITY" }
+        else { value: decimal(guaranteeCapital / totalAssets, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 12: TANGIBLE_SOLVENCY -->
+  <decision id="_dec_TANGIBLE_SOLVENCY" name="TANGIBLE_SOLVENCY">
+    <variable name="TANGIBLE_SOLVENCY" typeRef="Any"/>
+    <informationRequirement id="_ir_ts1"><requiredDecision href="#_dec_tangibleNetWorth"/></informationRequirement>
+    <informationRequirement id="_ir_ts2"><requiredInput href="#_in_totalAssets"/></informationRequirement>
+    <informationRequirement id="_ir_ts3"><requiredInput href="#_in_intangibleFixedAssets"/></informationRequirement>
+    <literalExpression id="_le_TANGIBLE_SOLVENCY">
+      <text><![CDATA[
+        if tangibleNetWorth = null or totalAssets = null or intangibleFixedAssets = null then { value: null, status: "MISSING_INPUTS" }
+        else if (totalAssets - intangibleFixedAssets) <= 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else if tangibleNetWorth < 0 then { value: decimal(tangibleNetWorth / (totalAssets - intangibleFixedAssets), 4), status: "NEGATIVE_EQUITY" }
+        else { value: decimal(tangibleNetWorth / (totalAssets - intangibleFixedAssets), 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 13: DEBT_TO_EQUITY -->
+  <decision id="_dec_DEBT_TO_EQUITY" name="DEBT_TO_EQUITY">
+    <variable name="DEBT_TO_EQUITY" typeRef="Any"/>
+    <informationRequirement id="_ir_dte1"><requiredDecision href="#_dec_grossDebt"/></informationRequirement>
+    <informationRequirement id="_ir_dte2"><requiredInput href="#_in_equity"/></informationRequirement>
+    <literalExpression id="_le_DEBT_TO_EQUITY">
+      <text><![CDATA[
+        if grossDebt = null or equity = null then { value: null, status: "MISSING_INPUTS" }
+        else if equity <= 0 then { value: null, status: "NEGATIVE_EQUITY" }
+        else { value: decimal(grossDebt / equity, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 14: DEBT_TO_EBITDA (Neutral numeric OK; zero policy thresholds) -->
+  <decision id="_dec_DEBT_TO_EBITDA" name="DEBT_TO_EBITDA">
+    <variable name="DEBT_TO_EBITDA" typeRef="Any"/>
+    <informationRequirement id="_ir_dteb1"><requiredDecision href="#_dec_grossDebt"/></informationRequirement>
+    <informationRequirement id="_ir_dteb2"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <literalExpression id="_le_DEBT_TO_EBITDA">
+      <text><![CDATA[
+        if grossDebt = null or effectiveEbitda = null then { value: null, status: "MISSING_INPUTS" }
+        else if effectiveEbitda <= 0 then { value: null, status: "NEGATIVE_OR_ZERO_EBITDA" }
+        else { value: decimal(grossDebt / effectiveEbitda, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 15: NET_DEBT_TO_EBITDA -->
+  <decision id="_dec_NET_DEBT_TO_EBITDA" name="NET_DEBT_TO_EBITDA">
+    <variable name="NET_DEBT_TO_EBITDA" typeRef="Any"/>
+    <informationRequirement id="_ir_ndeb1"><requiredDecision href="#_dec_netDebt"/></informationRequirement>
+    <informationRequirement id="_ir_ndeb2"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <literalExpression id="_le_NET_DEBT_TO_EBITDA">
+      <text><![CDATA[
+        if netDebt = null or effectiveEbitda = null then { value: null, status: "MISSING_INPUTS" }
+        else if effectiveEbitda <= 0 then { value: null, status: "NEGATIVE_OR_ZERO_EBITDA" }
+        else if netDebt <= 0 then { value: null, status: "NET_CASH" }
+        else { value: decimal(netDebt / effectiveEbitda, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 16: DSCR -->
+  <decision id="_dec_DSCR" name="DSCR">
+    <variable name="DSCR" typeRef="Any"/>
+    <informationRequirement id="_ir_dscr1"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_dscr2"><requiredDecision href="#_dec_debtService"/></informationRequirement>
+    <literalExpression id="_le_DSCR">
+      <text><![CDATA[
+        if effectiveEbitda = null or debtService = null then { value: null, status: "MISSING_INPUTS" }
+        else if debtService = 0 then { value: null, status: "NOT_APPLICABLE" }
+        else if debtService < 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else if effectiveEbitda <= 0 then { value: decimal(effectiveEbitda / debtService, 4), status: "NEGATIVE_NUMERATOR" }
+        else { value: decimal(effectiveEbitda / debtService, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 17: DSCR_AFTER_TAX -->
+  <decision id="_dec_DSCR_AFTER_TAX" name="DSCR_AFTER_TAX">
+    <variable name="DSCR_AFTER_TAX" typeRef="Any"/>
+    <informationRequirement id="_ir_dscrat1"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_dscrat2"><requiredInput href="#_in_tax"/></informationRequirement>
+    <informationRequirement id="_ir_dscrat3"><requiredDecision href="#_dec_debtService"/></informationRequirement>
+    <literalExpression id="_le_DSCR_AFTER_TAX">
+      <text><![CDATA[
+        if effectiveEbitda = null or tax = null or debtService = null then { value: null, status: "MISSING_INPUTS" }
+        else if debtService = 0 then { value: null, status: "NOT_APPLICABLE" }
+        else if debtService < 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else (
+          {
+            num: effectiveEbitda - (if tax > 0 then tax else 0),
+            res: {
+              value: decimal(num / debtService, 4),
+              status: if num <= 0 then "NEGATIVE_NUMERATOR" else "OK"
+            }
+          }.res
+        )
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 18: INTEREST_COVER -->
+  <decision id="_dec_INTEREST_COVER" name="INTEREST_COVER">
+    <variable name="INTEREST_COVER" typeRef="Any"/>
+    <informationRequirement id="_ir_ic1"><requiredInput href="#_in_ebit"/></informationRequirement>
+    <informationRequirement id="_ir_ic2"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_ic3"><requiredInput href="#_in_interestExpense"/></informationRequirement>
+    <informationRequirement id="_ir_ic4"><requiredInput href="#_in_interest_cover_basis"/></informationRequirement>
+    <literalExpression id="_le_INTEREST_COVER">
+      <text><![CDATA[
+        {
+          basisVal: if interest_cover_basis = "EBITDA" then effectiveEbitda else ebit,
+          res: if basisVal = null or interestExpense = null then { value: null, status: "MISSING_INPUTS" }
+               else if interestExpense = 0 then { value: null, status: "NOT_APPLICABLE" }
+               else if interestExpense < 0 then { value: null, status: "DIVISION_BY_ZERO" }
+               else if basisVal < 0 then { value: decimal(basisVal / interestExpense, 4), status: "NEGATIVE_EBIT" }
+               else { value: decimal(basisVal / interestExpense, 4), status: "OK" }
+        }.res
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 19: CASH_CONVERSION -->
+  <decision id="_dec_CASH_CONVERSION" name="CASH_CONVERSION">
+    <variable name="CASH_CONVERSION" typeRef="Any"/>
+    <informationRequirement id="_ir_cc1"><requiredInput href="#_in_netOperatingCashFlow"/></informationRequirement>
+    <informationRequirement id="_ir_cc2"><requiredDecision href="#_dec_effectiveEbitda"/></informationRequirement>
+    <literalExpression id="_le_CASH_CONVERSION">
+      <text><![CDATA[
+        if netOperatingCashFlow = null or effectiveEbitda = null then { value: null, status: "MISSING_INPUTS" }
+        else if effectiveEbitda <= 0 then { value: null, status: "NEGATIVE_OR_ZERO_EBITDA" }
+        else { value: decimal(netOperatingCashFlow / effectiveEbitda, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 20: FREE_CASH_FLOW -->
+  <decision id="_dec_FREE_CASH_FLOW" name="FREE_CASH_FLOW">
+    <variable name="FREE_CASH_FLOW" typeRef="Any"/>
+    <informationRequirement id="_ir_fcf1"><requiredInput href="#_in_netOperatingCashFlow"/></informationRequirement>
+    <informationRequirement id="_ir_fcf2"><requiredInput href="#_in_capitalExpenditure"/></informationRequirement>
+    <literalExpression id="_le_FREE_CASH_FLOW">
+      <text><![CDATA[
+        if netOperatingCashFlow = null or capitalExpenditure = null then { value: null, status: "MISSING_INPUTS" }
+        else { value: decimal(netOperatingCashFlow - capitalExpenditure, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Ratio 21: CAPEX_TO_DEPRECIATION -->
+  <decision id="_dec_CAPEX_TO_DEPRECIATION" name="CAPEX_TO_DEPRECIATION">
+    <variable name="CAPEX_TO_DEPRECIATION" typeRef="Any"/>
+    <informationRequirement id="_ir_cxd1"><requiredInput href="#_in_capitalExpenditure"/></informationRequirement>
+    <informationRequirement id="_ir_cxd2"><requiredInput href="#_in_depreciation"/></informationRequirement>
+    <literalExpression id="_le_CAPEX_TO_DEPRECIATION">
+      <text><![CDATA[
+        if capitalExpenditure = null or depreciation = null then { value: null, status: "MISSING_INPUTS" }
+        else if depreciation = 0 then { value: null, status: "NOT_APPLICABLE" }
+        else if depreciation < 0 then { value: null, status: "DIVISION_BY_ZERO" }
+        else { value: decimal(capitalExpenditure / depreciation, 4), status: "OK" }
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- ===================================================================== -->
+  <!-- Top-Level Aggregator Decision: neutralHealthResult                    -->
+  <!-- ===================================================================== -->
+  <decision id="_dec_neutralHealthResult" name="neutralHealthResult">
+    <variable name="neutralHealthResult" typeRef="Any"/>
+    <informationRequirement id="_ir_agg_d1"><requiredDecision href="#_dec_grossDebt"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d2"><requiredDecision href="#_dec_netDebt"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d3"><requiredDecision href="#_dec_debtService"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d4"><requiredDecision href="#_dec_operatingWorkingCapital"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d5"><requiredDecision href="#_dec_changeInOperatingWorkingCapital"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d6"><requiredDecision href="#_dec_normalisedEbitda"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d7"><requiredDecision href="#_dec_tangibleNetWorth"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d8"><requiredDecision href="#_dec_guaranteeCapital"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d9"><requiredDecision href="#_dec_check_pnl_residual"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d10"><requiredDecision href="#_dec_check_balance_residual"/></informationRequirement>
+    <informationRequirement id="_ir_agg_d11"><requiredDecision href="#_dec_check_equity_rollforward_residual"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r1"><requiredDecision href="#_dec_REVENUE_GROWTH"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r2"><requiredDecision href="#_dec_EBITDA_GROWTH"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r3"><requiredDecision href="#_dec_GROSS_MARGIN_PCT"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r4"><requiredDecision href="#_dec_EBITDA_MARGIN"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r5"><requiredDecision href="#_dec_NET_MARGIN"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r6"><requiredDecision href="#_dec_STAFF_COST_RATIO"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r7"><requiredDecision href="#_dec_CURRENT_RATIO"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r8"><requiredDecision href="#_dec_QUICK_RATIO"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r9"><requiredDecision href="#_dec_WORKING_CAPITAL_DAYS"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r10"><requiredDecision href="#_dec_EQUITY_RATIO"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r11"><requiredDecision href="#_dec_GUARANTEE_CAPITAL_RATIO"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r12"><requiredDecision href="#_dec_TANGIBLE_SOLVENCY"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r13"><requiredDecision href="#_dec_DEBT_TO_EQUITY"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r14"><requiredDecision href="#_dec_DEBT_TO_EBITDA"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r15"><requiredDecision href="#_dec_NET_DEBT_TO_EBITDA"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r16"><requiredDecision href="#_dec_DSCR"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r17"><requiredDecision href="#_dec_DSCR_AFTER_TAX"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r18"><requiredDecision href="#_dec_INTEREST_COVER"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r19"><requiredDecision href="#_dec_CASH_CONVERSION"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r20"><requiredDecision href="#_dec_FREE_CASH_FLOW"/></informationRequirement>
+    <informationRequirement id="_ir_agg_r21"><requiredDecision href="#_dec_CAPEX_TO_DEPRECIATION"/></informationRequirement>
+    <literalExpression id="_le_neutralHealthResult">
+      <text><![CDATA[
+        {
+          derived: {
+            grossDebt: grossDebt,
+            netDebt: netDebt,
+            debtService: debtService,
+            operatingWorkingCapital: operatingWorkingCapital,
+            changeInOperatingWorkingCapital: changeInOperatingWorkingCapital,
+            normalisedEbitda: normalisedEbitda,
+            tangibleNetWorth: tangibleNetWorth,
+            guaranteeCapital: guaranteeCapital,
+            check_pnl_residual: check_pnl_residual,
+            check_balance_residual: check_balance_residual,
+            check_equity_rollforward_residual: check_equity_rollforward_residual
+          },
+          ratios: {
+            REVENUE_GROWTH: REVENUE_GROWTH,
+            EBITDA_GROWTH: EBITDA_GROWTH,
+            GROSS_MARGIN_PCT: GROSS_MARGIN_PCT,
+            EBITDA_MARGIN: EBITDA_MARGIN,
+            NET_MARGIN: NET_MARGIN,
+            STAFF_COST_RATIO: STAFF_COST_RATIO,
+            CURRENT_RATIO: CURRENT_RATIO,
+            QUICK_RATIO: QUICK_RATIO,
+            WORKING_CAPITAL_DAYS: WORKING_CAPITAL_DAYS,
+            EQUITY_RATIO: EQUITY_RATIO,
+            GUARANTEE_CAPITAL_RATIO: GUARANTEE_CAPITAL_RATIO,
+            TANGIBLE_SOLVENCY: TANGIBLE_SOLVENCY,
+            DEBT_TO_EQUITY: DEBT_TO_EQUITY,
+            DEBT_TO_EBITDA: DEBT_TO_EBITDA,
+            NET_DEBT_TO_EBITDA: NET_DEBT_TO_EBITDA,
+            DSCR: DSCR,
+            DSCR_AFTER_TAX: DSCR_AFTER_TAX,
+            INTEREST_COVER: INTEREST_COVER,
+            CASH_CONVERSION: CASH_CONVERSION,
+            FREE_CASH_FLOW: FREE_CASH_FLOW,
+            CAPEX_TO_DEPRECIATION: CAPEX_TO_DEPRECIATION
+          }
+        }
+      ]]></text>
+    </literalExpression>
+  </decision>
+</definitions>

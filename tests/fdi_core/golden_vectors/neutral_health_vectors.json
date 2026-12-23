@@ -1,0 +1,3666 @@
+{
+  "schema_version": "1.0.0",
+  "model_key": "neutral-health-ifrs",
+  "rounding_mode": "HALF_EVEN",
+  "ratio_scale": 4,
+  "derived_count": 11,
+  "ratio_count": 21,
+  "vector_count": 22,
+  "vectors": [
+    {
+      "vector_id": "GV-01_degroot_fy2025_full",
+      "description": "Synthetic HC-TD-0008 De Groot Kaashandel B.V. FY2025 full balanced filing with bank-subordinated debt",
+      "inputs": {
+        "revenue": "545000000",
+        "cogs": "343350000",
+        "grossMargin": "201650000",
+        "staffCosts": "103550000",
+        "otherOperatingExpenses": "41400000",
+        "ebitda": "56700000",
+        "depreciation": "19800000",
+        "ebit": "36900000",
+        "financialIncome": "1800000",
+        "interestExpense": "7200000",
+        "otherFinancialResult": "-500000",
+        "resultBeforeTax": "31000000",
+        "tax": "8060000",
+        "netResult": "22940000",
+        "intangibleFixedAssets": "32500000",
+        "tangibleFixedAssets": "115200000",
+        "financialFixedAssets": "14800000",
+        "inventory": "88400000",
+        "tradeReceivables": "92600000",
+        "otherReceivables": "18500000",
+        "receivables": "111100000",
+        "cash": "26000000",
+        "totalCurrentAssets": "225500000",
+        "totalAssets": "388000000",
+        "equity": "168000000",
+        "provisions": "14200000",
+        "longTermDebt": "65000000",
+        "subordinatedDebt": "15000000",
+        "subordinated_to_bank": true,
+        "leaseLiabilitiesNonCurrent": "12000000",
+        "otherNonCurrentLiabilities": "8800000",
+        "shortTermBankDebt": "18500000",
+        "currentPortionLongTermDebt": "8000000",
+        "currentPortionLeaseLiabilities": "3500000",
+        "tradePayables": "64800000",
+        "otherCurrentLiabilities": "37200000",
+        "totalCurrentLiabilities": "132000000",
+        "totalEquityAndLiabilities": "388000000",
+        "netOperatingCashFlow": "46200000",
+        "capitalExpenditure": "24500000",
+        "dividends": "7000000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "504500000",
+        "prior_ebitda": "44900000",
+        "prior_equity": "152060000",
+        "prior_inventory": "82000000",
+        "prior_tradeReceivables": "86000000",
+        "prior_tradePayables": "60000000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "95000000",
+          "netDebt": "69000000",
+          "debtService": "18700000",
+          "operatingWorkingCapital": "116200000",
+          "changeInOperatingWorkingCapital": "8200000",
+          "normalisedEbitda": "56700000",
+          "tangibleNetWorth": "135500000",
+          "guaranteeCapital": "183000000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.0803",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.2628",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.3700",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1040",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0421",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1900",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.7083",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0386",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "87.1046",
+            "status": "OK",
+            "DSO": {
+              "value": "62.0165",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "93.9741",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "68.8860",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4330",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4716",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3812",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.5655",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "1.6755",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.2169",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0321",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.6011",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "5.1250",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8148",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "21700000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.2374",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-02_clean_sme_no_subdebt",
+      "description": "Clean balanced SME with zero subordinated debt and full YoY history",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-03_subdebt_not_subordinated",
+      "description": "Subordinated debt present but subordinated_to_bank=false (excluded from guaranteeCapital)",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "500000",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000",
+        "subordinated_to_bank": false
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-04_subdebt_flag_missing",
+      "description": "Subordinated debt present with subordinated_to_bank omitted -> guaranteeCapital null & MISSING_INPUTS",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "500000",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000",
+        "subordinated_to_bank": null
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": null,
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-05_subdebt_excluded_from_gross_debt",
+      "description": "Config flag include_subordinated_in_debt=false subtracts subordinatedDebt from grossDebt",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "500000",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000",
+        "subordinated_to_bank": true,
+        "include_subordinated_in_debt": false
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2200000",
+          "netDebt": "1400000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3700000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4625",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.6875",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "1.6923",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.0769",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-06_ebitda_derived_fallback",
+      "description": "EBITDA omitted -> derived deterministically as ebit + depreciation",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": null,
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-07_normalised_ebitda_adjustments",
+      "description": "Specialist non-recurring adjustments (+150000 net) applied to normalisedEbitda",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000",
+        "nonRecurringAdjustmentsSum": "150000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1450000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-08_zero_ebitda",
+      "description": "Zero EBITDA edge case -> NEGATIVE_OR_ZERO_EBITDA for leverage/cash-conversion, NEGATIVE_NUMERATOR for DSCR",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "0",
+        "depreciation": "300000",
+        "ebit": "-300000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "-350000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "0",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "1300000",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "1025000"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "-1.0000",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.0000",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "-0.0350",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "NEGATIVE_OR_ZERO_EBITDA"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "NEGATIVE_OR_ZERO_EBITDA"
+          },
+          "DSCR": {
+            "value": "0.0000",
+            "status": "NEGATIVE_NUMERATOR"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "-0.5357",
+            "status": "NEGATIVE_NUMERATOR"
+          },
+          "INTEREST_COVER": {
+            "value": "-2.5000",
+            "status": "NEGATIVE_EBIT"
+          },
+          "CASH_CONVERSION": {
+            "value": null,
+            "status": "NEGATIVE_OR_ZERO_EBITDA"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-09_negative_ebitda_ebit_tax_benefit",
+      "description": "Negative EBITDA, negative EBIT, and negative tax (tax benefit -> max(tax,0)=0 in DSCR_AFTER_TAX)",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "-250000",
+        "depreciation": "300000",
+        "ebit": "-550000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "-60000",
+        "netResult": "-610000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "-250000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "1550000",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "1285000"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "-1.2273",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "-0.0250",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "-0.0610",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "NEGATIVE_OR_ZERO_EBITDA"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "NEGATIVE_OR_ZERO_EBITDA"
+          },
+          "DSCR": {
+            "value": "-0.5952",
+            "status": "NEGATIVE_NUMERATOR"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "-0.5952",
+            "status": "NEGATIVE_NUMERATOR"
+          },
+          "INTEREST_COVER": {
+            "value": "-4.5833",
+            "status": "NEGATIVE_EBIT"
+          },
+          "CASH_CONVERSION": {
+            "value": null,
+            "status": "NEGATIVE_OR_ZERO_EBITDA"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-10_negative_equity",
+      "description": "Negative equity -> EQUITY_RATIO & TANGIBLE_SOLVENCY retain negative value with NEGATIVE_EQUITY; DEBT_TO_EQUITY value=null",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "-400000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "4400000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "-800000",
+          "guaranteeCapital": "-400000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "3600000",
+          "check_equity_rollforward_residual": "-3600000"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "-0.0500",
+            "status": "NEGATIVE_EQUITY"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "-0.0500",
+            "status": "NEGATIVE_EQUITY"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "-0.1053",
+            "status": "NEGATIVE_EQUITY"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": null,
+            "status": "NEGATIVE_EQUITY"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-11_net_cash_company",
+      "description": "Cash exceeds grossDebt -> negative netDebt and NET_DEBT_TO_EBITDA returns NET_CASH (value=null)",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "3500000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "-800000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "NET_CASH"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-12_zero_debt_service_and_interest",
+      "description": "Debt-free company with zero interestExpense and zero principal repayments -> NOT_APPLICABLE",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "0",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "0",
+        "currentPortionLeaseLiabilities": "0",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2400000",
+          "netDebt": "1600000",
+          "debtService": "0",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "-120000",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.7500",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "1.8462",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.2308",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "INTEREST_COVER": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-13_zero_current_liabilities",
+      "description": "Zero current liabilities -> CURRENT_RATIO and QUICK_RATIO return NOT_APPLICABLE",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "0",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "QUICK_RATIO": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-14_zero_revenue_and_cogs",
+      "description": "Zero revenue & COGS -> margins and working capital days return DIVISION_BY_ZERO",
+      "inputs": {
+        "revenue": "0",
+        "cogs": "0",
+        "grossMargin": "0",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "-1.0000",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": null,
+            "status": "DIVISION_BY_ZERO"
+          },
+          "EBITDA_MARGIN": {
+            "value": null,
+            "status": "DIVISION_BY_ZERO"
+          },
+          "NET_MARGIN": {
+            "value": null,
+            "status": "DIVISION_BY_ZERO"
+          },
+          "STAFF_COST_RATIO": {
+            "value": null,
+            "status": "DIVISION_BY_ZERO"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": null,
+            "status": "DIVISION_BY_ZERO",
+            "DSO": {
+              "value": null,
+              "status": "DIVISION_BY_ZERO"
+            },
+            "DIO": {
+              "value": null,
+              "status": "DIVISION_BY_ZERO"
+            },
+            "DPO": {
+              "value": null,
+              "status": "DIVISION_BY_ZERO"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-15_zero_depreciation",
+      "description": "Zero depreciation -> CAPEX_TO_DEPRECIATION returns NOT_APPLICABLE",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "0",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-16_yoy_period_mismatch",
+      "description": "Interim 182-day period vs 365-day prior period -> REVENUE_GROWTH & EBITDA_GROWTH return NOT_APPLICABLE",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "182",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "EBITDA_GROWTH": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "30.3333",
+            "status": "OK",
+            "DSO": {
+              "value": "27.3000",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "36.4000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "33.3667",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-17_yoy_negative_prior_ebitda_and_zero_prior_rev",
+      "description": "Negative prior EBITDA -> NOT_APPLICABLE; zero prior revenue -> DIVISION_BY_ZERO",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "0",
+        "prior_ebitda": "-100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": null,
+            "status": "DIVISION_BY_ZERO"
+          },
+          "EBITDA_GROWTH": {
+            "value": null,
+            "status": "NOT_APPLICABLE"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-18_wc_days_partial_and_fallback_receivables",
+      "description": "tradeReceivables omitted (falls back to receivables) and inventory omitted -> WORKING_CAPITAL_DAYS=PARTIAL",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": null,
+        "tradeReceivables": null,
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": null,
+          "changeInOperatingWorkingCapital": null,
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": null,
+            "status": "PARTIAL",
+            "DSO": {
+              "value": "65.7000",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": null,
+              "status": "MISSING_INPUTS"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-19_wc_days_vat_adjusted",
+      "description": "wc_days_vat_adjust=true with 21% VAT rate adjusts DSO and DPO",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000",
+        "wc_days_vat_adjust": true,
+        "vatRate": "0.21"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "62.9449",
+            "status": "OK",
+            "DSO": {
+              "value": "45.2479",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "55.3030",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-20_interest_cover_ebitda_basis",
+      "description": "interest_cover_basis=EBITDA switches INTEREST_COVER numerator from EBIT to EBITDA",
+      "inputs": {
+        "revenue": "10000000",
+        "cogs": "6000000",
+        "grossMargin": "4000000",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "1300000",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "900000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": "50000",
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "8000000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2725000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000",
+        "interest_cover_basis": "EBITDA"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2700000",
+          "netDebt": "1900000",
+          "debtService": "420000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "1300000",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "0",
+          "check_balance_residual": "0",
+          "check_equity_rollforward_residual": "0"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "0.1111",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "0.1818",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1300",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "0.0675",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "0.1800",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "60.8333",
+            "status": "OK",
+            "DSO": {
+              "value": "54.7500",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8438",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "2.0769",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "1.4615",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "3.0952",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "2.5595",
+            "status": "OK"
+          },
+          "INTEREST_COVER": {
+            "value": "10.8333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "0.8462",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-21_all_inputs_missing",
+      "description": "Empty input payload -> all 11 derived null, all 21 ratios MISSING_INPUTS (never defaults to 0)",
+      "inputs": {},
+      "expected": {
+        "derived": {
+          "grossDebt": null,
+          "netDebt": null,
+          "debtService": null,
+          "operatingWorkingCapital": null,
+          "changeInOperatingWorkingCapital": null,
+          "normalisedEbitda": null,
+          "tangibleNetWorth": null,
+          "guaranteeCapital": null,
+          "check_pnl_residual": null,
+          "check_balance_residual": null,
+          "check_equity_rollforward_residual": null
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "EBITDA_GROWTH": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "EBITDA_MARGIN": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "NET_MARGIN": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "STAFF_COST_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "CURRENT_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "QUICK_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": null,
+            "status": "MISSING_INPUTS",
+            "DSO": {
+              "value": null,
+              "status": "MISSING_INPUTS"
+            },
+            "DIO": {
+              "value": null,
+              "status": "MISSING_INPUTS"
+            },
+            "DPO": {
+              "value": null,
+              "status": "MISSING_INPUTS"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "DSCR": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "INTEREST_COVER": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "CASH_CONVERSION": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "FREE_CASH_FLOW": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": null,
+            "status": "MISSING_INPUTS"
+          }
+        }
+      }
+    },
+    {
+      "vector_id": "GV-22_bankers_rounding_and_residuals",
+      "description": "Exact BigDecimal HALF_EVEN banker's rounding ties + non-zero P&L/Balance/Equity residuals + neutral DEBT_TO_EBITDA OK",
+      "inputs": {
+        "revenue": "100000",
+        "cogs": "6000000",
+        "grossMargin": "12345",
+        "staffCosts": "1800000",
+        "otherOperatingExpenses": "900000",
+        "ebitda": "12355",
+        "depreciation": "300000",
+        "ebit": "1000000",
+        "financialIncome": "20000",
+        "interestExpense": "120000",
+        "otherFinancialResult": "0",
+        "resultBeforeTax": "905000",
+        "tax": "225000",
+        "netResult": "675000",
+        "intangibleFixedAssets": "400000",
+        "tangibleFixedAssets": "3600000",
+        "financialFixedAssets": "200000",
+        "inventory": "1200000",
+        "tradeReceivables": "1500000",
+        "otherReceivables": "300000",
+        "receivables": "1800000",
+        "cash": "800000",
+        "totalCurrentAssets": "3800000",
+        "totalAssets": "8000000",
+        "equity": "3200000",
+        "provisions": "200000",
+        "longTermDebt": "2000000",
+        "subordinatedDebt": "0",
+        "leaseLiabilitiesNonCurrent": "300000",
+        "otherNonCurrentLiabilities": "100000",
+        "shortTermBankDebt": "400000",
+        "currentPortionLongTermDebt": "250000",
+        "currentPortionLeaseLiabilities": null,
+        "tradePayables": "1100000",
+        "otherCurrentLiabilities": "700000",
+        "totalCurrentLiabilities": "2500000",
+        "totalEquityAndLiabilities": "7990000",
+        "netOperatingCashFlow": "1100000",
+        "capitalExpenditure": "450000",
+        "dividends": "200000",
+        "otherEquityMovements": "0",
+        "periodDays": "365",
+        "prior_periodDays": "365",
+        "prior_revenue": "9000000",
+        "prior_ebitda": "1100000",
+        "prior_equity": "2700000",
+        "prior_inventory": "1000000",
+        "prior_tradeReceivables": "1350000",
+        "prior_tradePayables": "950000"
+      },
+      "expected": {
+        "derived": {
+          "grossDebt": "2650000",
+          "netDebt": "1850000",
+          "debtService": "370000",
+          "operatingWorkingCapital": "1600000",
+          "changeInOperatingWorkingCapital": "200000",
+          "normalisedEbitda": "12355",
+          "tangibleNetWorth": "2800000",
+          "guaranteeCapital": "3200000",
+          "check_pnl_residual": "5000",
+          "check_balance_residual": "10000",
+          "check_equity_rollforward_residual": "25000"
+        },
+        "ratios": {
+          "REVENUE_GROWTH": {
+            "value": "-0.9889",
+            "status": "OK"
+          },
+          "EBITDA_GROWTH": {
+            "value": "-0.9888",
+            "status": "OK"
+          },
+          "GROSS_MARGIN_PCT": {
+            "value": "0.1234",
+            "status": "OK"
+          },
+          "EBITDA_MARGIN": {
+            "value": "0.1236",
+            "status": "OK"
+          },
+          "NET_MARGIN": {
+            "value": "6.7500",
+            "status": "OK"
+          },
+          "STAFF_COST_RATIO": {
+            "value": "18.0000",
+            "status": "OK"
+          },
+          "CURRENT_RATIO": {
+            "value": "1.5200",
+            "status": "OK"
+          },
+          "QUICK_RATIO": {
+            "value": "1.0400",
+            "status": "OK"
+          },
+          "WORKING_CAPITAL_DAYS": {
+            "value": "5481.0833",
+            "status": "OK",
+            "DSO": {
+              "value": "5475.0000",
+              "status": "OK"
+            },
+            "DIO": {
+              "value": "73.0000",
+              "status": "OK"
+            },
+            "DPO": {
+              "value": "66.9167",
+              "status": "OK"
+            }
+          },
+          "EQUITY_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "GUARANTEE_CAPITAL_RATIO": {
+            "value": "0.4000",
+            "status": "OK"
+          },
+          "TANGIBLE_SOLVENCY": {
+            "value": "0.3684",
+            "status": "OK"
+          },
+          "DEBT_TO_EQUITY": {
+            "value": "0.8281",
+            "status": "OK"
+          },
+          "DEBT_TO_EBITDA": {
+            "value": "214.4881",
+            "status": "OK"
+          },
+          "NET_DEBT_TO_EBITDA": {
+            "value": "149.7369",
+            "status": "OK"
+          },
+          "DSCR": {
+            "value": "0.0334",
+            "status": "OK"
+          },
+          "DSCR_AFTER_TAX": {
+            "value": "-0.5747",
+            "status": "NEGATIVE_NUMERATOR"
+          },
+          "INTEREST_COVER": {
+            "value": "8.3333",
+            "status": "OK"
+          },
+          "CASH_CONVERSION": {
+            "value": "89.0328",
+            "status": "OK"
+          },
+          "FREE_CASH_FLOW": {
+            "value": "650000.0000",
+            "status": "OK"
+          },
+          "CAPEX_TO_DEPRECIATION": {
+            "value": "1.5000",
+            "status": "OK"
+          }
+        }
+      }
+    }
+  ]
+}
