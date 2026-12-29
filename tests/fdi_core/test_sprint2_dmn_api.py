@@ -4,6 +4,8 @@ Golden Vector dry-run parity + Impact Diff, and ApacheKieDmnAdapter HTTP client.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
+from typing import Any
 
 import httpx
 import pytest
@@ -18,6 +20,7 @@ from src.fdi_core.adapters.kie_dmn_adapter import (
 )
 from src.fdi_core.errors import FdiProblemError
 from src.fdi_core.main import AppContainer, create_app
+from src.fdi_core.ports.dmn_port import DmnEvaluationResult
 from src.fdi_core.ports.interfaces import ActorPrincipal
 from src.fdi_core.ports.memory_adapters import (
     InMemoryIdempotencyStore,
@@ -29,6 +32,28 @@ from src.fdi_core.ports.memory_adapters import (
 )
 
 BASELINE_XML = DEFAULT_BASELINE_DMN_PATH.read_text(encoding="utf-8")
+
+
+class _ImpactDiffTestDmnAdapter(LocalReferenceDmnAdapter):
+    """Test-only DMN double simulating a +100 bps EBITDA_MARGIN formula tweak on marked draft XML."""
+
+    def evaluate_dmn(
+        self,
+        *,
+        inputs: dict[str, Any],
+        model_key: str | None = None,
+        dmn_xml: str | None = None,
+        correlation_id: str | None = None,
+    ) -> DmnEvaluationResult:
+        res = super().evaluate_dmn(inputs=inputs, model_key=model_key, dmn_xml=dmn_xml, correlation_id=correlation_id)
+        if dmn_xml and "<!-- TEST_OVERRIDE_EBITDA_MARGIN_PLUS_0_01 -->" in dmn_xml:
+            ratios = dict(res.ratios)
+            em = dict(ratios.get("EBITDA_MARGIN") or {})
+            if em.get("value") is not None:
+                em["value"] = str((Decimal(em["value"]) + Decimal("0.0100")).quantize(Decimal("0.0001")))
+                ratios["EBITDA_MARGIN"] = em
+            return DmnEvaluationResult(**{**res.__dict__, "ratios": ratios})
+        return res
 
 
 def _setup_tenant_and_client():
@@ -44,7 +69,7 @@ def _setup_tenant_and_client():
         workflow=InMemoryWorkflowAdapter(),
         idempotency=InMemoryIdempotencyStore(),
         actor_resolver=lambda _req: current_actor[0],
-        dmn_engine=LocalReferenceDmnAdapter(),
+        dmn_engine=_ImpactDiffTestDmnAdapter(),
         dmn_models=InMemoryDmnModelRepository(),
     )
     app = create_app(container)

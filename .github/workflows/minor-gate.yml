@@ -10,6 +10,29 @@ permissions:
   contents: read
 
 jobs:
+  python-unit-and-lint:
+    name: Python Ruff Lint, Unit & Temporal Replay Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Run Ruff lint on fdi_core
+        run: uv run --no-project --python 3.12 --with ruff ruff check src/fdi_core tests/fdi_core scripts/fdi_core
+      - name: Run Sprint 1-3 pytest & Temporal Replayer determinism gate
+        env:
+          PYTHONPATH: "."
+        run: |
+          uv run --no-project --python 3.12 \
+            --with fastapi --with pydantic --with pydantic-settings \
+            --with httpx --with defusedxml --with pyyaml \
+            --with temporalio --with pytest --with pytest-asyncio \
+            python -m pytest \
+              tests/fdi_core/test_sprint1_api.py \
+              tests/fdi_core/test_sprint2_checks.py \
+              tests/fdi_core/test_sprint2_dmn_api.py \
+              tests/fdi_core/test_sprint3_ai_and_intake.py \
+              tests/fdi_core/test_sprint3_temporal_replay.py -v
+
   opa-policy-tests:
     name: OPA RBAC & SoD Unit Tests
     runs-on: ubuntu-latest

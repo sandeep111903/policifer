@@ -153,6 +153,18 @@ def evaluate_policy_local(
     }:
         return True
 
+    if "FINANCIAL_SPECIALIST" in actor.roles and action in {
+        "case:read", "case:create", "document:upload", "document:read",
+        "spread:read", "job:read", "job:manage", "row:remap",
+        "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
+    }:
+        return True
+
+    if "INTEGRATION_CLIENT" in actor.roles and action in {
+        "case:create", "case:read", "document:upload", "snapshot:read", "job:read",
+    }:
+        return True
+
     if "FINANCIAL_SPECIALIST" in actor.roles and action == "approval:decide":
         return (
             request_type in {"MATERIAL_OVERRIDE", "TIER1_WAIVER"}

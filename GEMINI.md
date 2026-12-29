@@ -1,6 +1,7 @@
 # Policifer Project Instructions, Memory & Rules
 
 > **Living Research & Understanding Log**: See [`docs/RESEARCH_AND_MEMORY_LOG.md`](docs/RESEARCH_AND_MEMORY_LOG.md) for the full, continuously updated synthesis of workstreams, domain concepts, architectural decisions, dual-policy cross-verification (`Policy_v1.63.pdf` vs. `TEST-CRP-001`), and open verification points. Update that log whenever research findings, designs, or implementation states change.
+> **Development Incidents & Lessons Memory Log**: See [`docs/DEV_INCIDENTS_AND_LESSONS_LOG.md`](docs/DEV_INCIDENTS_AND_LESSONS_LOG.md) for every build, CI/CD, AWS, DB, DMN, and Temporal incident (`INC-01..INC-15`) with root causes and preventive rules. Append new incidents whenever unexpected failures occur.
 
 ---
 

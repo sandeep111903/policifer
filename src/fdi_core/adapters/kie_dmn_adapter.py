@@ -279,19 +279,14 @@ class LocalReferenceDmnAdapter:
         dmn_xml: str | None = None,
         correlation_id: str | None = None,
     ) -> DmnEvaluationResult:
-        from scripts.fdi_core.generate_golden_vectors import compute_reference
+        from src.fdi_core.validation.neutral_reference import (
+            compute_neutral_health_reference,
+        )
 
         t0 = time.perf_counter()
         xml = dmn_xml if dmn_xml is not None else self._baseline_xml
         xml_sha, name, ns, _, _ = validate_dmn_xml_safe(xml)
-        res = compute_reference(inputs)
-
-        # Support deterministic Impact Diff testing when a draft tweaks EBITDA_MARGIN or DEBT_TO_EBITDA
-        if "<!-- TEST_OVERRIDE_EBITDA_MARGIN_PLUS_0_01 -->" in xml:
-            em = res["ratios"].get("EBITDA_MARGIN")
-            if em and em.get("value") is not None:
-                em["value"] = str((Decimal(em["value"]) + Decimal("0.0100")).quantize(Decimal("0.0001")))
-
+        res = compute_neutral_health_reference(inputs)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         return DmnEvaluationResult(
             status="OK",

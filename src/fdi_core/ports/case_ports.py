@@ -1,0 +1,261 @@
+"""Hexagonal Port protocols for Presigned S3 Storage, Cases, Documents, Jobs, and Ingestion Workflows."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+
+JobStatus = Literal[
+    "QUEUED",
+    "WARMING_UP",
+    "PARSING",
+    "EXTRACTING",
+    "MAPPING",
+    "VALIDATING",
+    "NARRATIVE",
+    "COMPLETED",
+    "NEEDS_REVIEW",
+    "FAILED",
+    "CANCELLED",
+]
+UploadStatus = Literal["PENDING_UPLOAD", "UPLOADED", "VERIFIED", "QUARANTINED", "FAILED"]
+
+
+@dataclass(frozen=True)
+class PresignedPostPolicy:
+    url: str
+    fields: dict[str, str]
+    object_key: str
+    bucket: str
+    max_bytes: int
+    expires_in_s: int
+
+
+@dataclass(frozen=True)
+class UploadedObjectMeta:
+    exists: bool
+    size_bytes: int = 0
+    sha256_hex: str | None = None
+    content_type: str | None = None
+
+
+@dataclass(frozen=True)
+class CounterpartyRecord:
+    counterparty_id: str
+    tenant_id: str
+    legal_name: str
+    entity_type: Literal["CORPORATE"]
+    country_code: str
+    portfolio_id: str
+    external_ref: str | None = None
+    registration_number: str | None = None
+    company_registration_date: str | None = None
+    nace_code: str | None = None
+
+
+@dataclass(frozen=True)
+class CaseRecord:
+    case_id: str
+    tenant_id: str
+    counterparty_id: str
+    portfolio_id: str
+    status: str
+    requested_periods: tuple[str, ...]
+    external_case_ref: str | None = None
+    overlay_enabled: bool = False
+    row_version: int = 1
+    created_by_actor_id: str = ""
+
+
+@dataclass(frozen=True)
+class DocumentRecord:
+    document_id: str
+    tenant_id: str
+    case_id: str
+    counterparty_id: str
+    portfolio_id: str
+    original_file_name: str
+    storage_object_key: str
+    size_bytes: int
+    sha256: str
+    mime_type: str
+    upload_status: UploadStatus
+    doc_category: str | None = None
+    scenario: str | None = None
+    page_count: int | None = None
+    integrity_status: str = "CLEAN"
+
+
+@dataclass(frozen=True)
+class JobStepRecord:
+    step_seq: int
+    step_name: str
+    status: str
+    duration_ms: int | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class JobRecord:
+    job_id: str
+    tenant_id: str
+    job_type: str
+    case_id: str | None
+    document_id: str | None
+    temporal_workflow_id: str
+    correlation_id: str
+    status: JobStatus
+    current_step: str
+    progress_pct: int
+    heartbeat_at: str | None = None
+    error_code: str | None = None
+    error_summary: str | None = None
+    created_by_actor_id: str | None = None
+    steps: tuple[JobStepRecord, ...] = ()
+
+
+@dataclass(frozen=True)
+class PeriodFinancialState:
+    period_label: str
+    scenario: str
+    currency: str
+    scale: str
+    extracted_fields: dict[str, str]
+    field_bboxes: dict[str, dict[str, Any]]
+    derived_fields: dict[str, str | None]
+    ratios: dict[str, Any]
+    validation_report: dict[str, Any]
+    dmn_model_name: str
+    dmn_xml_sha256: str
+    narrative_brief: str | None = None
+
+
+@dataclass(frozen=True)
+class CaseChunkRecord:
+    chunk_id: str
+    tenant_id: str
+    case_id: str
+    document_id: str
+    page_no: int
+    chunk_index: int
+    body: str
+    embedding: tuple[float, ...]
+
+
+class PresignedStoragePort(Protocol):
+    def create_presigned_post(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        content_type: str,
+        max_bytes: int,
+        sha256_hex: str,
+        expires_in_s: int = 600,
+    ) -> PresignedPostPolicy: ...
+
+    def inspect_uploaded_object(self, *, bucket: str, object_key: str) -> UploadedObjectMeta: ...
+
+    def get_object_bytes(self, *, bucket: str, object_key: str) -> bytes: ...
+
+    def create_presigned_viewer_url(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        expires_in_s: int = 300,
+    ) -> str: ...
+
+
+class IngestionWorkflowPort(Protocol):
+    def start_document_ingestion(
+        self,
+        *,
+        tenant_id: str,
+        temporal_namespace: str,
+        case_id: str,
+        document_id: str,
+        job_id: str,
+        correlation_id: str,
+    ) -> str: ...
+
+    def cancel_workflow(self, *, temporal_namespace: str, workflow_id: str) -> bool: ...
+
+
+class CaseRuntimeRepositoryPort(Protocol):
+    def create_counterparty(self, tenant_id: str, data: dict[str, Any]) -> CounterpartyRecord: ...
+    def list_counterparties(self, tenant_id: str, allowed_portfolios: frozenset[str] | None) -> list[CounterpartyRecord]: ...
+    def get_counterparty(self, tenant_id: str, counterparty_id: str) -> CounterpartyRecord | None: ...
+
+    def create_case(self, tenant_id: str, data: dict[str, Any], created_by: str) -> CaseRecord: ...
+    def list_cases(self, tenant_id: str, allowed_portfolios: frozenset[str] | None, external_case_ref: str | None = None) -> list[CaseRecord]: ...
+    def get_case(self, tenant_id: str, case_id: str) -> CaseRecord | None: ...
+
+    def create_or_reuse_document_intent(
+        self,
+        tenant_id: str,
+        *,
+        tenant_slug: str,
+        case: CaseRecord,
+        original_file_name: str,
+        size_bytes: int,
+        sha256: str,
+        mime_type: str,
+        doc_category: str | None,
+        scenario: str | None,
+    ) -> tuple[DocumentRecord, bool]: ...
+
+    def get_document(self, tenant_id: str, case_id: str, document_id: str) -> DocumentRecord | None: ...
+    def list_documents(self, tenant_id: str, case_id: str) -> list[DocumentRecord]: ...
+    def update_document_status(
+        self,
+        tenant_id: str,
+        document_id: str,
+        *,
+        upload_status: UploadStatus,
+        size_bytes: int | None = None,
+        page_count: int | None = None,
+        integrity_status: str | None = None,
+    ) -> DocumentRecord: ...
+
+    def create_job(
+        self,
+        tenant_id: str,
+        *,
+        job_type: str,
+        case_id: str | None,
+        document_id: str | None,
+        temporal_workflow_id: str,
+        correlation_id: str,
+        created_by: str | None,
+    ) -> JobRecord: ...
+
+    def get_job(self, tenant_id: str, job_id: str) -> JobRecord | None: ...
+    def list_jobs(self, tenant_id: str, case_id: str | None = None) -> list[JobRecord]: ...
+    def update_job(
+        self,
+        tenant_id: str,
+        job_id: str,
+        *,
+        status: JobStatus,
+        current_step: str,
+        progress_pct: int,
+        heartbeat_at: str | None = None,
+        error_code: str | None = None,
+        error_summary: str | None = None,
+        append_step: JobStepRecord | None = None,
+    ) -> JobRecord: ...
+
+    def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None: ...
+    def get_case_financials(self, tenant_id: str, case_id: str) -> list[PeriodFinancialState]: ...
+
+    def save_case_chunks(self, tenant_id: str, case_id: str, chunks: list[CaseChunkRecord]) -> None: ...
+    def search_case_chunks(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        query_text: str,
+        query_embedding: tuple[float, ...],
+        top_k: int,
+    ) -> list[dict[str, Any]]: ...

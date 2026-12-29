@@ -9,16 +9,42 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
 
+from src.fdi_core.adapters.ai_http_adapters import (
+    HttpsDoclingParserAdapter,
+    HttpsEmbeddingGateway,
+    HttpsLlmGateway,
+    HttpsVlmGateway,
+    deterministic_hash_embedding,
+)
+from src.fdi_core.adapters.cold_start import ColdStartCoordinator
 from src.fdi_core.adapters.kie_dmn_adapter import (
     InMemoryDmnModelRepository,
     LocalReferenceDmnAdapter,
     run_golden_dry_run,
     validate_dmn_xml_safe,
 )
+from src.fdi_core.adapters.memory_case_repo import InMemoryCaseRuntimeRepository
+from src.fdi_core.adapters.presigned_storage import (
+    MAX_CASE_DOCUMENT_BYTES,
+    InMemoryPresignedStorageAdapter,
+)
 from src.fdi_core.errors import FdiProblemError, fdi_problem_handler
+from src.fdi_core.ports.ai_ports import (
+    AiEndpointConfig,
+    DocumentParserPort,
+    EmbeddingProviderPort,
+    EndpointRole,
+    LLMProviderPort,
+    VLMProviderPort,
+)
+from src.fdi_core.ports.case_ports import (
+    CaseRuntimeRepositoryPort,
+    IngestionWorkflowPort,
+    PresignedStoragePort,
+)
 from src.fdi_core.ports.dmn_port import (
     DecisionAndFormulaPort,
     DmnModelRepositoryPort,
@@ -49,6 +75,31 @@ from src.fdi_core.schemas.dmn import (
     DmnModelSummary,
     DmnValidationSummary,
 )
+from src.fdi_core.schemas.ingestion import (
+    CaseFinancialsResponse,
+    CaseListResponse,
+    CaseResponse,
+    CaseSearchHit,
+    CaseSearchRequest,
+    CaseSearchResponse,
+    ConfirmUploadResponse,
+    CounterpartyListResponse,
+    CounterpartyResponse,
+    CreateCaseRequest,
+    CreateCounterpartyRequest,
+    DocumentListResponse,
+    DocumentSummary,
+    EndpointReadinessItem,
+    EndpointStatusListResponse,
+    JobListResponse,
+    JobResponse,
+    JobStepResponse,
+    PeriodFinancialsResponse,
+    UploadIntentRequest,
+    UploadIntentResponse,
+    ViewerUrlResponse,
+    WarmupAcceptedResponse,
+)
 from src.fdi_core.schemas.onboarding import (
     CreateTenantRequest,
     HealthResponse,
@@ -77,6 +128,7 @@ from src.fdi_core.security.validators import (
     validate_egress_url,
     validate_tenant_slug,
 )
+from src.fdi_core.workflows.activities import InMemoryIngestionWorkflowAdapter
 
 
 @dataclass
@@ -90,6 +142,16 @@ class AppContainer:
     actor_resolver: Callable[[Request], ActorPrincipal]
     dmn_engine: DecisionAndFormulaPort = field(default_factory=LocalReferenceDmnAdapter)
     dmn_models: DmnModelRepositoryPort = field(default_factory=InMemoryDmnModelRepository)
+    cases: CaseRuntimeRepositoryPort = field(default_factory=InMemoryCaseRuntimeRepository)
+    presigned_storage: PresignedStoragePort = field(default_factory=InMemoryPresignedStorageAdapter)
+    ingestion_workflow: IngestionWorkflowPort = field(default_factory=InMemoryIngestionWorkflowAdapter)
+    cold_start: ColdStartCoordinator = field(default_factory=ColdStartCoordinator)
+    parser: DocumentParserPort = field(default_factory=HttpsDoclingParserAdapter)
+    llm: LLMProviderPort = field(default_factory=HttpsLlmGateway)
+    vlm: VLMProviderPort = field(default_factory=HttpsVlmGateway)
+    embedder: EmbeddingProviderPort = field(default_factory=HttpsEmbeddingGateway)
+    endpoint_configs: dict[tuple[str, EndpointRole], AiEndpointConfig] = field(default_factory=dict)
+    default_bucket: str = "fdi-mvp1-documents"
 
 
 def _hash_payload(obj: Any) -> str:
@@ -371,6 +433,19 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             body.model_dump(exclude={"api_key", "hmac_secret"})
             | {"api_key_ref": key_ref, "hmac_secret_ref": hmac_ref, "egress_check_status": "PASSED", "license_check_status": "PASSED"},
         )
+        ep_cfg = AiEndpointConfig(
+            tenant_id=tenant.tenant_id,
+            endpoint_role=role,
+            provider_type=body.provider_type,
+            endpoint_url=body.endpoint_url,
+            model_id=body.model_id,
+            api_key=body.api_key,
+            hmac_secret=body.hmac_secret,
+            timeout_s=body.timeout_s,
+            max_cold_start_wait_s=body.max_cold_start_wait_s,
+        )
+        container.endpoint_configs[(tenant.tenant_id, role)] = ep_cfg
+        container.cold_start.register_endpoint(ep_cfg, initial_state="COLD")
         return OnboardingAiEndpointResponse(
             config_id=saved["config_id"],
             endpoint_role=role,
@@ -572,6 +647,724 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             validation=DmnValidationSummary(**report["validation"]),
             golden_summary=DmnGoldenSummary(**report["golden_summary"]),
             impact_diff=report["impact_diff"],
+        )
+
+    # =========================================================================
+    # Group 2 & 3: Corporate Counterparties, Cases, Presigned S3 Intake & Jobs
+    # =========================================================================
+    def _authorize_tenant_action(
+        request: Request,
+        actor: ActorPrincipal,
+        action: str,
+        *,
+        portfolio_id: str | None = None,
+    ):
+        tenant = resolve_host_tenant(request, container.tenants)
+        if not evaluate_policy_local(
+            plane="tenant",
+            action=action,
+            actor=actor,
+            resource_tenant_slug=tenant.tenant_slug,
+            resource_portfolio_id=portfolio_id,
+        ):
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        return tenant
+
+    def _allowed_portfolios(actor: ActorPrincipal) -> frozenset[str] | None:
+        return None if "AUDITOR" in actor.roles else actor.allowed_portfolios
+
+    def _tenant_bucket(tenant_id: str) -> str:
+        storage_cfgs = getattr(container.tenants, "storage_configs", {})
+        if isinstance(storage_cfgs, dict) and tenant_id in storage_cfgs:
+            return str(storage_cfgs[tenant_id].get("repository_name") or container.default_bucket)
+        return container.default_bucket
+
+    def _to_job_response(j) -> JobResponse:
+        return JobResponse(
+            job_id=j.job_id,
+            job_type=j.job_type,
+            case_id=j.case_id,
+            document_id=j.document_id,
+            temporal_workflow_id=j.temporal_workflow_id,
+            correlation_id=j.correlation_id,
+            status=j.status,
+            current_step=j.current_step,
+            progress_pct=j.progress_pct,
+            heartbeat_at=j.heartbeat_at,
+            error_code=j.error_code,
+            error_summary=j.error_summary,
+            steps=[
+                JobStepResponse(
+                    step_seq=s.step_seq,
+                    step_name=s.step_name,
+                    status=s.status,
+                    duration_ms=s.duration_ms,
+                    metadata=dict(s.metadata),
+                )
+                for s in j.steps
+            ],
+        )
+
+    @app.get(
+        "/fdi-core/v1/counterparties",
+        response_model=CounterpartyListResponse,
+        tags=["Counterparties & Cases"],
+        openapi_extra={"x-fdi-permission": "case:read"},
+    )
+    def list_counterparties(request: Request, actor: ActorDep) -> CounterpartyListResponse:
+        tenant = _authorize_tenant_action(request, actor, "case:read")
+        items = container.cases.list_counterparties(tenant.tenant_id, _allowed_portfolios(actor))
+        return CounterpartyListResponse(
+            counterparties=[
+                CounterpartyResponse(
+                    counterparty_id=c.counterparty_id,
+                    legal_name=c.legal_name,
+                    entity_type=c.entity_type,
+                    country_code=c.country_code,
+                    portfolio_id=c.portfolio_id,
+                    external_ref=c.external_ref,
+                    registration_number=c.registration_number,
+                    company_registration_date=c.company_registration_date,
+                    nace_code=c.nace_code,
+                )
+                for c in items
+            ]
+        )
+
+    @app.post(
+        "/fdi-core/v1/counterparties",
+        response_model=CounterpartyResponse,
+        status_code=201,
+        tags=["Counterparties & Cases"],
+        openapi_extra={"x-fdi-permission": "case:create"},
+    )
+    def create_counterparty(
+        request: Request,
+        body: CreateCounterpartyRequest,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
+        tenant = _authorize_tenant_action(request, actor, "case:create", portfolio_id=body.portfolio_id)
+        key = _validate_uuid(idempotency_key)
+        endpoint = "POST:/fdi-core/v1/counterparties"
+        req_hash = _hash_payload(body.model_dump())
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, request_hash=req_hash
+        )
+        if state == "REPLAY" and cached_status is not None and cached_body is not None:
+            return JSONResponse(status_code=cached_status, content=cached_body)
+        try:
+            rec = container.cases.create_counterparty(tenant.tenant_id, body.model_dump())
+            resp = CounterpartyResponse(
+                counterparty_id=rec.counterparty_id,
+                legal_name=rec.legal_name,
+                entity_type=rec.entity_type,
+                country_code=rec.country_code,
+                portfolio_id=rec.portfolio_id,
+                external_ref=rec.external_ref,
+                registration_number=rec.registration_number,
+                company_registration_date=rec.company_registration_date,
+                nace_code=rec.nace_code,
+            ).model_dump()
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=201, body=resp
+            )
+            return JSONResponse(status_code=201, content=resp)
+        except Exception:
+            container.idempotency.release_on_server_error(tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key)
+            raise
+
+    @app.get(
+        "/fdi-core/v1/cases",
+        response_model=CaseListResponse,
+        tags=["Counterparties & Cases"],
+        openapi_extra={"x-fdi-permission": "case:read"},
+    )
+    def list_cases(
+        request: Request,
+        actor: ActorDep,
+        external_case_ref: str | None = Query(default=None),
+    ) -> CaseListResponse:
+        tenant = _authorize_tenant_action(request, actor, "case:read")
+        items = container.cases.list_cases(tenant.tenant_id, _allowed_portfolios(actor), external_case_ref=external_case_ref)
+        return CaseListResponse(
+            cases=[
+                CaseResponse(
+                    case_id=c.case_id,
+                    counterparty_id=c.counterparty_id,
+                    portfolio_id=c.portfolio_id,
+                    status=c.status,
+                    external_case_ref=c.external_case_ref,
+                    requested_periods=list(c.requested_periods),
+                    overlay_enabled=c.overlay_enabled,
+                    row_version=c.row_version,
+                )
+                for c in items
+            ]
+        )
+
+    @app.post(
+        "/fdi-core/v1/cases",
+        response_model=CaseResponse,
+        status_code=201,
+        tags=["Counterparties & Cases"],
+        openapi_extra={"x-fdi-permission": "case:create"},
+    )
+    def create_case(
+        request: Request,
+        body: CreateCaseRequest,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
+        tenant = _authorize_tenant_action(request, actor, "case:create")
+        cp = container.cases.get_counterparty(tenant.tenant_id, body.counterparty_id)
+        if cp is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "case:create", portfolio_id=cp.portfolio_id)
+        key = _validate_uuid(idempotency_key)
+        endpoint = "POST:/fdi-core/v1/cases"
+        req_hash = _hash_payload(body.model_dump())
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, request_hash=req_hash
+        )
+        if state == "REPLAY" and cached_status is not None and cached_body is not None:
+            return JSONResponse(status_code=cached_status, content=cached_body)
+        try:
+            rec = container.cases.create_case(tenant.tenant_id, body.model_dump(), created_by=actor.sub)
+            resp = CaseResponse(
+                case_id=rec.case_id,
+                counterparty_id=rec.counterparty_id,
+                portfolio_id=rec.portfolio_id,
+                status=rec.status,
+                external_case_ref=rec.external_case_ref,
+                requested_periods=list(rec.requested_periods),
+                overlay_enabled=rec.overlay_enabled,
+                row_version=rec.row_version,
+            ).model_dump()
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=201, body=resp
+            )
+            return JSONResponse(status_code=201, content=resp)
+        except Exception:
+            container.idempotency.release_on_server_error(tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key)
+            raise
+
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/documents/upload-intent",
+        response_model=UploadIntentResponse,
+        status_code=201,
+        tags=["Document Intake"],
+        openapi_extra={"x-fdi-permission": "document:upload"},
+    )
+    def create_document_upload_intent(
+        request: Request,
+        case_id: str,
+        body: UploadIntentRequest,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
+        tenant = _authorize_tenant_action(request, actor, "document:upload")
+        case = container.cases.get_case(tenant.tenant_id, case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "document:upload", portfolio_id=case.portfolio_id)
+
+        key = _validate_uuid(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/documents/upload-intent"
+        req_hash = _hash_payload(body.model_dump())
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, request_hash=req_hash
+        )
+        if state == "REPLAY" and cached_status is not None and cached_body is not None:
+            return JSONResponse(status_code=cached_status, content=cached_body)
+
+        try:
+            doc, reused = container.cases.create_or_reuse_document_intent(
+                tenant.tenant_id,
+                tenant_slug=tenant.tenant_slug,
+                case=case,
+                original_file_name=body.file_name,
+                size_bytes=body.size_bytes,
+                sha256=body.sha256,
+                mime_type=body.mime_type,
+                doc_category=body.doc_category,
+                scenario=body.scenario,
+            )
+            policy = container.presigned_storage.create_presigned_post(
+                bucket=_tenant_bucket(tenant.tenant_id),
+                object_key=doc.storage_object_key,
+                content_type=doc.mime_type,
+                max_bytes=MAX_CASE_DOCUMENT_BYTES,
+                sha256_hex=doc.sha256,
+                expires_in_s=600,
+            )
+            resp = UploadIntentResponse(
+                document_id=doc.document_id,
+                reused_failed_document=reused,
+                upload_url=policy.url,
+                upload_fields=policy.fields,
+                max_bytes=policy.max_bytes,
+                expires_in_s=policy.expires_in_s,
+            ).model_dump()
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=201, body=resp
+            )
+            return JSONResponse(status_code=201, content=resp)
+        except Exception:
+            container.idempotency.release_on_server_error(tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key)
+            raise
+
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/documents/{document_id}/confirm",
+        response_model=ConfirmUploadResponse,
+        status_code=202,
+        tags=["Document Intake"],
+        openapi_extra={"x-fdi-permission": "document:upload"},
+    )
+    def confirm_document_upload(
+        request: Request,
+        case_id: str,
+        document_id: str,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
+        tenant = _authorize_tenant_action(request, actor, "document:upload")
+        case = container.cases.get_case(tenant.tenant_id, case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "document:upload", portfolio_id=case.portfolio_id)
+        doc = container.cases.get_document(tenant.tenant_id, case_id, document_id)
+        if doc is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+
+        key = _validate_uuid(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/documents/{document_id}/confirm"
+        req_hash = _hash_payload({"case_id": case_id, "document_id": document_id})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, request_hash=req_hash
+        )
+        if state == "REPLAY" and cached_status is not None and cached_body is not None:
+            return JSONResponse(status_code=cached_status, content=cached_body)
+
+        try:
+            meta = container.presigned_storage.inspect_uploaded_object(
+                bucket=_tenant_bucket(tenant.tenant_id),
+                object_key=doc.storage_object_key,
+            )
+            if not meta.exists:
+                raise FdiProblemError(
+                    status=422,
+                    error_code="UPLOAD_OBJECT_MISSING",
+                    title="Upload Incomplete",
+                    detail="Uploaded document object was not found in quarantine storage.",
+                )
+            if meta.size_bytes > MAX_CASE_DOCUMENT_BYTES:
+                raise FdiProblemError(
+                    status=413,
+                    error_code="OBJECT_TOO_LARGE",
+                    title="Payload Too Large",
+                    detail="Uploaded file exceeds the 100 MiB document limit.",
+                )
+            if meta.sha256_hex and meta.sha256_hex.lower() != doc.sha256.lower():
+                container.cases.update_document_status(tenant.tenant_id, doc.document_id, upload_status="QUARANTINED")
+                raise FdiProblemError(
+                    status=422,
+                    error_code="UPLOAD_SHA256_MISMATCH",
+                    title="Integrity Verification Failed",
+                    detail="Uploaded file SHA-256 digest does not match declared upload intent.",
+                )
+
+            container.cases.update_document_status(
+                tenant.tenant_id, doc.document_id, upload_status="UPLOADED", size_bytes=meta.size_bytes
+            )
+            corr_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+            provisional_job = container.cases.create_job(
+                tenant.tenant_id,
+                job_type="CASE_DOCUMENT",
+                case_id=case_id,
+                document_id=doc.document_id,
+                temporal_workflow_id="pending",
+                correlation_id=corr_id,
+                created_by=actor.sub,
+            )
+            wf_id = container.ingestion_workflow.start_document_ingestion(
+                tenant_id=tenant.tenant_id,
+                temporal_namespace=tenant.temporal_namespace,
+                case_id=case_id,
+                document_id=doc.document_id,
+                job_id=provisional_job.job_id,
+                correlation_id=corr_id,
+            )
+            # Record workflow ID on job
+            if hasattr(container.cases, "_jobs") and (tenant.tenant_id, provisional_job.job_id) in container.cases._jobs:  # type: ignore[attr-defined]
+                cur_j = container.cases._jobs[(tenant.tenant_id, provisional_job.job_id)]  # type: ignore[attr-defined]
+                container.cases._jobs[(tenant.tenant_id, provisional_job.job_id)] = type(cur_j)(**{**cur_j.__dict__, "temporal_workflow_id": wf_id})  # type: ignore[attr-defined]
+
+            resp = ConfirmUploadResponse(
+                document_id=doc.document_id,
+                upload_status="UPLOADED",
+                job_id=provisional_job.job_id,
+                job_status="QUEUED",
+                temporal_workflow_id=wf_id,
+            ).model_dump()
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=202, body=resp
+            )
+            return JSONResponse(status_code=202, content=resp)
+        except Exception:
+            container.idempotency.release_on_server_error(tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key)
+            raise
+
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/documents",
+        response_model=DocumentListResponse,
+        tags=["Document Intake"],
+        openapi_extra={"x-fdi-permission": "document:read"},
+    )
+    def list_case_documents(request: Request, case_id: str, actor: ActorDep) -> DocumentListResponse:
+        tenant = _authorize_tenant_action(request, actor, "document:read")
+        case = container.cases.get_case(tenant.tenant_id, case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "document:read", portfolio_id=case.portfolio_id)
+        docs = container.cases.list_documents(tenant.tenant_id, case_id)
+        return DocumentListResponse(
+            documents=[
+                DocumentSummary(
+                    document_id=d.document_id,
+                    original_file_name=d.original_file_name,
+                    size_bytes=d.size_bytes,
+                    sha256=d.sha256,
+                    mime_type=d.mime_type,
+                    upload_status=d.upload_status,
+                    doc_category=d.doc_category,
+                    scenario=d.scenario,
+                    page_count=d.page_count,
+                    integrity_status=d.integrity_status,
+                )
+                for d in docs
+            ]
+        )
+
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/documents/{document_id}/viewer-url",
+        response_model=ViewerUrlResponse,
+        tags=["Document Intake"],
+        openapi_extra={"x-fdi-permission": "document:read"},
+    )
+    def get_document_viewer_url(request: Request, case_id: str, document_id: str, actor: ActorDep) -> ViewerUrlResponse:
+        tenant = _authorize_tenant_action(request, actor, "document:read")
+        case = container.cases.get_case(tenant.tenant_id, case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "document:read", portfolio_id=case.portfolio_id)
+        doc = container.cases.get_document(tenant.tenant_id, case_id, document_id)
+        if doc is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        url = container.presigned_storage.create_presigned_viewer_url(
+            bucket=_tenant_bucket(tenant.tenant_id),
+            object_key=doc.storage_object_key,
+            expires_in_s=300,
+        )
+        return ViewerUrlResponse(document_id=doc.document_id, viewer_url=url, expires_in_s=300)
+
+    @app.get(
+        "/fdi-core/v1/jobs",
+        response_model=JobListResponse,
+        tags=["Durable Jobs"],
+        openapi_extra={"x-fdi-permission": "job:read"},
+    )
+    def list_jobs(
+        request: Request,
+        actor: ActorDep,
+        case_id: str | None = Query(default=None),
+    ) -> JobListResponse:
+        tenant = _authorize_tenant_action(request, actor, "job:read")
+        if case_id is not None:
+            case = container.cases.get_case(tenant.tenant_id, case_id)
+            if case is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+            _authorize_tenant_action(request, actor, "job:read", portfolio_id=case.portfolio_id)
+        jobs = container.cases.list_jobs(tenant.tenant_id, case_id=case_id)
+        return JobListResponse(jobs=[_to_job_response(j) for j in jobs])
+
+    @app.get(
+        "/fdi-core/v1/jobs/{job_id}",
+        response_model=JobResponse,
+        tags=["Durable Jobs"],
+        openapi_extra={"x-fdi-permission": "job:read"},
+    )
+    def get_job(request: Request, job_id: str, actor: ActorDep) -> JobResponse:
+        tenant = _authorize_tenant_action(request, actor, "job:read")
+        job = container.cases.get_job(tenant.tenant_id, job_id)
+        if job is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        if job.case_id:
+            case = container.cases.get_case(tenant.tenant_id, job.case_id)
+            if case is not None:
+                _authorize_tenant_action(request, actor, "job:read", portfolio_id=case.portfolio_id)
+        return _to_job_response(job)
+
+    @app.post(
+        "/fdi-core/v1/jobs/{job_id}/retry",
+        response_model=JobResponse,
+        status_code=202,
+        tags=["Durable Jobs"],
+        openapi_extra={"x-fdi-permission": "job:manage"},
+    )
+    def retry_job(
+        request: Request,
+        job_id: str,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
+        tenant = _authorize_tenant_action(request, actor, "job:manage")
+        orig = container.cases.get_job(tenant.tenant_id, job_id)
+        if orig is None or orig.case_id is None or orig.document_id is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        case = container.cases.get_case(tenant.tenant_id, orig.case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "job:manage", portfolio_id=case.portfolio_id)
+        if orig.status not in {"FAILED", "CANCELLED"}:
+            raise FdiProblemError(
+                status=409,
+                error_code="JOB_NOT_RETRYABLE",
+                title="Conflict",
+                detail="Only FAILED or CANCELLED jobs may be retried.",
+            )
+
+        key = _validate_uuid(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/jobs/{job_id}/retry"
+        req_hash = _hash_payload({"retry_of": job_id})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, request_hash=req_hash
+        )
+        if state == "REPLAY" and cached_status is not None and cached_body is not None:
+            return JSONResponse(status_code=cached_status, content=cached_body)
+
+        corr_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+        new_job = container.cases.create_job(
+            tenant.tenant_id,
+            job_type=orig.job_type,
+            case_id=orig.case_id,
+            document_id=orig.document_id,
+            temporal_workflow_id="pending",
+            correlation_id=corr_id,
+            created_by=actor.sub,
+        )
+        wf_id = container.ingestion_workflow.start_document_ingestion(
+            tenant_id=tenant.tenant_id,
+            temporal_namespace=tenant.temporal_namespace,
+            case_id=orig.case_id,
+            document_id=orig.document_id,
+            job_id=new_job.job_id,
+            correlation_id=corr_id,
+        )
+        if hasattr(container.cases, "_jobs") and (tenant.tenant_id, new_job.job_id) in container.cases._jobs:  # type: ignore[attr-defined]
+            cur_j = container.cases._jobs[(tenant.tenant_id, new_job.job_id)]  # type: ignore[attr-defined]
+            new_job = type(cur_j)(**{**cur_j.__dict__, "temporal_workflow_id": wf_id})
+            container.cases._jobs[(tenant.tenant_id, new_job.job_id)] = new_job  # type: ignore[attr-defined]
+        resp = _to_job_response(new_job).model_dump()
+        container.idempotency.complete(
+            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=202, body=resp
+        )
+        return JSONResponse(status_code=202, content=resp)
+
+    @app.post(
+        "/fdi-core/v1/jobs/{job_id}/cancel",
+        response_model=JobResponse,
+        tags=["Durable Jobs"],
+        openapi_extra={"x-fdi-permission": "job:manage"},
+    )
+    def cancel_job(request: Request, job_id: str, actor: ActorDep) -> JobResponse:
+        tenant = _authorize_tenant_action(request, actor, "job:manage")
+        job = container.cases.get_job(tenant.tenant_id, job_id)
+        if job is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        if job.case_id:
+            case = container.cases.get_case(tenant.tenant_id, job.case_id)
+            if case is not None:
+                _authorize_tenant_action(request, actor, "job:manage", portfolio_id=case.portfolio_id)
+        container.ingestion_workflow.cancel_workflow(
+            temporal_namespace=tenant.temporal_namespace,
+            workflow_id=job.temporal_workflow_id,
+        )
+        updated = container.cases.update_job(
+            tenant.tenant_id, job_id, status="CANCELLED", current_step="cancelled", progress_pct=job.progress_pct
+        )
+        return _to_job_response(updated)
+
+    # =========================================================================
+    # Group 4: Multi-Period Financials & Exact-KNN Case Search
+    # =========================================================================
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/financials",
+        response_model=CaseFinancialsResponse,
+        tags=["Financial Spread & Search"],
+        openapi_extra={"x-fdi-permission": "spread:read"},
+    )
+    def get_case_financials(
+        request: Request,
+        case_id: str,
+        actor: ActorDep,
+        response: Response,
+    ) -> CaseFinancialsResponse:
+        tenant = _authorize_tenant_action(request, actor, "spread:read")
+        case = container.cases.get_case(tenant.tenant_id, case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "spread:read", portfolio_id=case.portfolio_id)
+        response.headers["ETag"] = f'"{case.row_version}"'
+        periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
+        return CaseFinancialsResponse(
+            case_id=case.case_id,
+            row_version=case.row_version,
+            overlay_enabled=case.overlay_enabled,
+            periods=[
+                PeriodFinancialsResponse(
+                    period_label=p.period_label,
+                    scenario=p.scenario,
+                    currency=p.currency,
+                    scale=p.scale,
+                    extracted_fields=p.extracted_fields,
+                    field_bboxes=p.field_bboxes,
+                    derived_fields=p.derived_fields,
+                    ratios=p.ratios,
+                    validation_report=p.validation_report,
+                    dmn_model_name=p.dmn_model_name,
+                    dmn_xml_sha256=p.dmn_xml_sha256,
+                    narrative_brief=p.narrative_brief,
+                )
+                for p in periods
+            ],
+        )
+
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/search",
+        response_model=CaseSearchResponse,
+        tags=["Financial Spread & Search"],
+        openapi_extra={"x-fdi-permission": "spread:read"},
+    )
+    def search_case(
+        request: Request,
+        case_id: str,
+        body: CaseSearchRequest,
+        actor: ActorDep,
+    ) -> CaseSearchResponse:
+        tenant = _authorize_tenant_action(request, actor, "spread:read")
+        case = container.cases.get_case(tenant.tenant_id, case_id)
+        if case is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        _authorize_tenant_action(request, actor, "spread:read", portfolio_id=case.portfolio_id)
+
+        # Cold-Start Control #4: synchronous search returns 503 + Retry-After when EMBEDDING endpoint is cold!
+        container.cold_start.require_sync_ready(tenant.tenant_id, "EMBEDDING")
+
+        emb_cfg = container.endpoint_configs.get((tenant.tenant_id, "EMBEDDING"))
+        model_id = emb_cfg.model_id if emb_cfg else "BAAI/bge-m3"
+        if emb_cfg is not None and not isinstance(container.embedder, HttpsEmbeddingGateway):
+            emb_res = container.embedder.embed_texts(
+                emb_cfg, texts=[body.query], correlation_id=getattr(request.state, "correlation_id", None)
+            )
+            q_vec = emb_res.vectors[0]
+        else:
+            q_vec = deterministic_hash_embedding(body.query, dim=1024)
+
+        hits = container.cases.search_case_chunks(
+            tenant.tenant_id,
+            case_id,
+            query_text=body.query,
+            query_embedding=q_vec,
+            top_k=body.top_k,
+        )
+        return CaseSearchResponse(
+            case_id=case_id,
+            embedding_model=model_id,
+            hits=[CaseSearchHit(**h) for h in hits],
+        )
+
+    # =========================================================================
+    # Group 9: Strictly Manual On-Demand AI Warmup & Status (NEVER Scheduled)
+    # =========================================================================
+    def _probe_for_role(role: EndpointRole):
+        if role == "PARSER":
+            return lambda cfg: container.parser.probe_health(cfg)
+        if role == "LLM":
+            return lambda cfg: container.llm.probe_health(cfg)
+        if role == "VLM":
+            return lambda cfg: container.vlm.probe_health(cfg)
+        return lambda cfg: container.embedder.probe_health(cfg)
+
+    @app.post(
+        "/fdi-core/v1/admin/ai-endpoints/warmup",
+        response_model=WarmupAcceptedResponse,
+        status_code=202,
+        tags=["AI Endpoints & Warmup"],
+        openapi_extra={"x-fdi-permission": "ai_endpoint:warmup"},
+    )
+    def trigger_ai_warmup(
+        request: Request,
+        actor: ActorDep,
+    ) -> WarmupAcceptedResponse:
+        tenant = _require_tenant_admin(request, actor, action="ai_endpoint:warmup")
+        configs = [
+            cfg
+            for (tid, _role), cfg in container.endpoint_configs.items()
+            if tid == tenant.tenant_id
+        ]
+        if not configs:
+            raise FdiProblemError(
+                status=422,
+                error_code="AI_ENDPOINTS_UNCONFIGURED",
+                title="AI Endpoints Not Configured",
+                detail="Configure at least one AI endpoint in Tab 3 before triggering manual warmup.",
+            )
+        triggered = container.cold_start.trigger_manual_parallel_warmup(
+            tenant.tenant_id,
+            configs,
+            _probe_for_role,
+        )
+        statuses = container.cold_start.list_statuses(tenant.tenant_id)
+        return WarmupAcceptedResponse(
+            triggered_roles=triggered,
+            endpoints=[
+                EndpointReadinessItem(
+                    role=s.role,
+                    model_id=s.model_id,
+                    readiness=s.readiness,
+                    last_warmed_at=s.last_warmed_at,
+                    last_latency_ms=s.last_latency_ms,
+                    last_error=s.last_error,
+                )
+                for s in statuses
+            ],
+        )
+
+    @app.get(
+        "/fdi-core/v1/admin/ai-endpoints/status",
+        response_model=EndpointStatusListResponse,
+        tags=["AI Endpoints & Warmup"],
+        openapi_extra={"x-fdi-permission": "ai_endpoint:warmup"},
+    )
+    def get_ai_endpoints_status(
+        request: Request,
+        actor: ActorDep,
+    ) -> EndpointStatusListResponse:
+        tenant = _require_tenant_admin(request, actor, action="ai_endpoint:warmup")
+        statuses = container.cold_start.list_statuses(tenant.tenant_id)
+        return EndpointStatusListResponse(
+            endpoints=[
+                EndpointReadinessItem(
+                    role=s.role,
+                    model_id=s.model_id,
+                    readiness=s.readiness,
+                    last_warmed_at=s.last_warmed_at,
+                    last_latency_ms=s.last_latency_ms,
+                    last_error=s.last_error,
+                )
+                for s in statuses
+            ]
         )
 
     return app

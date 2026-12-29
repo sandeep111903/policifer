@@ -1,0 +1,511 @@
+"""Idempotent Temporal Activities for Financial Document Ingestion (Hexagonal Ports only)."""
+
+from __future__ import annotations
+
+import contextlib
+import time
+import uuid
+from collections.abc import Callable
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from datetime import UTC, datetime
+from typing import Any
+
+from temporalio import activity
+
+from src.fdi_core.adapters.ai_http_adapters import validate_narrative_non_advisory
+from src.fdi_core.adapters.cold_start import ColdStartCoordinator
+from src.fdi_core.ports.ai_ports import (
+    AiEndpointConfig,
+    DocumentParserPort,
+    EmbeddingProviderPort,
+    EndpointRole,
+    LLMProviderPort,
+    ParsedDocumentAST,
+    VLMProviderPort,
+)
+from src.fdi_core.ports.case_ports import (
+    CaseChunkRecord,
+    CaseRuntimeRepositoryPort,
+    JobStepRecord,
+    PeriodFinancialState,
+    PresignedStoragePort,
+)
+from src.fdi_core.ports.dmn_port import DecisionAndFormulaPort
+from src.fdi_core.validation.checks import LockedAccountingValidator
+from src.fdi_core.workflows.ingestion_workflow import (
+    EmbedResult,
+    IngestionWorkflowInput,
+    MappingResult,
+    ParseResult,
+    PreflightResult,
+    ValidateCalcResult,
+)
+
+ROW_MAPPING_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["mappings"],
+    "properties": {
+        "mappings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["row_ref", "field_id", "confidence"],
+                "properties": {
+                    "row_ref": {"type": "string"},
+                    "field_id": {"type": "string"},
+                    "confidence": {"type": "number"},
+                },
+            },
+        }
+    },
+}
+
+NARRATIVE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["brief"],
+    "properties": {
+        "brief": {"type": "string"},
+    },
+}
+
+
+def _safe_heartbeat(payload: dict[str, Any]) -> None:
+    with contextlib.suppress(RuntimeError):
+        if activity.in_activity():
+            activity.heartbeat(payload)
+
+
+class IngestionActivities:
+    """Stateless-friendly activity bundle wired via Hexagonal Ports (no direct vendor SDKs)."""
+
+    def __init__(
+        self,
+        *,
+        case_repo: CaseRuntimeRepositoryPort,
+        storage: PresignedStoragePort,
+        parser: DocumentParserPort,
+        llm: LLMProviderPort,
+        vlm: VLMProviderPort,
+        embedder: EmbeddingProviderPort,
+        dmn_engine: DecisionAndFormulaPort,
+        cold_start: ColdStartCoordinator,
+        endpoint_resolver: Callable[[str, EndpointRole], AiEndpointConfig],
+        bucket_resolver: Callable[[str], str],
+    ) -> None:
+        self.case_repo = case_repo
+        self.storage = storage
+        self.parser = parser
+        self.llm = llm
+        self.vlm = vlm
+        self.embedder = embedder
+        self.dmn_engine = dmn_engine
+        self.cold_start = cold_start
+        self.endpoint_resolver = endpoint_resolver
+        self.bucket_resolver = bucket_resolver
+        # Ephemeral per-job parse/map cache keyed by job_id (for clean multi-step handoff inside worker)
+        self._parsed_ast: dict[str, ParsedDocumentAST] = {}
+        self._mapped_periods: dict[str, dict[str, dict[str, Any]]] = {}
+        self._validator = LockedAccountingValidator()
+
+    def _probe_for_role(self, role: EndpointRole) -> Callable[[AiEndpointConfig], float]:
+        if role == "PARSER":
+            return lambda cfg: self.parser.probe_health(cfg)
+        if role == "LLM":
+            return lambda cfg: self.llm.probe_health(cfg)
+        if role == "VLM":
+            return lambda cfg: self.vlm.probe_health(cfg)
+        return lambda cfg: self.embedder.probe_health(cfg)
+
+    @activity.defn(name="preflight_warmup_activity")
+    async def preflight_warmup_activity(self, inp: IngestionWorkflowInput) -> PreflightResult:
+        required_roles: tuple[EndpointRole, ...] = ("PARSER", "LLM", "EMBEDDING")
+        warming: list[str] = []
+        for role in required_roles:
+            cfg = self.endpoint_resolver(inp.tenant_id, role)
+            self.cold_start.register_endpoint(cfg)
+            st = self.cold_start.get_status(inp.tenant_id, role)
+            if st is None or st.readiness != "READY":
+                fut = self.cold_start.warmup_single_flight(cfg, self._probe_for_role(role))
+                try:
+                    st = fut.result(timeout=5.0)
+                except (FuturesTimeoutError, RuntimeError):
+                    st = self.cold_start.get_status(inp.tenant_id, role)
+                if st is None or st.readiness != "READY":
+                    warming.append(role)
+
+        if warming:
+            self.case_repo.update_job(
+                inp.tenant_id,
+                inp.job_id,
+                status="WARMING_UP",
+                current_step=f"warming_up:{','.join(warming)}",
+                progress_pct=5,
+                heartbeat_at=datetime.now(UTC).isoformat(),
+            )
+            return PreflightResult(ready=False, warming_roles=warming)
+
+        return PreflightResult(ready=True, warming_roles=[])
+
+    @activity.defn(name="mark_job_failed_activity")
+    async def mark_job_failed_activity(
+        self, inp: IngestionWorkflowInput, error_code: str, error_summary: str
+    ) -> None:
+        self.case_repo.update_job(
+            inp.tenant_id,
+            inp.job_id,
+            status="FAILED",
+            current_step="failed",
+            progress_pct=100,
+            error_code=error_code,
+            error_summary=error_summary,
+            append_step=JobStepRecord(step_seq=99, step_name="failed", status="FAILED", metadata={"error_code": error_code}),
+        )
+        self.case_repo.update_document_status(inp.tenant_id, inp.document_id, upload_status="FAILED")
+
+    @activity.defn(name="parse_document_activity")
+    async def parse_document_activity(self, inp: IngestionWorkflowInput) -> ParseResult:
+        t0 = time.perf_counter()
+        self.case_repo.update_job(inp.tenant_id, inp.job_id, status="PARSING", current_step="parsing_pdf", progress_pct=20)
+        doc = self.case_repo.get_document(inp.tenant_id, inp.case_id, inp.document_id)
+        if doc is None:
+            raise ValueError(f"Document {inp.document_id} not found for case {inp.case_id}")
+
+        bucket = self.bucket_resolver(inp.tenant_id)
+        raw_bytes = self.storage.get_object_bytes(bucket=bucket, object_key=doc.storage_object_key)
+        cfg = self.endpoint_resolver(inp.tenant_id, "PARSER")
+        _safe_heartbeat({"stage": "PARSING", "document_id": inp.document_id})
+
+        ast = self.parser.parse_document(
+            cfg,
+            document_bytes=raw_bytes,
+            mime_type=doc.mime_type,
+            filename=doc.original_file_name,
+            page_chunk_size=25,
+            correlation_id=inp.correlation_id,
+        )
+        self._parsed_ast[inp.job_id] = ast
+        self.case_repo.update_document_status(
+            inp.tenant_id,
+            inp.document_id,
+            upload_status="VERIFIED",
+            page_count=ast.page_count,
+            integrity_status=ast.integrity_status,
+        )
+        row_cnt = sum(len(t.rows) for t in ast.tables)
+        dur = int((time.perf_counter() - t0) * 1000)
+        self.case_repo.update_job(
+            inp.tenant_id,
+            inp.job_id,
+            status="PARSING",
+            current_step="parsed",
+            progress_pct=35,
+            append_step=JobStepRecord(
+                step_seq=1,
+                step_name="parse_document",
+                status="COMPLETED",
+                duration_ms=dur,
+                metadata={"pages": ast.page_count, "tables": len(ast.tables), "rows": row_cnt, "integrity": ast.integrity_status},
+            ),
+        )
+        return ParseResult(
+            page_count=ast.page_count,
+            chunks_processed=ast.chunks_processed,
+            integrity_status=ast.integrity_status,
+            table_count=len(ast.tables),
+            row_count=row_cnt,
+        )
+
+    @activity.defn(name="map_and_extract_activity")
+    async def map_and_extract_activity(self, inp: IngestionWorkflowInput) -> MappingResult:
+        t0 = time.perf_counter()
+        self.case_repo.update_job(inp.tenant_id, inp.job_id, status="MAPPING", current_step="mapping_canonical_fields", progress_pct=50)
+        ast = self._parsed_ast.get(inp.job_id)
+        if ast is None:
+            raise ValueError("Parsed AST missing; parse_document_activity must precede mapping.")
+
+        # Prepare row descriptors (IDs + labels only — LLM maps row_ref -> field_id, NEVER generates numbers!)
+        row_index: dict[str, tuple[Any, Any]] = {}
+        prompt_rows: list[dict[str, str]] = []
+        for tbl in ast.tables:
+            for row in tbl.rows:
+                row_index[row.row_ref] = (tbl, row)
+                prompt_rows.append({"row_ref": row.row_ref, "label": row.label_orig, "statement": tbl.statement_type})
+
+        cfg = self.endpoint_resolver(inp.tenant_id, "LLM")
+        _safe_heartbeat({"stage": "MAPPING", "rows": len(prompt_rows)})
+        llm_res = self.llm.invoke_structured(
+            cfg,
+            task="canonical_row_mapping",
+            system_prompt="Map each financial table row_ref to its canonical IFRS field_id. Output row_ref and field_id only; never output numbers.",
+            user_payload={"rows": prompt_rows},
+            json_schema=ROW_MAPPING_SCHEMA,
+            correlation_id=inp.correlation_id,
+        )
+
+        # Assemble exact numeric values STRICTLY from parsed table cells (never from LLM!)
+        periods_map: dict[str, dict[str, Any]] = {}
+        mapped_count = 0
+        for item in llm_res.parsed_json.get("mappings", []):
+            ref = str(item["row_ref"])
+            fid = str(item["field_id"])
+            if ref not in row_index:
+                continue
+            tbl, row = row_index[ref]
+            mapped_count += 1
+            for period_label, raw_val in row.period_values.items():
+                p_entry = periods_map.setdefault(
+                    period_label,
+                    {
+                        "currency": tbl.currency,
+                        "scale": tbl.scale,
+                        "extracted_fields": {},
+                        "field_bboxes": {},
+                    },
+                )
+                p_entry["extracted_fields"][fid] = str(raw_val)
+                if row.bbox is not None:
+                    p_entry["field_bboxes"][fid] = {
+                        "page_no": row.bbox.page_no,
+                        "x0": row.bbox.x0,
+                        "y0": row.bbox.y0,
+                        "x1": row.bbox.x1,
+                        "y1": row.bbox.y1,
+                    }
+
+        self._mapped_periods[inp.job_id] = periods_map
+        sorted_periods = sorted(periods_map.keys())
+        dur = int((time.perf_counter() - t0) * 1000)
+        self.case_repo.update_job(
+            inp.tenant_id,
+            inp.job_id,
+            status="MAPPING",
+            current_step="mapped",
+            progress_pct=65,
+            append_step=JobStepRecord(
+                step_seq=2,
+                step_name="map_and_extract",
+                status="COMPLETED",
+                duration_ms=dur,
+                metadata={"periods": sorted_periods, "mapped_fields": mapped_count, "prompt_sha256": llm_res.prompt_sha256},
+            ),
+        )
+        return MappingResult(
+            periods_detected=sorted_periods,
+            mapped_fields_count=mapped_count,
+            prompt_sha256=llm_res.prompt_sha256,
+        )
+
+    @activity.defn(name="embed_case_chunks_activity")
+    async def embed_case_chunks_activity(self, inp: IngestionWorkflowInput) -> EmbedResult:
+        t0 = time.perf_counter()
+        ast = self._parsed_ast.get(inp.job_id)
+        if ast is None:
+            raise ValueError("Parsed AST missing for embedding.")
+
+        texts = [p.text for p in ast.pages if p.text.strip()]
+        if not texts:
+            return EmbedResult(chunks_embedded=0, dimensions=1024)
+
+        cfg = self.endpoint_resolver(inp.tenant_id, "EMBEDDING")
+        _safe_heartbeat({"stage": "EMBEDDING", "chunks": len(texts)})
+        emb = self.embedder.embed_texts(cfg, texts=texts, correlation_id=inp.correlation_id)
+
+        records: list[CaseChunkRecord] = []
+        for idx, (page, vec) in enumerate(zip([p for p in ast.pages if p.text.strip()], emb.vectors, strict=False)):
+            records.append(
+                CaseChunkRecord(
+                    chunk_id=str(uuid.uuid4()),
+                    tenant_id=inp.tenant_id,
+                    case_id=inp.case_id,
+                    document_id=inp.document_id,
+                    page_no=page.page_no,
+                    chunk_index=idx,
+                    body=page.text,
+                    embedding=vec,
+                )
+            )
+        self.case_repo.save_case_chunks(inp.tenant_id, inp.case_id, records)
+        dur = int((time.perf_counter() - t0) * 1000)
+        self.case_repo.update_job(
+            inp.tenant_id,
+            inp.job_id,
+            status="MAPPING",
+            current_step="embedded_case_chunks",
+            progress_pct=75,
+            append_step=JobStepRecord(
+                step_seq=3,
+                step_name="embed_case_chunks",
+                status="COMPLETED",
+                duration_ms=dur,
+                metadata={"chunks": len(records), "model": emb.model_id, "dim": emb.dimensions},
+            ),
+        )
+        return EmbedResult(chunks_embedded=len(records), dimensions=emb.dimensions)
+
+    @activity.defn(name="validate_and_calculate_activity")
+    async def validate_and_calculate_activity(
+        self, inp: IngestionWorkflowInput, sorted_periods: list[str]
+    ) -> ValidateCalcResult:
+        t0 = time.perf_counter()
+        self.case_repo.update_job(inp.tenant_id, inp.job_id, status="VALIDATING", current_step="dmn_and_checks", progress_pct=85)
+        periods_map = self._mapped_periods.get(inp.job_id, {})
+
+        states: list[PeriodFinancialState] = []
+        all_tier1: list[str] = []
+        last_sha = ""
+
+        for idx, period_label in enumerate(sorted_periods):
+            p_data = periods_map[period_label]
+            extracted = dict(p_data["extracted_fields"])
+            prior_extracted: dict[str, Any] | None = (
+                dict(periods_map[sorted_periods[idx - 1]]["extracted_fields"]) if idx > 0 else None
+            )
+
+            # Build DMN input dict (current + prior_ prefixed inputs + default periodDays=365)
+            dmn_inputs: dict[str, Any] = {**extracted, "periodDays": extracted.get("periodDays", "365")}
+            if prior_extracted:
+                dmn_inputs["prior_periodDays"] = prior_extracted.get("periodDays", "365")
+                for pk in ("revenue", "ebitda", "equity", "inventory", "tradeReceivables", "tradePayables"):
+                    if pk in prior_extracted:
+                        dmn_inputs[f"prior_{pk}"] = prior_extracted[pk]
+
+            dmn_res = self.dmn_engine.evaluate_dmn(
+                model_key="neutral-health-ifrs",
+                inputs=dmn_inputs,
+                correlation_id=inp.correlation_id,
+            )
+            last_sha = dmn_res.xml_sha256
+
+            chk_report = self._validator.run_all_checks(
+                extracted,
+                prior_values=prior_extracted,
+                derived_values=dmn_res.derived,
+            )
+            for b in chk_report.tier1_blockers:
+                tag = f"{period_label}:{b}"
+                if tag not in all_tier1:
+                    all_tier1.append(tag)
+
+            states.append(
+                PeriodFinancialState(
+                    period_label=period_label,
+                    scenario="ACTUAL",
+                    currency=p_data["currency"],
+                    scale=p_data["scale"],
+                    extracted_fields=extracted,
+                    field_bboxes=p_data["field_bboxes"],
+                    derived_fields=dmn_res.derived,
+                    ratios=dmn_res.ratios,
+                    validation_report=chk_report.to_dict(),
+                    dmn_model_name=dmn_res.model_name,
+                    dmn_xml_sha256=dmn_res.xml_sha256,
+                )
+            )
+
+        self.case_repo.save_period_financials(inp.tenant_id, inp.case_id, states)
+        dur = int((time.perf_counter() - t0) * 1000)
+        self.case_repo.update_job(
+            inp.tenant_id,
+            inp.job_id,
+            status="VALIDATING",
+            current_step="validated_and_calculated",
+            progress_pct=92,
+            append_step=JobStepRecord(
+                step_seq=4,
+                step_name="validate_and_calculate",
+                status="COMPLETED",
+                duration_ms=dur,
+                metadata={"periods": len(states), "tier1_blockers": all_tier1, "dmn_xml_sha256": last_sha},
+            ),
+        )
+        return ValidateCalcResult(
+            periods_calculated=len(states),
+            tier1_blockers=all_tier1,
+            dmn_xml_sha256=last_sha,
+        )
+
+    @activity.defn(name="generate_narrative_activity")
+    async def generate_narrative_activity(
+        self,
+        inp: IngestionWorkflowInput,
+        integrity_status: str,
+        tier1_blockers: list[str],
+    ) -> str:
+        t0 = time.perf_counter()
+        self.case_repo.update_job(inp.tenant_id, inp.job_id, status="NARRATIVE", current_step="generating_brief", progress_pct=96)
+        states = self.case_repo.get_case_financials(inp.tenant_id, inp.case_id)
+        cfg = self.endpoint_resolver(inp.tenant_id, "LLM")
+
+        updated_states: list[PeriodFinancialState] = []
+        for st in states:
+            llm_res = self.llm.invoke_structured(
+                cfg,
+                task="factual_financial_brief",
+                system_prompt="Write a factual, non-advisory financial summary under 100 words citing only provided figures. Never issue credit scores or approve/decline recommendations.",
+                user_payload={"period": st.period_label, "ratios": st.ratios, "derived": st.derived_fields},
+                json_schema=NARRATIVE_SCHEMA,
+                correlation_id=inp.correlation_id,
+            )
+            brief = str(llm_res.parsed_json.get("brief", "")).strip()
+            ok, _hits = validate_narrative_non_advisory(brief)
+            if not ok:
+                brief = f"[AI-drafted summary withheld by EU AI Act guardrail for {st.period_label}]"
+            updated_states.append(PeriodFinancialState(**{**st.__dict__, "narrative_brief": brief}))
+
+        if updated_states:
+            self.case_repo.save_period_financials(inp.tenant_id, inp.case_id, updated_states)
+
+        final_status = "NEEDS_REVIEW" if (tier1_blockers or integrity_status != "CLEAN") else "COMPLETED"
+        dur = int((time.perf_counter() - t0) * 1000)
+        self.case_repo.update_job(
+            inp.tenant_id,
+            inp.job_id,
+            status=final_status,  # type: ignore[arg-type]
+            current_step="done" if final_status == "COMPLETED" else "needs_review",
+            progress_pct=100,
+            append_step=JobStepRecord(
+                step_seq=5,
+                step_name="generate_narrative",
+                status="COMPLETED",
+                duration_ms=dur,
+                metadata={"final_status": final_status},
+            ),
+        )
+        return final_status
+
+
+class InMemoryIngestionWorkflowAdapter:
+    """In-memory workflow launcher implementing IngestionWorkflowPort for FastAPI unit tests."""
+
+    def __init__(self) -> None:
+        self.started: list[dict[str, str]] = []
+        self.cancelled: list[str] = []
+
+    def start_document_ingestion(
+        self,
+        *,
+        tenant_id: str,
+        temporal_namespace: str,
+        case_id: str,
+        document_id: str,
+        job_id: str,
+        correlation_id: str,
+    ) -> str:
+        wf_id = f"fdi-ingest-{case_id[:8]}-{document_id[:8]}-{job_id[:8]}"
+        self.started.append({
+            "workflow_id": wf_id,
+            "tenant_id": tenant_id,
+            "temporal_namespace": temporal_namespace,
+            "case_id": case_id,
+            "document_id": document_id,
+            "job_id": job_id,
+            "correlation_id": correlation_id,
+        })
+        return wf_id
+
+    def cancel_workflow(self, *, temporal_namespace: str, workflow_id: str) -> bool:
+        self.cancelled.append(workflow_id)
+        return True

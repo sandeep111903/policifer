@@ -52,8 +52,8 @@ allow if {
     "FINANCIAL_SPECIALIST" in input.actor.roles
     input.action in {
         "case:read", "case:create", "document:upload", "document:read",
-        "spread:read", "row:remap", "conflict:resolve", "override:submit",
-        "overlay:toggle", "carry_over:apply"
+        "spread:read", "job:read", "job:manage", "row:remap",
+        "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply"
     }
 }
 
