@@ -58,14 +58,6 @@ from src.fdi_core.ports.interfaces import (
     TenantRepositoryPort,
     WorkflowPort,
 )
-from src.fdi_core.ports.memory_adapters import (
-    InMemoryIdempotencyStore,
-    InMemoryIdentityProviderAdapter,
-    InMemorySecretStore,
-    InMemoryStorageAdapter,
-    InMemoryTenantRepository,
-    InMemoryWorkflowAdapter,
-)
 from src.fdi_core.schemas.dmn import (
     CreateDmnDraftRequest,
     DmnDraftResponse,
@@ -140,6 +132,7 @@ class AppContainer:
     workflow: WorkflowPort
     idempotency: IdempotencyStorePort
     actor_resolver: Callable[[Request], ActorPrincipal]
+    policy_authorizer: Callable[..., bool] = evaluate_policy_local
     dmn_engine: DecisionAndFormulaPort = field(default_factory=LocalReferenceDmnAdapter)
     dmn_models: DmnModelRepositoryPort = field(default_factory=InMemoryDmnModelRepository)
     cases: CaseRuntimeRepositoryPort = field(default_factory=InMemoryCaseRuntimeRepository)
@@ -196,16 +189,27 @@ IdemKeyDep = Annotated[str | None, Header(alias="Idempotency-Key")]
 
 
 def create_app(container: AppContainer | None = None) -> FastAPI:
+    from src.fdi_core.config import settings
+    from src.fdi_core.workflows.worker_main import EmbeddedTemporalWorkerRegistry
+
     if container is None:
-        container = AppContainer(
-            tenants=InMemoryTenantRepository(),
-            secrets=InMemorySecretStore(),
-            storage=InMemoryStorageAdapter(),
-            idp=InMemoryIdentityProviderAdapter(),
-            workflow=InMemoryWorkflowAdapter(),
-            idempotency=InMemoryIdempotencyStore(),
-            actor_resolver=_default_actor_resolver,
+        from src.fdi_core.runtime import build_live_container, build_memory_container
+
+        container = (
+            build_live_container(settings)
+            if settings.runtime_mode == "live"
+            else build_memory_container()
         )
+
+    embedded_workers = (
+        EmbeddedTemporalWorkerRegistry(
+            container=container,
+            temporal_address=settings.temporal_address,
+            task_queue=settings.temporal_task_queue,
+        )
+        if settings.embedded_worker_enabled
+        else None
+    )
 
     app = FastAPI(
         title="Standalone FDI (fdi_core) API",
@@ -274,12 +278,18 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         openapi_extra={"x-fdi-permission": "platform:tenant:create"},
     )
     def create_tenant(
+        request: Request,
         body: CreateTenantRequest,
         actor: ActorDep,
         idempotency_key: IdemKeyDep = None,
     ) -> JSONResponse:
         require_step_up_mfa(actor)
-        if not evaluate_policy_local(plane="platform", action="tenant:create", actor=actor):
+        if not container.policy_authorizer(
+            plane="platform",
+            action="tenant:create",
+            actor=actor,
+            correlation_id=getattr(request.state, "correlation_id", None),
+        ):
             raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Platform operator role required.")
         key = _validate_uuid(idempotency_key)
         validate_tenant_slug(body.tenant_slug)
@@ -326,12 +336,18 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         openapi_extra={"x-fdi-permission": "platform:tenant:suspend"},
     )
     def suspend_tenant(
+        request: Request,
         tenant_id: str,
         body: TenantLifecycleRequest,
         actor: ActorDep,
     ) -> TenantLifecycleResponse:
         require_step_up_mfa(actor)
-        if not evaluate_policy_local(plane="platform", action="tenant:suspend", actor=actor):
+        if not container.policy_authorizer(
+            plane="platform",
+            action="tenant:suspend",
+            actor=actor,
+            correlation_id=getattr(request.state, "correlation_id", None),
+        ):
             raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Platform operator role required.")
         updated = container.tenants.update_tenant_status(tenant_id, "SUSPENDED")
         return TenantLifecycleResponse(tenant_id=updated.tenant_id, status="SUSPENDED")
@@ -341,8 +357,12 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     # =========================================================================
     def _require_tenant_admin(request: Request, actor: ActorPrincipal, action: str = "onboarding:configure"):
         tenant = resolve_host_tenant(request, container.tenants)
-        if not evaluate_policy_local(
-            plane="tenant", action=action, actor=actor, resource_tenant_slug=tenant.tenant_slug
+        if not container.policy_authorizer(
+            plane="tenant",
+            action=action,
+            actor=actor,
+            resource_tenant_slug=tenant.tenant_slug,
+            correlation_id=getattr(request.state, "correlation_id", None),
         ):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
         return tenant
@@ -660,12 +680,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         portfolio_id: str | None = None,
     ):
         tenant = resolve_host_tenant(request, container.tenants)
-        if not evaluate_policy_local(
+        if not container.policy_authorizer(
             plane="tenant",
             action=action,
             actor=actor,
             resource_tenant_slug=tenant.tenant_slug,
             resource_portfolio_id=portfolio_id,
+            correlation_id=getattr(request.state, "correlation_id", None),
         ):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
         return tenant
@@ -674,10 +695,33 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         return None if "AUDITOR" in actor.roles else actor.allowed_portfolios
 
     def _tenant_bucket(tenant_id: str) -> str:
-        storage_cfgs = getattr(container.tenants, "storage_configs", {})
-        if isinstance(storage_cfgs, dict) and tenant_id in storage_cfgs:
-            return str(storage_cfgs[tenant_id].get("repository_name") or container.default_bucket)
+        cfg = container.tenants.get_storage_config(tenant_id)
+        if cfg and cfg.get("repository_name"):
+            return str(cfg["repository_name"])
         return container.default_bucket
+
+    def _hydrate_tenant_ai_endpoints(tenant_id: str) -> None:
+        has_any = any(tid == tenant_id for (tid, _r) in container.endpoint_configs)
+        if has_any:
+            return
+        for row in container.tenants.list_ai_endpoints(tenant_id):
+            r_role: EndpointRole = row["endpoint_role"]
+            api_key = container.secrets.get_secret(str(row["api_key_ref"])) or ""
+            hmac_ref = row.get("hmac_secret_ref")
+            hmac_sec = container.secrets.get_secret(str(hmac_ref)) if hmac_ref else None
+            ep_cfg = AiEndpointConfig(
+                tenant_id=tenant_id,
+                endpoint_role=r_role,
+                provider_type=str(row["provider_type"]),
+                endpoint_url=str(row["endpoint_url"]),
+                model_id=str(row["model_id"]),
+                api_key=api_key,
+                hmac_secret=hmac_sec,
+                timeout_s=int(row.get("timeout_s", 120)),
+                max_cold_start_wait_s=int(row.get("max_cold_start_wait_s", 180)),
+            )
+            container.endpoint_configs[(tenant_id, r_role)] = ep_cfg
+            container.cold_start.register_endpoint(ep_cfg, initial_state="COLD")
 
     def _to_job_response(j) -> JobResponse:
         return JobResponse(
@@ -987,6 +1031,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                 correlation_id=corr_id,
                 created_by=actor.sub,
             )
+            if embedded_workers is not None:
+                embedded_workers.ensure_namespace_worker(tenant.temporal_namespace)
             wf_id = container.ingestion_workflow.start_document_ingestion(
                 tenant_id=tenant.tenant_id,
                 temporal_namespace=tenant.temporal_namespace,
@@ -995,10 +1041,14 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                 job_id=provisional_job.job_id,
                 correlation_id=corr_id,
             )
-            # Record workflow ID on job
-            if hasattr(container.cases, "_jobs") and (tenant.tenant_id, provisional_job.job_id) in container.cases._jobs:  # type: ignore[attr-defined]
-                cur_j = container.cases._jobs[(tenant.tenant_id, provisional_job.job_id)]  # type: ignore[attr-defined]
-                container.cases._jobs[(tenant.tenant_id, provisional_job.job_id)] = type(cur_j)(**{**cur_j.__dict__, "temporal_workflow_id": wf_id})  # type: ignore[attr-defined]
+            provisional_job = container.cases.update_job(
+                tenant.tenant_id,
+                provisional_job.job_id,
+                status=provisional_job.status,
+                current_step=provisional_job.current_step,
+                progress_pct=provisional_job.progress_pct,
+                temporal_workflow_id=wf_id,
+            )
 
             resp = ConfirmUploadResponse(
                 document_id=doc.document_id,
@@ -1153,6 +1203,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             correlation_id=corr_id,
             created_by=actor.sub,
         )
+        if embedded_workers is not None:
+            embedded_workers.ensure_namespace_worker(tenant.temporal_namespace)
         wf_id = container.ingestion_workflow.start_document_ingestion(
             tenant_id=tenant.tenant_id,
             temporal_namespace=tenant.temporal_namespace,
@@ -1161,10 +1213,14 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             job_id=new_job.job_id,
             correlation_id=corr_id,
         )
-        if hasattr(container.cases, "_jobs") and (tenant.tenant_id, new_job.job_id) in container.cases._jobs:  # type: ignore[attr-defined]
-            cur_j = container.cases._jobs[(tenant.tenant_id, new_job.job_id)]  # type: ignore[attr-defined]
-            new_job = type(cur_j)(**{**cur_j.__dict__, "temporal_workflow_id": wf_id})
-            container.cases._jobs[(tenant.tenant_id, new_job.job_id)] = new_job  # type: ignore[attr-defined]
+        new_job = container.cases.update_job(
+            tenant.tenant_id,
+            new_job.job_id,
+            status=new_job.status,
+            current_step=new_job.current_step,
+            progress_pct=new_job.progress_pct,
+            temporal_workflow_id=wf_id,
+        )
         resp = _to_job_response(new_job).model_dump()
         container.idempotency.complete(
             tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=202, body=resp
@@ -1259,6 +1315,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         _authorize_tenant_action(request, actor, "spread:read", portfolio_id=case.portfolio_id)
 
         # Cold-Start Control #4: synchronous search returns 503 + Retry-After when EMBEDDING endpoint is cold!
+        _hydrate_tenant_ai_endpoints(tenant.tenant_id)
         container.cold_start.require_sync_ready(tenant.tenant_id, "EMBEDDING")
 
         emb_cfg = container.endpoint_configs.get((tenant.tenant_id, "EMBEDDING"))
@@ -1308,6 +1365,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         actor: ActorDep,
     ) -> WarmupAcceptedResponse:
         tenant = _require_tenant_admin(request, actor, action="ai_endpoint:warmup")
+        _hydrate_tenant_ai_endpoints(tenant.tenant_id)
         configs = [
             cfg
             for (tid, _role), cfg in container.endpoint_configs.items()
@@ -1352,6 +1410,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         actor: ActorDep,
     ) -> EndpointStatusListResponse:
         tenant = _require_tenant_admin(request, actor, action="ai_endpoint:warmup")
+        _hydrate_tenant_ai_endpoints(tenant.tenant_id)
         statuses = container.cold_start.list_statuses(tenant.tenant_id)
         return EndpointStatusListResponse(
             endpoints=[

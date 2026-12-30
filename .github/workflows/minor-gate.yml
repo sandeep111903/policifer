@@ -25,13 +25,15 @@ jobs:
           uv run --no-project --python 3.12 \
             --with fastapi --with pydantic --with pydantic-settings \
             --with httpx --with defusedxml --with pyyaml \
+            --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
             --with temporalio --with pytest --with pytest-asyncio \
             python -m pytest \
               tests/fdi_core/test_sprint1_api.py \
               tests/fdi_core/test_sprint2_checks.py \
               tests/fdi_core/test_sprint2_dmn_api.py \
               tests/fdi_core/test_sprint3_ai_and_intake.py \
-              tests/fdi_core/test_sprint3_temporal_replay.py -v
+              tests/fdi_core/test_sprint3_temporal_replay.py \
+              tests/fdi_core/test_live_wiring_unit.py -v
 
   opa-policy-tests:
     name: OPA RBAC & SoD Unit Tests
@@ -78,5 +80,12 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./infra/dmn-service
+          platforms: linux/arm64
+          push: false
+      - name: Verify ARM64 fdi-api runtime image builds
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./infra/fdi-api/Dockerfile
           platforms: linux/arm64
           push: false

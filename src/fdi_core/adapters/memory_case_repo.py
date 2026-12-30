@@ -256,6 +256,7 @@ class InMemoryCaseRuntimeRepository:
         error_code: str | None = None,
         error_summary: str | None = None,
         append_step: JobStepRecord | None = None,
+        temporal_workflow_id: str | None = None,
     ) -> JobRecord:
         cur = self._jobs.get((tenant_id, job_id))
         if cur is None:
@@ -271,6 +272,7 @@ class InMemoryCaseRuntimeRepository:
                 "error_code": error_code if error_code is not None else cur.error_code,
                 "error_summary": error_summary if error_summary is not None else cur.error_summary,
                 "steps": steps,
+                "temporal_workflow_id": temporal_workflow_id if temporal_workflow_id is not None else cur.temporal_workflow_id,
             }
         )
         self._jobs[(tenant_id, job_id)] = updated

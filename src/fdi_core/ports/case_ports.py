@@ -244,6 +244,7 @@ class CaseRuntimeRepositoryPort(Protocol):
         error_code: str | None = None,
         error_summary: str | None = None,
         append_step: JobStepRecord | None = None,
+        temporal_workflow_id: str | None = None,
     ) -> JobRecord: ...
 
     def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None: ...

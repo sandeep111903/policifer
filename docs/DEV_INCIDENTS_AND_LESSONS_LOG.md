@@ -122,3 +122,35 @@
   1. In PowerShell 5.1, use `| Out-Null` or `2>$null` (never `>/dev/null`), and quote CLI flags containing `=` (e.g., `'-out=plan'`).
   2. Always normalize `b"\r\n" -> b"\n"` when building `.tar.gz` bundles for Linux EC2 and keep `.gitattributes` `eol=lf` on scripts/XML.
   3. Always set `$env:GIT_TERMINAL_PROMPT="0"; $env:GCM_INTERACTIVE="never"` and pass `-c credential.helper= -c 'credential.helper=!gh auth git-credential'` for non-interactive GitHub commands.
+
+### INC-16 — AWS `t4g.medium` AZ `InsufficientInstanceCapacity` & Tenant SSM Write Scope *(Pre-Sprint-4 Live Runtime Wiring)*
+- **Symptoms**:
+  1. Calling `aws ec2 start-instances` on stopped `i-0d9e40c8b116334aa` (`t4g.medium` in `eu-central-1a`) returned `InsufficientInstanceCapacity` due to transient Graviton2 burstable pool exhaustion in `eu-central-1a`.
+  2. In PowerShell 5.1, `--instance-type "{\"Value\": \"m6g.medium\"}"` failed CLI parsing (`Unknown options: Value\:`), whereas AWS CLI shorthand `--instance-type "Value=m6g.medium"` worked cleanly.
+  3. Pre-deploy IAM audit of `infra/terraform/mvp1/secrets_iam.tf` caught that `fdi-mvp1-host-role` had `ssm:GetParameter*` on `/fdi/mvp1/*` without `ssm:PutParameter` for tenant onboarding vault writes under `/fdi/mvp1/tenants/*`.
+- **Fixes**:
+  1. Added tightly scoped `TenantOnboardingSsmVaultWrite` (`ssm:PutParameter` strictly on `parameter/fdi/${var.env_name}/tenants/*`, keeping `/fdi/mvp1/db/*` and `/fdi/mvp1/keycloak/*` read-only on EC2) to `secrets_iam.tf` and `fdi-mvp1-host-role`.
+  2. Temporarily switched stopped `i-0d9e40c8b116334aa` via `--instance-type "Value=m6g.medium"` (same Graviton2 `aarch64` CPU and exact `4 GiB` RAM ceiling as `t4g.medium`, `~$0.004` for a 5-minute verification run) and reset back to `Value=t4g.medium` immediately after stopping the instance so Terraform remains zero-drift.
+- **Preventive Rules**:
+  1. Use AWS CLI shorthand (`"Value=..."`) instead of escaped JSON strings in Windows PowerShell 5.1.
+  2. If `t4g.medium` hits transient AZ `InsufficientInstanceCapacity` on boot, temporarily switch to `m6g.medium` (4 GiB Graviton2) for verification and revert to `t4g.medium` once stopped.
+
+### INC-17 — Caddy v2 `:8443 { tls internal }` Empty-SNI `TLSV1_ALERT_INTERNAL_ERROR` *(Pre-Sprint-4 Live Runtime Wiring)*
+- **Symptom**: Connecting via `httpx` to `https://127.0.0.1:8443/fdi-core/v1/health/live` failed TLS handshake with `httpcore.ConnectError: [SSL: TLSV1_ALERT_INTERNAL_ERROR] tlsv1 alert internal error`.
+- **Root Cause**: A bare `:8443 { tls internal }` block in Caddy v2 declares no hostname or IP subjects, so Caddy does not pre-mint an internal certificate in its static cache; because RFC 6066 prohibits IP literals in TLS SNI, `https://127.0.0.1:8443` sends empty SNI and Caddy aborts the handshake when `on_demand` is disabled.
+- **Fix**: Updated `infra/local/caddy/Caddyfile` with global `{ default_sni localhost }` and explicit site subjects `https://localhost:8443, https://127.0.0.1:8443, https://*.api.localhost:8443`, pre-minting internal certs for `localhost`, `127.0.0.1`, and tenant wildcard subdomains `*.api.localhost`.
+- **Preventive Rule**: Never use bare `:8443` with `tls internal` in Caddy v2; always declare explicit host/IP subjects (`localhost`, `127.0.0.1`, `*.api.localhost`) and `{ default_sni localhost }` for IP/empty-SNI probes.
+
+### INC-18 — Keycloak 26 Declarative User Profile Silently Stripping Custom User Attributes *(Pre-Sprint-4 Live Runtime Wiring)*
+- **Symptoms**:
+  1. Updating an existing Keycloak 26 user via `PUT /admin/realms/{realm}/users/{uid}` without `email`, `firstName`, `lastName`, and `requiredActions: []` caused subsequent Direct Access Grant token requests to fail with `{"error":"invalid_grant","error_description":"Account is not fully set up"}`.
+  2. Custom user attributes (`tenant_slug`, `allowed_portfolios`, `auth_time` test attribute) passed in `attributes` on `POST/PUT /admin/realms/{realm}/users` were silently dropped by Keycloak 26, and the built-in `acr` default client scope overwrote custom `acr="mfa"` claims with `"1"`.
+- **Root Cause**: Keycloak 24+/26 enables Declarative User Profile (`UPConfig`) by default with `unmanagedAttributePolicy: null` (disabled), silently stripping any user attribute not explicitly declared in the realm's User Profile schema.
+- **Fix**: Updated `KeycloakAdminRealmAdapter.provision_realm()` in `src/fdi_core/adapters/live_infra_adapters.py` (and `tests/fdi_core/verify_live_runtime_wiring.py`) to set `"unmanagedAttributePolicy": "ENABLED"` via `PUT /admin/realms/{realm}/users/profile`, send complete user representations on `PUT /users/{uid}`, and detach the conflicting default `acr` client scope when custom MFA `acr` mappers are used.
+- **Preventive Rule**: Every newly provisioned Keycloak 26 realm must enable `unmanagedAttributePolicy` (or register `tenant_slug` and `allowed_portfolios` in `UPConfig`) during realm bootstrap.
+
+### INC-19 — OPA Rego `not input.resource.portfolio_id` Evaluating `false` on JSON `null` *(Pre-Sprint-4 Live Runtime Wiring)*
+- **Symptom**: During live 7-container E2E verification, `POST /fdi-core/v1/counterparties` (passing `"portfolio_id": "CORP-NL"`) returned `201 Created`, while `POST /fdi-core/v1/cases` (whose initial tenant-level check passes `portfolio_id=None` before looking up the counterparty's portfolio) returned `404 RESOURCE_NOT_FOUND`.
+- **Root Cause**: In OPA Rego, `not expr` succeeds only when `expr` is `false` or **undefined**. JSON `null` (`"portfolio_id": null`) is a defined non-boolean value in Rego (truthy), so `not input.resource.portfolio_id` evaluated to `false` whenever Python serialized `None` as JSON `null`.
+- **Fix**: Added explicit `input.resource.portfolio_id == null` and `""` rules to `infra/local/opa/policy.rego`, added `test_specialist_allowed_when_portfolio_id_is_json_null` to `infra/local/opa/policy_test.rego`, and omitted `None` fields when building `input.resource` in `HttpOpaAuthorizer` (`src/fdi_core/security/live_auth.py`).
+- **Preventive Rule**: In OPA Rego policies consuming JSON inputs from typed languages, never rely solely on `not input.x` for optional fields; explicitly handle `input.x == null` and include JSON-`null` cases in `policy_test.rego`.

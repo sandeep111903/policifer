@@ -64,3 +64,12 @@ test_integration_client_cannot_freeze if {
         "resource": {"tenant_slug": "acme-nl", "portfolio_id": "p1"}
     }
 }
+
+test_specialist_allowed_when_portfolio_id_is_json_null if {
+    allow with input as {
+        "plane": "tenant",
+        "action": "case:create",
+        "actor": {"sub": "u-fs1", "tenant_slug": "acme-nl", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["sme-nl"]},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": null}
+    }
+}

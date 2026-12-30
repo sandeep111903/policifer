@@ -58,6 +58,14 @@ resource "aws_iam_role_policy" "fdi_host_inline" {
         ]
       },
       {
+        Sid    = "TenantOnboardingSsmVaultWrite"
+        Effect = "Allow"
+        Action = ["ssm:PutParameter"]
+        Resource = [
+          "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/fdi/${var.env_name}/tenants/*"
+        ]
+      },
+      {
         Sid    = "EcrPullOnly"
         Effect = "Allow"
         Action = [
