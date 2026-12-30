@@ -369,3 +369,15 @@ flowchart LR
 3. **Layer 3 — Mandatory Four-Eyes Approval Flow (Applies to ALL Edits)**:
    - **Every** modification—whether editing a pre-loaded baseline DMN rule or adding a bank policy overlay—creates a new versioned **`DRAFT`** DMN model, must pass automated **FEEL validation + Golden Test Vector dry-run**, and requires explicit **Credit Risk Officer (2nd Line) approval** (mutually exclusive from the **Admin** who authored/edited it) before becoming **`ACTIVE`**.
    - Optional **read-only Regulatory Reference RAG** (Sprint 5) can index official EUR-Lex / EBA / Overheid.nl reference PDFs alongside the tenant's own internal policy pack for clickable regulatory citations.
+
+### B. Pack Delivery & Update Rule (Locked 2026-12-30)
+- Baseline packs and their statutory updates (e.g., IFRS amendments, IFRS 18, FINREP, national GAAP changes) are **authored, Golden-Vector tested, versioned, and shipped as part of platform releases**. The platform **never** fetches regulatory documents from the web at onboarding or runtime, guaranteeing deterministic, offline-capable, fully auditable baselines with zero runtime drift.
+- Each pack version records its official source URLs (EUR-Lex / EBA / national law) and the platform `release_tag` that shipped it.
+
+### C. Phased Delivery
+| Phase | Sprint | Scope |
+|---|---|---|
+| **Phase 1** | Sprint 4 kickoff | Documentation only (this section, `GEMINI.md`, product plan, memory log) + archive `docs/reviews/SPRINT_0_3_ARCHITECTURE_REVIEW.md`. No schema change. |
+| **Phase 2** | Sprint 5 | Alembic `0003_baseline_pack_columns` (approved structured columns: `country_code`, `primary_gaap`, `effective_from`/`effective_to`, `source_references`, `release_tag` on `fdi_platform.default_dmn_templates`), onboarding pack resolution from Tab 1 + Tab 4, curated `NL_BW2_SBR` / `UK_FRS102` / `DE_HGB` packs, and baseline-pack list/view/clone/active/upgrade APIs. |
+
+**Open decisions (Sprint 5 kickoff)**: tenant adoption of new pack releases (recommended: "upgrade available" + diff + CRO approval), source-template lineage columns on `fdi_core.dmn_models`, and country build order (recommended NL → UK → DE).

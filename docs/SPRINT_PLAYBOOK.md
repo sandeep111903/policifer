@@ -70,6 +70,11 @@
   1. **Async `PATCH /fdi-core/v1/cases/{id}/overlay`** (`202 Accepted` + `OVERLAY_RECALC` job) + Policy Overlay `.dmn` (BCR, thresholds, `EXEMPT_IF`, UWC clauses) + post-onboarding Policy Pack APIs + multilingual Tab 5 Policy RAG (`document_language`, chunked 150-page parse).
   2. Immutable DB Prompt Registry (`/admin/prompts/*`), `CONFIG_CHANGE` 4-eyes approval for post-go-live Storage/AI/Webhook edits, and **Credit Risk Officer** Governance Inbox (`DMN`, `Policy Pack`, `Prompt`, `Synonym`, `Config Change`).
   3. Security/SBOM Vulnerability API (Dependency-Track), KPI API, `GET /audit/export` (audited), and DORA Exit Export workflow.
+  4. **Jurisdiction Baseline Packs (Phase 2; Phase 1 docs land at Sprint 4 kickoff)**:
+     - Alembic `0003_baseline_pack_columns` adding structured `country_code`, `primary_gaap`, `effective_from`/`effective_to`, `source_references` (EUR-Lex/EBA/national-law URLs) and `release_tag` to `fdi_platform.default_dmn_templates` (structured columns approved 2026-12-30; revision ID `<= 32` chars per `INC-20`).
+     - Onboarding resolves the tenant's pack from Tab 1 `country_code` + Tab 4 `primary_gaap`; curated packs `NL_BW2_SBR`, `UK_FRS102`, `DE_HGB` added beside `neutral-health-ifrs`, each Golden-Vector tested and shipped as a versioned platform release.
+     - Baseline-pack APIs: list/view available packs, clone into tenant `DRAFT`, show active pack + lineage, and upgrade to a newer release (all edits via Admin → CRO four-eyes; `C-01..C-14` locked).
+     - **Decide at Sprint 5 kickoff**: (a) tenant adoption of new pack releases (recommended: "upgrade available" + diff + CRO approval, tenant edits re-applied and conflicts flagged); (b) whether `0003` also adds source-template lineage columns to `fdi_core.dmn_models`; (c) country-pack build order (recommended NL → UK → DE).
 - **Exit Proof (Major Gate)**: Mutually exclusive `ADMIN`/`CRO` & `maker != checker` OPA+DB tests pass; async overlay toggle & BCR exemption tests pass; Prompt rollback & Temporal replay tests pass.
 
 ### Sprint 6 — FDI Studio & FDI Control Center UI *(Milestone 3A — UK/EU Accessible)*
