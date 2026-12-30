@@ -127,10 +127,58 @@ services:
     networks:
       - fdi_internal
 
+  fdi-api:
+    build:
+      context: .
+      dockerfile: infra/fdi-api/Dockerfile
+    container_name: fdi-api
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dmn-service:
+        condition: service_healthy
+      opa:
+        condition: service_started
+      keycloak:
+        condition: service_started
+      temporal:
+        condition: service_started
+    environment:
+      FDI_RUNTIME_MODE: "live"
+      FDI_ENV_NAME: "${FDI_ENV_NAME:-mvp1}"
+      FDI_API_HOST_SUFFIX: "${FDI_API_HOST_SUFFIX:-.api.localhost}"
+      FDI_DATABASE_APP_URL: "postgresql://fdi_app_rw:${FDI_APP_RW_PASS:-local_app_rw_dev}@postgres:5432/${FDI_PG_DB:-fdi_core}"
+      FDI_DATABASE_ONBOARDING_URL: "postgresql://fdi_onboarding:${FDI_ONBOARDING_PASS:-local_onboarding_dev}@postgres:5432/${FDI_PG_DB:-fdi_core}"
+      FDI_KEYCLOAK_INTERNAL_BASE_URL: "http://keycloak:8080"
+      FDI_KEYCLOAK_ISSUER_BASE_URL: "${FDI_KEYCLOAK_ISSUER_BASE_URL:-http://keycloak:8080}"
+      FDI_KEYCLOAK_ADMIN_USER: "${FDI_KC_ADMIN:-kcadmin}"
+      FDI_KEYCLOAK_ADMIN_PASSWORD: "${FDI_KC_ADMIN_PASS:-local_kc_admin_dev}"
+      FDI_OPA_URL: "http://opa:8181/v1/data/fdi/authz/allow"
+      FDI_DMN_SERVICE_URL: "http://dmn-service:8090"
+      FDI_TEMPORAL_ADDRESS: "temporal:7233"
+      FDI_EMBEDDED_WORKER_ENABLED: "${FDI_EMBEDDED_WORKER_ENABLED:-true}"
+      FDI_AWS_REGION: "${FDI_AWS_REGION:-eu-central-1}"
+      FDI_S3_DEFAULT_BUCKET: "${FDI_S3_DEFAULT_BUCKET:-fdi-mvp1-documents-933516006454}"
+      FDI_SSM_KMS_KEY_ID: "${FDI_SSM_KMS_KEY_ID:-}"
+    # Localhost-only debug port; external traffic always enters via Caddy :8443
+    ports:
+      - "127.0.0.1:8000:8000"
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - fdi_internal
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     mem_limit: 64m
+    depends_on:
+      - fdi-api
     ports:
       - "127.0.0.1:8443:8443"
     volumes:

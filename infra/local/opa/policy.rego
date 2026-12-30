@@ -28,6 +28,14 @@ portfolio_allowed if {
 }
 
 portfolio_allowed if {
+    input.resource.portfolio_id == null
+}
+
+portfolio_allowed if {
+    input.resource.portfolio_id == ""
+}
+
+portfolio_allowed if {
     input.resource.portfolio_id in input.actor.allowed_portfolios
 }
 
@@ -121,5 +129,5 @@ allow if {
 allow if {
     tenant_matches
     "INTEGRATION_CLIENT" in input.actor.roles
-    input.action in {"case:create", "case:read", "document:upload", "snapshot:read"}
+    input.action in {"case:create", "case:read", "document:upload", "snapshot:read", "job:read"}
 }

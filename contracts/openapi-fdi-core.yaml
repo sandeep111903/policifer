@@ -95,6 +95,14 @@ paths:
         schema:
           type: string
           title: Tenant Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
       requestBody:
         required: true
         content:
@@ -266,6 +274,24 @@ paths:
       - FDI Control Center DMN Studio
       summary: List Dmn Models
       operationId: list_dmn_models_fdi_core_v1_admin_dmn_models_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
       responses:
         '200':
           description: Successful Response
@@ -273,6 +299,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DmnModelListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
       x-fdi-permission: dmn:draft
   /fdi-core/v1/admin/dmn-models/draft:
     post:
@@ -342,6 +374,24 @@ paths:
       - Counterparties & Cases
       summary: List Counterparties
       operationId: list_counterparties_fdi_core_v1_counterparties_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
       responses:
         '200':
           description: Successful Response
@@ -349,6 +399,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CounterpartyListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
       x-fdi-permission: case:read
     post:
       tags:
@@ -399,6 +455,23 @@ paths:
           - type: string
           - type: 'null'
           title: External Case Ref
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
       responses:
         '200':
           description: Successful Response
@@ -542,6 +615,23 @@ paths:
         schema:
           type: string
           title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
       responses:
         '200':
           description: Successful Response
@@ -604,6 +694,23 @@ paths:
           - type: string
           - type: 'null'
           title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
       responses:
         '200':
           description: Successful Response
@@ -693,6 +800,14 @@ paths:
         schema:
           type: string
           title: Job Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -828,6 +943,11 @@ components:
             $ref: '#/components/schemas/CaseResponse'
           type: array
           title: Cases
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
       additionalProperties: false
       type: object
       required:
@@ -983,6 +1103,11 @@ components:
             $ref: '#/components/schemas/CounterpartyResponse'
           type: array
           title: Counterparties
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
       additionalProperties: false
       type: object
       required:
@@ -1301,6 +1426,11 @@ components:
             $ref: '#/components/schemas/DmnModelSummary'
           type: array
           title: Models
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
       additionalProperties: false
       type: object
       required:
@@ -1406,6 +1536,11 @@ components:
             $ref: '#/components/schemas/DocumentSummary'
           type: array
           title: Documents
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
       additionalProperties: false
       type: object
       required:
@@ -1542,6 +1677,11 @@ components:
             $ref: '#/components/schemas/JobResponse'
           type: array
           title: Jobs
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
       additionalProperties: false
       type: object
       required:

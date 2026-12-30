@@ -21,6 +21,9 @@ class InMemoryTenantRepository:
     def resolve_by_slug(self, slug: str) -> TenantContext | None:
         return self.tenants_by_slug.get(slug)
 
+    def list_active_tenants(self) -> list[TenantContext]:
+        return [t for t in self.tenants_by_id.values() if t.status == "ACTIVE"]
+
     def create_tenant(self, data: dict[str, Any]) -> TenantContext:
         slug = data["tenant_slug"]
         if slug in self.tenants_by_slug:
@@ -65,10 +68,16 @@ class InMemoryTenantRepository:
         self.storage_configs[tenant_id] = rec
         return rec
 
+    def get_storage_config(self, tenant_id: str) -> dict[str, Any] | None:
+        return self.storage_configs.get(tenant_id)
+
     def save_ai_endpoint(self, tenant_id: str, role: str, data: dict[str, Any]) -> dict[str, Any]:
         rec = {"config_id": str(uuid.uuid4()), "endpoint_role": role, **data}
         self.ai_endpoints[(tenant_id, role)] = rec
         return rec
+
+    def list_ai_endpoints(self, tenant_id: str) -> list[dict[str, Any]]:
+        return [cfg for (tid, _role), cfg in self.ai_endpoints.items() if tid == tenant_id]
 
     def save_defaults(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
         self.defaults[tenant_id] = dict(data)
@@ -110,6 +119,9 @@ class InMemorySecretStore:
     def put_secret(self, path: str, plaintext: str) -> str:
         self.vault[path] = plaintext
         return path
+
+    def get_secret(self, ref: str) -> str | None:
+        return self.vault.get(ref)
 
 
 class InMemoryStorageAdapter:

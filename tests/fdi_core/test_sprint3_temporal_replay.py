@@ -205,36 +205,52 @@ def _wire_harness(fail_first_probes: int = 0):
     return repo, activities, wf_input
 
 
-@pytest.mark.asyncio
-async def test_6stage_ingestion_pipeline_with_cold_start_warming_recovery_on_degroot_hc_td_0008():
+def test_6stage_ingestion_pipeline_with_cold_start_warming_recovery_on_degroot_hc_td_0008():
     repo, activities, wf_input = _wire_harness(fail_first_probes=1)
 
     # Probe 1: PARSER cold -> job enters WARMING_UP
-    pre1 = await activities.preflight_warmup_activity(wf_input)
+    pre1 = activities.preflight_warmup_activity(wf_input)
     assert pre1.ready is False
     assert "PARSER" in pre1.warming_roles
     job = repo.get_job(wf_input.tenant_id, wf_input.job_id)
     assert job is not None and job.status == "WARMING_UP"
 
     # Probe 2: PARSER warm -> READY
-    pre2 = await activities.preflight_warmup_activity(wf_input)
+    pre2 = activities.preflight_warmup_activity(wf_input)
     assert pre2.ready is True
 
-    parsed = await activities.parse_document_activity(wf_input)
+    parsed = activities.parse_document_activity(wf_input)
     assert parsed.page_count == 4 and parsed.integrity_status == "CLEAN"
 
-    mapped = await activities.map_and_extract_activity(wf_input)
+    # Simulate worker crash/restart between parse and map/embed/validate:
+    # brand-new IngestionActivities instance with zero in-process state!
+    restarted_activities = IngestionActivities(
+        case_repo=repo,
+        storage=activities.storage,
+        parser=activities.parser,
+        llm=activities.llm,
+        vlm=activities.vlm,
+        embedder=activities.embedder,
+        dmn_engine=activities.dmn_engine,
+        cold_start=activities.cold_start,
+        endpoint_resolver=activities.endpoint_resolver,
+        bucket_resolver=activities.bucket_resolver,
+    )
+
+    mapped = restarted_activities.map_and_extract_activity(wf_input)
     assert mapped.periods_detected == ["2024", "2025"]
 
-    emb = await activities.embed_case_chunks_activity(wf_input)
+    emb = restarted_activities.embed_case_chunks_activity(wf_input)
     assert emb.chunks_embedded == 4 and emb.dimensions == 1024
 
-    calc = await activities.validate_and_calculate_activity(wf_input, mapped.periods_detected)
+    calc = restarted_activities.validate_and_calculate_activity(wf_input, mapped.periods_detected)
     assert calc.periods_calculated == 2
     assert calc.tier1_blockers == []
     assert len(calc.dmn_xml_sha256) == 64
 
-    final_status = await activities.generate_narrative_activity(wf_input, parsed.integrity_status, calc.tier1_blockers)
+    final_status = restarted_activities.generate_narrative_activity(
+        wf_input, parsed.integrity_status, calc.tier1_blockers
+    )
     assert final_status == "COMPLETED"
 
     periods = repo.get_case_financials(wf_input.tenant_id, wf_input.case_id)
@@ -246,13 +262,12 @@ async def test_6stage_ingestion_pipeline_with_cold_start_warming_recovery_on_deg
     assert "revenue" in fy25.field_bboxes
 
 
-@pytest.mark.asyncio
-async def test_bounded_cold_start_failure_marks_job_and_document_failed_for_sha_reuse():
+def test_bounded_cold_start_failure_marks_job_and_document_failed_for_sha_reuse():
     repo, activities, wf_input = _wire_harness(fail_first_probes=99)
-    pre = await activities.preflight_warmup_activity(wf_input)
+    pre = activities.preflight_warmup_activity(wf_input)
     assert pre.ready is False
 
-    await activities.mark_job_failed_activity(wf_input, "AI_ENDPOINT_UNAVAILABLE", "PARSER stayed cold")
+    activities.mark_job_failed_activity(wf_input, "AI_ENDPOINT_UNAVAILABLE", "PARSER stayed cold")
     job = repo.get_job(wf_input.tenant_id, wf_input.job_id)
     doc = repo.get_document(wf_input.tenant_id, wf_input.case_id, wf_input.document_id)
     assert job is not None and job.status == "FAILED" and job.error_code == "AI_ENDPOINT_UNAVAILABLE"

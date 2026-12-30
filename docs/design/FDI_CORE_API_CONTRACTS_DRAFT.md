@@ -109,3 +109,21 @@ Signed over `id.timestamp.body` (`X-FDI-Signature` with key ID + `<= 5 min` repl
 - `POST /fdi-core/v1/admin/ai-endpoints/warmup` *(rate-limited cooldown; `202 Accepted` async parallel warmup of all 4 roles)* · `GET .../status`.
 - `GET /fdi-core/v1/admin/security/vulnerabilities` & `/sbom` *(proxied from Dependency-Track/CI artifacts; `ADMIN` & `AUDITOR`)*.
 - `GET /fdi-core/v1/admin/metrics/kpis` · `GET /fdi-core/v1/health/live` *(public minimal `{"status":"ok"}`)* · `GET /fdi-core/v1/health/ready` *(internal-only, zero dependency internals leaked)*.
+
+---
+
+## 4. Sprint 3.5 Locked Implementation Contract Alignment (Reconciled 2026-12-30 — Decision #3)
+
+Per stakeholder Decision #3, `contracts/openapi-fdi-core.yaml` (auto-verified in CI via `oasdiff` + OpenAPI drift gate) is the authoritative contract matching our finalized Sprints 1–3 implementation:
+
+| Surface | Locked Implementation Contract (`contracts/openapi-fdi-core.yaml`) |
+|---|---|
+| **Tab 2 Storage Response** | `OnboardingStorageResponse`: `{ storage_config_id, connection_verified, object_lock_mode }` |
+| **Tab 4 Defaults** | Req: `{ primary_gaap, default_currency, fiscal_year_convention }` · Res: `{ seeded_fields, neutral_dmn_version: int, prompt_pack_version: int }` *(webhooks configured separately in Sprint 4)* |
+| **Document Intake** | 2-Step Direct-to-S3 Presigned POST (`POST .../documents/upload-intent` -> `UploadIntentResponse` + `POST .../documents/{id}/confirm` -> `ConfirmUploadResponse`) |
+| **Financials Spread (`GET /cases/{id}/financials`)** | `CaseFinancialsResponse`: `{ case_id, row_version, overlay_enabled, periods: PeriodFinancialsResponse[] }` + `ETag: "<row_version>"` header |
+| **Case Search Hit (`POST /cases/{id}/search`)** | `CaseSearchHit`: `{ chunk_id, document_id, page_no, chunk_index, score, vector_score, fts_score, snippet }` (`503 + Retry-After: 30` when `EMBEDDING` is cold) |
+| **Manual AI Warmup (`POST /admin/ai-endpoints/warmup`)** | No request body; `202 Accepted` -> `{ status: "ACCEPTED", mode: "ON_DEMAND_MANUAL", triggered_roles[], endpoints[] }` |
+| **DMN Dry-Run (`POST /admin/dmn-models/{id}/dry-run`)** | `DmnDryRunResponse`: `{ model_id, baseline_model_id, baseline_xml_sha256, candidate_xml_sha256, validation, golden_summary, impact_diff }` |
+| **Cursor Pagination** | All list routes (`/counterparties`, `/cases`, `/documents`, `/jobs`, `/admin/dmn-models`) accept `?limit=1..200&cursor=<opaque>` and return `next_cursor: str \| null` |
+| **Standard RFC 9457 `error_code` Values** | `NATURAL_PERSON_PROHIBITED`, `WORM_IMMUTABLE`, `PRECONDITION_REQUIRED`, `PRECONDITION_FAILED`, `INVALID_CURSOR`, `AI_ENDPOINT_UNAVAILABLE`, `AI_ENDPOINT_WARMING`, `DMN_VALIDATION_FAILED`, `IDEMPOTENCY_PAYLOAD_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS`, `INSUFFICIENT_USER_AUTHENTICATION`, `RESOURCE_NOT_FOUND`, `TENANT_SUSPENDED` |

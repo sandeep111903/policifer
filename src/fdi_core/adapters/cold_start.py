@@ -120,11 +120,12 @@ class ColdStartCoordinator:
             if existing_fut is not None and not existing_fut.done():
                 return existing_fut
 
+            prev_st = self._statuses.get(key)
             self._statuses[key] = EndpointStatus(
                 role=config.endpoint_role,
                 model_id=config.model_id,
                 readiness="WARMING",
-                last_warmed_at=self._statuses.get(key).last_warmed_at if key in self._statuses else None,
+                last_warmed_at=prev_st.last_warmed_at if prev_st is not None else None,
             )
 
             def _run() -> EndpointStatus:

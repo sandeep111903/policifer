@@ -1,7 +1,7 @@
 # FDI Architecture Blueprint & Build Plan
 
-> **Document Status**: **FINALIZED ARCHITECTURE BLUEPRINT (All 10 Enterprise Decisions Locked — Standardized on `fdi_core` Schema & `/fdi-core` APIs & Milestone 0 Execution)** *(Zero application code, DB schema, or API contract changes have been made yet)*
-> **Date**: 2026-12-22
+> **Document Status**: **FINALIZED ARCHITECTURE BLUEPRINT (Sprints 0–3.5 Verified Live on AWS — Standardized on `fdi_core` Schema, `/fdi-core` APIs & Built-In Curated EU/IFRS/FINREP/Local-GAAP/EBA Baselines)**
+> **Date**: 2026-12-30
 > **Locked Core Decisions**:
 > - **Versioning & Reuse Strategy**: **Legacy `v1` stays frozen untouched** (`v1.0-baseline` tag; zero backwards-compatibility burden for legacy Pega `Financial_1`). All standalone product capabilities build cleanly under **`/fdi-core/...` APIs** and a clean **`fdi_core`** Postgres schema, **inheriting/reusing** existing core Python logic (`src/fin/`, `src/policifer/`) and retrofitting only where needed.
 > - **4 Standardized Enterprise Roles**: **`Financial Specialist`** (1st-line analyst), **`Admin`** (Maker / configurator), **`Credit Risk Officer`** (2nd-line Checker / approver — mandatory 4-eyes SoD), **`Auditor`** (read-only oversight & compliance export).
@@ -46,9 +46,10 @@ flowchart TD
         FINAPI["clean `/fdi-core` FastAPI Service (OpenAPI 3.1, Idempotency Keys, RFC 9457, CloudEvents Outbox)"]
         AGG["Retrofitted CaseAggregator (Carry-Over, 3-Step Precedence, Row Remap, Conflict Cards)"]
         CHK["Locked Double-Entry Integrity Checks (checks.py C-01..C-14)"]
-        REG["Retrofitted CanonicalFieldRegistry (Dynamic Synonym Lexicon + Multi-Language Revisions)"]
-        DMN["Apache KIE DMN 1.5 Unified Engine (FEEL BigDecimal: Neutral Health DMN + Optional Policy Overlay DMN)"]
-        APPR["4-Eyes Approval Workflow (Temporal Signals + Postgres Inbox + OPA SoD)"]
+        REG["Retrofitted CanonicalFieldRegistry (93 v2.0 Platform Seed Fields: 53 Core + 16 Context + 24 Case Inputs + Local Synonyms)"]
+        REGPACK["Built-In Curated Regulatory Baselines (fdi_platform: EU-IFRS / IFRS 18 / FINREP / NL BW2-SBR / UK FRS 102 / DE HGB / EBA GL 2020-06)"]
+        DMN["Apache KIE DMN 1.5 Unified Engine (FEEL BigDecimal: Editable Country-GAAP Baseline DMN + Optional Policy Overlay DMN)"]
+        APPR["4-Eyes Approval Workflow (Temporal Signals + Postgres Inbox + OPA SoD: Admin Draft -> CRO Approve for All Baseline & Overlay Edits)"]
         SNAP["Verified Snapshot Sealer and 1-Click Exit Exporter (SHA-256 + S3 Object Lock Anchor)"]
     end
 
@@ -92,6 +93,9 @@ flowchart TD
     AGG --> DMN
     AGG --> REG
     AGG --> PG
+    REGPACK --> REG
+    REGPACK --> DMN
+    APPR --> DMN
     APPR --> OPA
     APPR --> PG
     APPR --> PROMPTREG
@@ -111,7 +115,7 @@ flowchart TD
 
     class DOC,CHK,PG reused
     class TEX,LLMGW,EMBGW,POLRAG,AGG,REG retrofitted
-    class UI,SDK,LOS,GW,IDP,OPA,TEMP,VLLM,PROMPTREG,BGE,FINAPI,DMN,APPR,SNAP,WORM,OBJ,KMS,OBS,SUPPLY newcomp
+    class UI,SDK,LOS,GW,IDP,OPA,TEMP,VLLM,PROMPTREG,BGE,FINAPI,REGPACK,DMN,APPR,SNAP,WORM,OBJ,KMS,OBS,SUPPLY newcomp
 ```
 
 ---
@@ -344,3 +348,24 @@ flowchart LR
 ## 8. Next Step
 1. **Milestone 0 (Active Now)**: Rotate exposed local credentials, enforce `.gitignore` + `gitleaks` CI secret gate, scrub local `master`/backup copies, and stand up the Terraform AWS foundation.
 2. **Pre-Coding Sign-Off**: Line-by-line review and approval of the **`fdi_core` ER Data Model (Alembic `0001`)** and **`contracts/openapi-fdi-core.yaml` DTO contracts** before writing Milestone 1 application code.
+
+
+---
+
+## 9. Curated Regulatory & GAAP Onboarding Baseline Packs (Locked 2026-12-30)
+
+> **Design Rule**: Official international and national accounting/supervisory frameworks are **pre-loaded deterministically** as curated, versioned `fdi_platform` baseline packs selected automatically by `country_code` (Tab 1) + `primary_gaap` (Tab 4). They are **never** auto-generated at onboarding by LLM-parsing raw EUR-Lex legal PDFs.
+
+### A. Three-Layer Baseline & Overlay Model
+1. **Layer 1 — Pre-Loaded Country + GAAP Baseline Pack (`fdi_platform`, keyed by `(country_code, primary_gaap)`)**:
+   - **Authoritative Scope**:
+     - **EU-Endorsed IFRS** (`Reg. (EU) 2023/1803`) + **IFRS 18** (`Reg. (EU) 2026/338`, effective Jan 2027) + **EBA FINREP** (`Sep 2027`) — drives the 93 canonical v2.0 fields, Operating/Investing/Financing P&L taxonomy readiness, and locked deterministic accounting checks `C-01..C-14`.
+     - **National GAAP & Statutory Audit Law** (e.g., **Dutch Book 2 BW Art. 2:393/2:396** + mandatory **SBR** filing from Jan 1, 2026; **UK FRS 102**; **German HGB**) — drives local statutory synonym packs and deterministic statutory-audit requirement flags (e.g., 2-of-3 BW2 size criteria using extracted `totalAssets`, `revenue`, `employeesFte`).
+     - **Supervisory Health & Assurance Baselines** (**EBA/GL/2020/06** Loan Origination & Monitoring + **IAASB ISA 570** Going Concern) — drives the 21 Neutral Health DMN ratios (`neutral-health-ifrs.dmn` live today; regional packs added in Sprint 5), statement-aging/assurance flags (`goingConcernParagraph`, `auditOpinion`), four-eyes approval, and WORM audit lineage.
+   - **Explicit Boundary (Out of Neutral DMN)**: CRR III / CRD VI (`Reg. (EU) 2024/1623` RWA/PD/LGD/Output floors) and IFRS 9 ECL belong to the bank's downstream Risk Modeling engine (e.g. RSME 2.0), never Standalone FDI verdicts; AMLR/AMLD6, CSRD/ISSA 5000, CRA, and BCBS Internal Audit remain outside core financial spreading (optional metadata/Policy RAG reference only).
+2. **Layer 2 — Tenant Editable Baseline + Bank Policy Overlay (`bank-policy-vX.dmn`, Sprint 5)**:
+   - Banks can **both** edit cloned defaults from their pre-loaded country/GAAP baseline **and** layer proprietary bank credit policy formulas/thresholds (e.g., `Policy_v1.63.pdf` / BCR / internal UWC bands) on top.
+   - **Locked Core**: Deterministic accounting reconciliation checks (`C-01..C-14`) remain strictly non-editable to protect mathematical integrity.
+3. **Layer 3 — Mandatory Four-Eyes Approval Flow (Applies to ALL Edits)**:
+   - **Every** modification—whether editing a pre-loaded baseline DMN rule or adding a bank policy overlay—creates a new versioned **`DRAFT`** DMN model, must pass automated **FEEL validation + Golden Test Vector dry-run**, and requires explicit **Credit Risk Officer (2nd Line) approval** (mutually exclusive from the **Admin** who authored/edited it) before becoming **`ACTIVE`**.
+   - Optional **read-only Regulatory Reference RAG** (Sprint 5) can index official EUR-Lex / EBA / Overheid.nl reference PDFs alongside the tenant's own internal policy pack for clickable regulatory citations.

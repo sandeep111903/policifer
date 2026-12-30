@@ -28,7 +28,7 @@ def extract_tenant_slug_from_host(host_header: str) -> str | None:
 
 
 def expected_issuer_for_realm(realm: str) -> str:
-    base = settings.keycloak_internal_base_url.rstrip("/")
+    base = (settings.keycloak_issuer_base_url or settings.keycloak_internal_base_url).rstrip("/")
     return f"{base}/realms/{realm}"
 
 
@@ -72,12 +72,20 @@ def validate_jwt_claims(
             detail="Authorized party claim is missing.",
         )
     now = int(time.time())
-    if int(claims.get("exp", 0)) <= now:
+    leeway = 30
+    if int(claims.get("exp", 0)) <= (now - leeway):
         raise FdiProblemError(
             status=401,
             error_code="TOKEN_EXPIRED",
             title="Unauthorized",
             detail="Authentication token has expired.",
+        )
+    if claims.get("nbf") is not None and int(claims["nbf"]) > (now + leeway):
+        raise FdiProblemError(
+            status=401,
+            error_code="TOKEN_NOT_YET_VALID",
+            title="Unauthorized",
+            detail="Authentication token is not valid yet (nbf).",
         )
     token_slug = claims.get("tenant_slug")
     if expected_tenant_slug is not None and token_slug != expected_tenant_slug:
@@ -90,8 +98,9 @@ def validate_jwt_claims(
 
     auth_time = int(claims.get("auth_time", 0))
     auth_age = max(0, now - auth_time) if auth_time else 999999
-    roles = frozenset(claims.get("roles", []))
-    portfolios = frozenset(claims.get("allowed_portfolios", []))
+    raw_roles = claims.get("roles") or (claims.get("realm_access") or {}).get("roles") or []
+    roles = frozenset(str(r) for r in raw_roles)
+    portfolios = frozenset(str(p) for p in claims.get("allowed_portfolios", []))
     return ActorPrincipal(
         sub=str(claims["sub"]),
         tenant_slug=token_slug,
@@ -125,6 +134,7 @@ def evaluate_policy_local(
     resource_portfolio_id: str | None = None,
     request_type: str | None = None,
     maker_actor_id: str | None = None,
+    correlation_id: str | None = None,
 ) -> bool:
     """Mirror of infra/local/opa/policy.rego for deterministic unit testing and defense-in-depth."""
     if "ADMIN" in actor.roles and "CREDIT_RISK_OFFICER" in actor.roles:

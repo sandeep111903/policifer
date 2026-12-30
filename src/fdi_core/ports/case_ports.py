@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from src.fdi_core.ports.ai_ports import ParsedDocumentAST, ParsedTable
+
 JobStatus = Literal[
     "QUEUED",
     "WARMING_UP",
@@ -244,7 +246,43 @@ class CaseRuntimeRepositoryPort(Protocol):
         error_code: str | None = None,
         error_summary: str | None = None,
         append_step: JobStepRecord | None = None,
+        temporal_workflow_id: str | None = None,
     ) -> JobRecord: ...
+
+    def save_parsed_ast(
+        self,
+        tenant_id: str,
+        case_id: str,
+        document_id: str,
+        ast: ParsedDocumentAST,
+    ) -> None: ...
+
+    def get_parsed_tables(self, tenant_id: str, document_id: str) -> list[ParsedTable]: ...
+
+    def get_pending_case_chunks(self, tenant_id: str, document_id: str) -> list[CaseChunkRecord]: ...
+
+    def record_mapping_run(
+        self,
+        tenant_id: str,
+        document_id: str,
+        *,
+        prompt_sha256: str,
+        model_id: str,
+        input_hash: str,
+        validated_output: dict[str, Any],
+    ) -> None: ...
+
+    def save_extracted_periods(
+        self,
+        tenant_id: str,
+        case_id: str,
+        document_id: str,
+        periods_map: dict[str, dict[str, Any]],
+        *,
+        scenario: str = "ACTUAL",
+    ) -> None: ...
+
+    def get_extracted_periods(self, tenant_id: str, case_id: str) -> dict[str, dict[str, Any]]: ...
 
     def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None: ...
     def get_case_financials(self, tenant_id: str, case_id: str) -> list[PeriodFinancialState]: ...

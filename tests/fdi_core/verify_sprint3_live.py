@@ -18,6 +18,7 @@ import hashlib
 import json
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -242,6 +243,7 @@ async def run_live() -> int:
                 acts1.validate_and_calculate_activity,
                 acts1.generate_narrative_activity,
             ],
+            activity_executor=ThreadPoolExecutor(max_workers=8),
         ):
             handle = await client.start_workflow(
                 DocumentIngestionWorkflow.run,
@@ -316,6 +318,7 @@ async def run_live() -> int:
                 acts2.validate_and_calculate_activity,
                 acts2.generate_narrative_activity,
             ],
+            activity_executor=ThreadPoolExecutor(max_workers=8),
         ):
             out2 = await client.execute_workflow(
                 DocumentIngestionWorkflow.run,
