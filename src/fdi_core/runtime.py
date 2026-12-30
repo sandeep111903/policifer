@@ -40,7 +40,6 @@ from src.fdi_core.ports.memory_adapters import (
 )
 from src.fdi_core.security.auth import evaluate_policy_local
 from src.fdi_core.security.live_auth import HttpOpaAuthorizer, KeycloakJwksActorResolver
-from src.fdi_core.security.machine_auth import PrivateKeyJwtAuthenticator
 from src.fdi_core.workflows.activities import InMemoryIngestionWorkflowAdapter
 
 if TYPE_CHECKING:
@@ -68,7 +67,6 @@ def build_memory_container() -> AppContainer:
         default_bucket=settings.s3_default_bucket,
         analyst=InMemoryAnalystTrustRepository(),
         events=StandardWebhookEventDeliveryAdapter(),
-        machine_auth=PrivateKeyJwtAuthenticator(),
     )
 
 
@@ -130,5 +128,4 @@ def build_live_container(cfg: Settings | None = None) -> AppContainer:
         default_bucket=active_cfg.s3_default_bucket,
         analyst=PostgresAnalystTrustRepository(app_dsn=active_cfg.database_app_url),
         events=StandardWebhookEventDeliveryAdapter(),
-        machine_auth=PrivateKeyJwtAuthenticator(),
     )

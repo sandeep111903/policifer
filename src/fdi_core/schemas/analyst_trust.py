@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Group 5A: Row Viewer, Remap / Split / Combine / Exclude & Synonym Proposal
@@ -52,6 +52,10 @@ class RowRemapResponse(BaseModel):
     case_row_version: int
     synonym_approval_id: str | None = None
     recalculated: bool = True
+    status: Literal["APPLIED", "PENDING_PEER_APPROVAL"] = "APPLIED"
+    materiality_flag: bool = False
+    materiality_reasons: list[str] = Field(default_factory=list)
+    approval_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +84,9 @@ class ConflictCardResponse(BaseModel):
     resolution_rationale: str | None = None
     resolved_by_actor_id: str | None = None
     row_version: int = 1
+    materiality_flag: bool = False
+    materiality_reasons: list[str] = Field(default_factory=list)
+    approval_id: str | None = None
 
 
 class ConflictCardListResponse(BaseModel):
@@ -374,36 +381,45 @@ class OutboxRedeliverResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# P1-3: INTEGRATION_CLIENT Machine Auth (RFC 7523 private_key_jwt)
+# P1-3: INTEGRATION_CLIENT bank-system clients (per-tenant Keycloak, `private_key_jwt`)
 # ---------------------------------------------------------------------------
 
 
 class MachineClientCreateRequest(BaseModel):
-    client_id: str = Field(..., min_length=3, max_length=128)
-    public_key_pem: str = Field(..., min_length=32)
-    allowed_portfolios: list[str] = Field(..., min_length=1)
+    """Register a bank system (e.g. Pega / LOS) as a confidential client in the tenant's Keycloak realm.
+
+    Provide exactly one of `public_key_pem` (SPKI PEM, RSA >= 2048 for RS256 or EC P-256 for ES256)
+    or `jwks_url` (public HTTPS JWKS endpoint of the bank system).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]{2,63}$")
+    signing_alg: Literal["RS256", "ES256"] = "RS256"
+    public_key_pem: str | None = Field(default=None, min_length=32, max_length=8192)
+    jwks_url: str | None = Field(default=None, min_length=12, max_length=2048)
+    allowed_portfolios: list[str] = Field(..., min_length=1, max_length=100)
     scopes: list[str] = Field(default_factory=lambda: ["cases:write", "cases:read", "documents:upload", "snapshots:read"])
+    replace_existing_key: bool = False
+
+    @model_validator(mode="after")
+    def _exactly_one_key_source(self) -> MachineClientCreateRequest:
+        if (self.public_key_pem is None) == (self.jwks_url is None):
+            raise ValueError("Provide exactly one of public_key_pem or jwks_url.")
+        return self
 
 
 class MachineClientResponse(BaseModel):
     client_id: str
     tenant_slug: str
+    realm: str
     role: Literal["INTEGRATION_CLIENT"] = "INTEGRATION_CLIENT"
+    client_authentication: Literal["private_key_jwt"] = "private_key_jwt"
+    signing_alg: Literal["RS256", "ES256"]
+    key_source: Literal["PUBLIC_KEY", "JWKS_URL"]
     allowed_portfolios: list[str]
     scopes: list[str]
-
-
-class MachineTokenExchangeRequest(BaseModel):
-    grant_type: Literal["client_credentials"] = "client_credentials"
-    client_assertion_type: Literal["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"] = (
-        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
-    )
-    client_assertion: str = Field(..., min_length=20)
-
-
-class MachineTokenExchangeResponse(BaseModel):
-    access_token: str
-    token_type: Literal["Bearer"] = "Bearer"
-    expires_in: int
-    scope: str
-    client_id: str
+    token_endpoint: str
+    access_token_lifespan_s: int
+    created: bool
+    audit_chain_seq: int

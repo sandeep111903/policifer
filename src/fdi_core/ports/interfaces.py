@@ -55,8 +55,41 @@ class StoragePort(Protocol):
     def test_connection(self, config: dict[str, Any]) -> bool: ...
 
 
+@dataclass(frozen=True)
+class IntegrationClientSpec:
+    """Bank-system (`INTEGRATION_CLIENT`) confidential client provisioned in the tenant's Keycloak realm.
+
+    Exactly one of `public_key_spki_b64` (base64 DER SubjectPublicKeyInfo) or `jwks_url` is set.
+    """
+
+    realm: str
+    tenant_slug: str
+    client_id: str
+    signing_alg: str
+    allowed_portfolios: tuple[str, ...]
+    scopes: tuple[str, ...]
+    public_key_spki_b64: str | None = None
+    jwks_url: str | None = None
+    access_token_lifespan_s: int = 300
+
+
+@dataclass(frozen=True)
+class IntegrationClientResult:
+    client_id: str
+    realm: str
+    created: bool
+    token_endpoint: str
+
+
 class IdentityProviderPort(Protocol):
     def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]: ...
+
+    def upsert_integration_client(
+        self,
+        spec: IntegrationClientSpec,
+        *,
+        replace_existing: bool = False,
+    ) -> IntegrationClientResult: ...
 
 
 class WorkflowPort(Protocol):

@@ -18,7 +18,6 @@ from src.fdi_core.ports.analyst_ports import (
     ApprovalRequestRecord,
     AuditLogRecord,
     ConflictCardRecord,
-    MachineClientRecord,
     MissingDocRecord,
     OutboxEventRecord,
     RowMappingRecord,
@@ -26,7 +25,11 @@ from src.fdi_core.ports.analyst_ports import (
     WebhookSubscriptionRecord,
 )
 from src.fdi_core.ports.case_ports import PeriodFinancialState
-from src.fdi_core.ports.interfaces import ActorPrincipal, TenantContext
+from src.fdi_core.ports.interfaces import (
+    ActorPrincipal,
+    IntegrationClientSpec,
+    TenantContext,
+)
 from src.fdi_core.schemas.analyst_trust import (
     ApprovalDecisionRequest,
     ApprovalListResponse,
@@ -45,8 +48,6 @@ from src.fdi_core.schemas.analyst_trust import (
     ExtractedRowListResponse,
     MachineClientCreateRequest,
     MachineClientResponse,
-    MachineTokenExchangeRequest,
-    MachineTokenExchangeResponse,
     MaterialityPolicyConfig,
     MissingDocCreateRequest,
     MissingDocListResponse,
@@ -72,7 +73,7 @@ from src.fdi_core.schemas.analyst_trust import (
 )
 from src.fdi_core.security.auth import require_step_up_mfa, resolve_host_tenant
 from src.fdi_core.security.http_guards import paginate_items, require_if_match_version
-from src.fdi_core.security.validators import derive_secret_path
+from src.fdi_core.security.validators import derive_secret_path, validate_egress_url
 from src.fdi_core.validation.checks import LockedAccountingValidator
 
 if TYPE_CHECKING:
@@ -132,6 +133,14 @@ def evaluate_override_materiality(
 def _period_checks(period: PeriodFinancialState) -> list[dict[str, Any]]:
     raw = period.validation_report.get("checks") if isinstance(period.validation_report, dict) else []
     return list(raw) if isinstance(raw, list) else []
+
+
+def _failed_tier1_fields(period: PeriodFinancialState) -> set[str]:
+    affected: set[str] = set()
+    for chk in _period_checks(period):
+        if chk.get("check_id") in TIER1_BLOCKER_CHECK_IDS and chk.get("status") in {"FAILED", "PENDING_WAIVER"}:
+            affected.update(str(f) for f in (chk.get("affected_fields") or []))
+    return affected
 
 
 def _recalculate_case_periods(
@@ -405,12 +414,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     from src.fdi_core.main import _validate_uuid as _require_idempotency_key
 
     def _resolve_actor(request: Request) -> ActorPrincipal:
-        auth_header = request.headers.get("authorization", "")
-        if auth_header.startswith("Bearer fdi_m2m_"):
-            m_actor = container.machine_auth.resolve_machine_token(auth_header[7:].strip())
-            if m_actor is None:
-                raise FdiProblemError(status=401, error_code="TOKEN_EXPIRED", title="Unauthorized", detail="Machine access token is invalid or expired.")
-            return m_actor
+        # Humans and bank systems both present Keycloak-issued JWTs verified by the same resolver.
         return container.actor_resolver(request)
 
     def _load_case_or_404(tenant_id: str, case_id: str) -> Any:
@@ -528,6 +532,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             combined_source = sum((row_values.get(rid, Decimal(0)) for rid in payload.table_row_ids), Decimal(0))
             affected_fields: list[str] = []
             mapping_recs: list[RowMappingRecord] = []
+            proposed_changes: list[dict[str, Any]] = []
 
             if payload.action == "EXCLUDE":
                 for rid in payload.table_row_ids:
@@ -548,7 +553,11 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             else:
                 for alloc in payload.allocations:
                     contrib = (combined_source * Decimal(str(alloc.weight_pct)) / Decimal(100)).quantize(Decimal("0.01"))
-                    target_period.extracted_fields[alloc.field_id] = _fmt_dec(contrib)
+                    new_val_str = _fmt_dec(contrib)
+                    old_val_str = target_period.extracted_fields.get(alloc.field_id)
+                    proposed_changes.append(
+                        {"field_id": alloc.field_id, "old_value": old_val_str, "new_value": new_val_str}
+                    )
                     affected_fields.append(alloc.field_id)
                     for rid in payload.table_row_ids:
                         mapping_recs.append(
@@ -561,62 +570,161 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                                 field_id=alloc.field_id,
                                 action=payload.action,
                                 weight_pct=alloc.weight_pct,
-                                contributed_value=_fmt_dec(contrib),
+                                contributed_value=new_val_str,
                                 mapped_by_actor_id=actor.sub,
                             )
                         )
 
-            container.analyst.save_row_mappings(tenant.tenant_id, mapping_recs)
-            _, new_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
+            # Enforce locked peer-FS 4-eyes materiality / BCR / Tier-1 approval rule on remap mutations (B3)
+            failed_t1_fields = _failed_tier1_fields(target_period)
+            threshold_pct = container.analyst.get_materiality_threshold_pct(tenant.tenant_id)
+            all_reasons: list[str] = []
+            for chg in proposed_changes:
+                is_mat, f_reasons = evaluate_override_materiality(
+                    field_id=str(chg["field_id"]),
+                    old_value=chg["old_value"],
+                    new_value=str(chg["new_value"]),
+                    failed_tier1_affected_fields=failed_t1_fields,
+                    threshold_pct=threshold_pct,
+                )
+                if is_mat:
+                    for rsn in f_reasons:
+                        if rsn not in all_reasons:
+                            all_reasons.append(rsn)
 
-            syn_approval_id: str | None = None
-            if payload.propose_synonym and affected_fields:
-                syn_lbl = payload.synonym_label or row_labels.get(payload.table_row_ids[0], payload.table_row_ids[0])
-                syn_req = container.analyst.create_approval_request(
+            syn_lbl = payload.synonym_label or (
+                row_labels.get(payload.table_row_ids[0], payload.table_row_ids[0]) if payload.table_row_ids else None
+            )
+
+            if all_reasons:
+                appr = container.analyst.create_approval_request(
                     tenant.tenant_id,
                     case_id=case_id,
                     portfolio_id=case.portfolio_id,
-                    request_type="SYNONYM_PROMOTE",
-                    required_checker_role="CREDIT_RISK_OFFICER",
-                    target_entity_type="CANONICAL_SYNONYM",
-                    target_entity_id=affected_fields[0],
-                    diff_summary={"field_id": affected_fields[0], "proposed_synonym": syn_lbl, "rationale": payload.rationale},
+                    request_type="MATERIAL_OVERRIDE",
+                    required_checker_role="FINANCIAL_SPECIALIST",
+                    target_entity_type="ROW_REMAP",
+                    target_entity_id=f"{case_id}:{payload.period_label}:{','.join(affected_fields)}",
+                    diff_summary={
+                        "source_action": "ROW_REMAP",
+                        "period_label": payload.period_label,
+                        "remap_action": payload.action,
+                        "table_row_ids": list(payload.table_row_ids),
+                        "field_changes": proposed_changes,
+                        "mappings": [
+                            {
+                                "period_label": m.period_label,
+                                "table_row_id": m.table_row_id,
+                                "field_id": m.field_id,
+                                "action": m.action,
+                                "weight_pct": m.weight_pct,
+                                "contributed_value": m.contributed_value,
+                                "mapped_by_actor_id": m.mapped_by_actor_id,
+                            }
+                            for m in mapping_recs
+                        ],
+                        "why_rationale": payload.rationale,
+                        "materiality_reasons": all_reasons,
+                        "propose_synonym": payload.propose_synonym,
+                        "synonym_label": syn_lbl,
+                        "old_value": json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}),
+                        "new_value": json.dumps({c["field_id"]: c["new_value"] for c in proposed_changes}),
+                    },
                     maker_actor_id=actor.sub,
                     maker_role="FINANCIAL_SPECIALIST",
+                    bundle_override_actors=(actor.sub,),
                 )
-                syn_approval_id = syn_req.approval_id
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="ROW_REMAP",
+                    entity_id=appr.approval_id,
+                    who_actor_id=actor.sub,
+                    who_role="FINANCIAL_SPECIALIST",
+                    old_value=json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}),
+                    new_value=json.dumps({c["field_id"]: c["new_value"] for c in proposed_changes}),
+                    why_rationale=payload.rationale,
+                    where_provenance={
+                        "period_label": payload.period_label,
+                        "table_row_ids": payload.table_row_ids,
+                        "status": "PENDING_PEER_APPROVAL",
+                        "reasons": all_reasons,
+                    },
+                    materiality_flag=True,
+                )
+                out = RowRemapResponse(
+                    case_id=case_id,
+                    period_label=payload.period_label,
+                    action=payload.action,
+                    affected_fields=affected_fields,
+                    case_row_version=case.row_version,
+                    synonym_approval_id=None,
+                    recalculated=False,
+                    status="PENDING_PEER_APPROVAL",
+                    materiality_flag=True,
+                    materiality_reasons=all_reasons,
+                    approval_id=appr.approval_id,
+                )
+                http_code = 202
+                new_ver = case.row_version
+            else:
+                for chg in proposed_changes:
+                    target_period.extracted_fields[str(chg["field_id"])] = str(chg["new_value"])
+                _, new_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
+                container.analyst.save_row_mappings(tenant.tenant_id, mapping_recs)
 
-            container.analyst.append_audit_entry(
-                tenant.tenant_id,
-                case_id=case_id,
-                entity_type="ROW_REMAP",
-                entity_id=case_id,
-                who_actor_id=actor.sub,
-                who_role="FINANCIAL_SPECIALIST",
-                old_value=None,
-                new_value=json.dumps({"action": payload.action, "fields": affected_fields}),
-                why_rationale=payload.rationale,
-                where_provenance={"period_label": payload.period_label, "table_row_ids": payload.table_row_ids},
-            )
+                syn_approval_id: str | None = None
+                if payload.propose_synonym and affected_fields:
+                    syn_req = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=case_id,
+                        portfolio_id=case.portfolio_id,
+                        request_type="SYNONYM_PROMOTE",
+                        required_checker_role="CREDIT_RISK_OFFICER",
+                        target_entity_type="CANONICAL_SYNONYM",
+                        target_entity_id=affected_fields[0],
+                        diff_summary={"field_id": affected_fields[0], "proposed_synonym": syn_lbl, "rationale": payload.rationale},
+                        maker_actor_id=actor.sub,
+                        maker_role="FINANCIAL_SPECIALIST",
+                    )
+                    syn_approval_id = syn_req.approval_id
 
-            out = RowRemapResponse(
-                case_id=case_id,
-                period_label=payload.period_label,
-                action=payload.action,
-                affected_fields=affected_fields,
-                case_row_version=new_ver,
-                synonym_approval_id=syn_approval_id,
-                recalculated=True,
-            )
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="ROW_REMAP",
+                    entity_id=case_id,
+                    who_actor_id=actor.sub,
+                    who_role="FINANCIAL_SPECIALIST",
+                    old_value=None,
+                    new_value=json.dumps({"action": payload.action, "fields": affected_fields}),
+                    why_rationale=payload.rationale,
+                    where_provenance={"period_label": payload.period_label, "table_row_ids": payload.table_row_ids},
+                )
+
+                out = RowRemapResponse(
+                    case_id=case_id,
+                    period_label=payload.period_label,
+                    action=payload.action,
+                    affected_fields=affected_fields,
+                    case_row_version=new_ver,
+                    synonym_approval_id=syn_approval_id,
+                    recalculated=True,
+                    status="APPLIED",
+                    materiality_flag=False,
+                )
+                http_code = 200
+
             body = out.model_dump()
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
                 endpoint=f"POST:/fdi-core/v1/cases/{case_id}/rows/remap",
                 key=idem,
-                status_code=200,
+                status_code=http_code,
                 body=body,
             )
+            response.status_code = http_code
             response.headers["ETag"] = f'"{new_ver}"'
             return out
         except Exception:
@@ -681,44 +789,116 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return ConflictCardResponse(**cached_body)
 
         try:
-            resolved = container.analyst.resolve_conflict_card(
-                tenant.tenant_id,
-                conflict_id,
-                chosen_candidate_idx=payload.chosen_candidate_idx,
-                rationale=payload.rationale,
-                actor_id=actor.sub,
-            )
-            chosen = resolved.candidates[payload.chosen_candidate_idx]
+            if card.status != "OPEN":
+                raise FdiProblemError(status=409, error_code="CONFLICT_ALREADY_RESOLVED", title="Conflict", detail="Conflict card has already been resolved.")
+            if payload.chosen_candidate_idx >= len(card.candidates):
+                raise FdiProblemError(status=422, error_code="INVALID_CANDIDATE_INDEX", title="Validation Error", detail="chosen_candidate_idx is out of range.")
+
+            chosen = card.candidates[payload.chosen_candidate_idx]
+            new_val = str(chosen["value"])
             periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
-            target_p = next((p for p in periods if p.period_label == resolved.period_label), None)
-            old_val = None
-            if target_p is not None:
-                old_val = target_p.extracted_fields.get(resolved.field_id)
-                target_p.extracted_fields[resolved.field_id] = str(chosen["value"])
-                _, new_case_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
-            else:
-                new_case_ver = container.cases.bump_case_row_version(tenant.tenant_id, case_id)
-            container.analyst.append_audit_entry(
-                tenant.tenant_id,
-                case_id=case_id,
-                entity_type="CONFLICT_RESOLUTION",
-                entity_id=conflict_id,
-                who_actor_id=actor.sub,
-                who_role="FINANCIAL_SPECIALIST",
+            target_p = next((p for p in periods if p.period_label == card.period_label), None)
+            old_val = target_p.extracted_fields.get(card.field_id) if target_p is not None else None
+            failed_t1_fields = _failed_tier1_fields(target_p) if target_p is not None else set()
+            threshold_pct = container.analyst.get_materiality_threshold_pct(tenant.tenant_id)
+            is_material, reasons = evaluate_override_materiality(
+                field_id=card.field_id,
                 old_value=old_val,
-                new_value=str(chosen["value"]),
-                why_rationale=payload.rationale,
-                where_provenance={"period_label": resolved.period_label, "field_id": resolved.field_id, "chosen_candidate_idx": payload.chosen_candidate_idx},
+                new_value=new_val,
+                failed_tier1_affected_fields=failed_t1_fields,
+                threshold_pct=threshold_pct,
             )
-            out = _to_conflict_dto(resolved)
+
+            if is_material:
+                appr = container.analyst.create_approval_request(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    portfolio_id=case.portfolio_id,
+                    request_type="MATERIAL_OVERRIDE",
+                    required_checker_role="FINANCIAL_SPECIALIST",
+                    target_entity_type="CONFLICT_CARD",
+                    target_entity_id=conflict_id,
+                    diff_summary={
+                        "source_action": "CONFLICT_RESOLUTION",
+                        "conflict_id": conflict_id,
+                        "chosen_candidate_idx": payload.chosen_candidate_idx,
+                        "period_label": card.period_label,
+                        "field_id": card.field_id,
+                        "old_value": old_val,
+                        "new_value": new_val,
+                        "why_rationale": payload.rationale,
+                        "materiality_reasons": reasons,
+                    },
+                    maker_actor_id=actor.sub,
+                    maker_role="FINANCIAL_SPECIALIST",
+                    bundle_override_actors=(actor.sub,),
+                )
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="CONFLICT_RESOLUTION",
+                    entity_id=conflict_id,
+                    who_actor_id=actor.sub,
+                    who_role="FINANCIAL_SPECIALIST",
+                    old_value=old_val,
+                    new_value=new_val,
+                    why_rationale=payload.rationale,
+                    where_provenance={
+                        "period_label": card.period_label,
+                        "field_id": card.field_id,
+                        "chosen_candidate_idx": payload.chosen_candidate_idx,
+                        "status": "PENDING_PEER_APPROVAL",
+                        "reasons": reasons,
+                    },
+                    materiality_flag=True,
+                )
+                dto = _to_conflict_dto(card)
+                out = dto.model_copy(
+                    update={
+                        "materiality_flag": True,
+                        "materiality_reasons": reasons,
+                        "approval_id": appr.approval_id,
+                    }
+                )
+                http_code = 202
+                new_case_ver = case.row_version
+            else:
+                resolved = container.analyst.resolve_conflict_card(
+                    tenant.tenant_id,
+                    conflict_id,
+                    chosen_candidate_idx=payload.chosen_candidate_idx,
+                    rationale=payload.rationale,
+                    actor_id=actor.sub,
+                )
+                if target_p is not None:
+                    target_p.extracted_fields[resolved.field_id] = new_val
+                    _, new_case_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
+                else:
+                    new_case_ver = container.cases.bump_case_row_version(tenant.tenant_id, case_id)
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="CONFLICT_RESOLUTION",
+                    entity_id=conflict_id,
+                    who_actor_id=actor.sub,
+                    who_role="FINANCIAL_SPECIALIST",
+                    old_value=old_val,
+                    new_value=new_val,
+                    why_rationale=payload.rationale,
+                    where_provenance={"period_label": resolved.period_label, "field_id": resolved.field_id, "chosen_candidate_idx": payload.chosen_candidate_idx},
+                )
+                out = _to_conflict_dto(resolved)
+                http_code = 200
+
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
                 endpoint=f"POST:/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve",
                 key=idem,
-                status_code=200,
+                status_code=http_code,
                 body=out.model_dump(),
             )
+            response.status_code = http_code
             response.headers["ETag"] = f'"{new_case_ver}"'
             return out
         except Exception:
@@ -802,10 +982,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 raise FdiProblemError(status=404, error_code="PERIOD_NOT_FOUND", title="Not Found", detail=f"Period '{payload.period_label}' not found.")
 
             old_val = target_p.extracted_fields.get(payload.field_id)
-            failed_t1_fields: set[str] = set()
-            for chk in _period_checks(target_p):
-                if chk.get("check_id") in TIER1_BLOCKER_CHECK_IDS and chk.get("status") == "FAILED":
-                    failed_t1_fields.update(str(f) for f in (chk.get("affected_fields") or []))
+            failed_t1_fields = _failed_tier1_fields(target_p)
 
             threshold_pct = container.analyst.get_materiality_threshold_pct(tenant.tenant_id)
             is_material, reasons = evaluate_override_materiality(
@@ -1110,9 +1287,61 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 periods = container.cases.get_case_financials(tenant.tenant_id, decided.case_id)
                 target_p = next((p for p in periods if p.period_label == diff.get("period_label")), None)
                 if decided.request_type == "MATERIAL_OVERRIDE" and target_p is not None:
-                    fid = str(diff["field_id"])
-                    target_p.extracted_fields[fid] = str(diff["new_value"])
-                    _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
+                    src_act = diff.get("source_action")
+                    if src_act == "ROW_REMAP":
+                        for chg in diff.get("field_changes") or []:
+                            target_p.extracted_fields[str(chg["field_id"])] = str(chg["new_value"])
+                        _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
+                        recs = [
+                            RowMappingRecord(
+                                mapping_id="",
+                                tenant_id=tenant.tenant_id,
+                                case_id=decided.case_id,
+                                period_label=str(m["period_label"]),
+                                table_row_id=str(m["table_row_id"]),
+                                field_id=str(m["field_id"]),
+                                action=str(m["action"]),
+                                weight_pct=float(m["weight_pct"]),
+                                contributed_value=str(m["contributed_value"]),
+                                mapped_by_actor_id=str(m["mapped_by_actor_id"]),
+                            )
+                            for m in (diff.get("mappings") or [])
+                        ]
+                        if recs:
+                            container.analyst.save_row_mappings(tenant.tenant_id, recs)
+                        if diff.get("propose_synonym") and (diff.get("field_changes") or []):
+                            first_fid = str(diff["field_changes"][0]["field_id"])
+                            container.analyst.create_approval_request(
+                                tenant.tenant_id,
+                                case_id=decided.case_id,
+                                portfolio_id=decided.portfolio_id,
+                                request_type="SYNONYM_PROMOTE",
+                                required_checker_role="CREDIT_RISK_OFFICER",
+                                target_entity_type="CANONICAL_SYNONYM",
+                                target_entity_id=first_fid,
+                                diff_summary={
+                                    "field_id": first_fid,
+                                    "proposed_synonym": diff.get("synonym_label"),
+                                    "rationale": diff.get("why_rationale"),
+                                },
+                                maker_actor_id=decided.maker_actor_id,
+                                maker_role=decided.maker_role,
+                            )
+                    elif src_act == "CONFLICT_RESOLUTION":
+                        container.analyst.resolve_conflict_card(
+                            tenant.tenant_id,
+                            str(diff["conflict_id"]),
+                            chosen_candidate_idx=int(diff["chosen_candidate_idx"]),
+                            rationale=str(diff.get("why_rationale") or payload.rationale),
+                            actor_id=decided.maker_actor_id,
+                        )
+                        fid = str(diff["field_id"])
+                        target_p.extracted_fields[fid] = str(diff["new_value"])
+                        _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
+                    else:
+                        fid = str(diff["field_id"])
+                        target_p.extracted_fields[fid] = str(diff["new_value"])
+                        _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
                 elif decided.request_type == "TIER1_WAIVER" and target_p is not None:
                     checks_list = _period_checks(target_p)
                     for chk in checks_list:
@@ -1723,55 +1952,123 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         )
 
     # =========================================================================
-    # P1-3: INTEGRATION_CLIENT MACHINE AUTH (`private_key_jwt` RFC 7523)
+    # P1-3: INTEGRATION_CLIENT BANK SYSTEMS — PER-TENANT KEYCLOAK (`private_key_jwt`)
+    # Bank systems obtain short-lived tokens directly from the tenant Keycloak realm
+    # (client_credentials + Signed JWT client authentication). Keycloak enforces
+    # assertion `jti` single-use; this API only verifies the resulting access token.
     # =========================================================================
 
     @app.post("/fdi-core/v1/admin/machine-clients", response_model=MachineClientResponse, status_code=201, tags=["Machine Auth"])
-    def register_machine_client(payload: MachineClientCreateRequest, request: Request) -> MachineClientResponse:
+    def register_machine_client(
+        payload: MachineClientCreateRequest,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> MachineClientResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         _authorize(container, plane="tenant", action="machine_client:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
-        rec = container.analyst.save_machine_client(
-            MachineClientRecord(
-                client_id=payload.client_id,
-                tenant_id=tenant.tenant_id,
-                tenant_slug=tenant.tenant_slug,
-                public_key_pem=payload.public_key_pem,
-                allowed_portfolios=frozenset(payload.allowed_portfolios),
-                scopes=tuple(payload.scopes),
-            )
+        require_step_up_mfa(actor)
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = "POST:/fdi-core/v1/admin/machine-clients"
+        req_hash = _canonical_hash(payload.model_dump())
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
         )
-        return MachineClientResponse(
-            client_id=rec.client_id,
-            tenant_slug=rec.tenant_slug,
-            allowed_portfolios=sorted(rec.allowed_portfolios),
-            scopes=list(rec.scopes),
-        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return MachineClientResponse(**cached_body)
 
-    @app.post("/fdi-core/v1/auth/machine/token", response_model=MachineTokenExchangeResponse, tags=["Machine Auth"])
-    def exchange_machine_token(payload: MachineTokenExchangeRequest, request: Request) -> MachineTokenExchangeResponse:
-        """RFC 7523 `private_key_jwt` token endpoint issuing short-lived `INTEGRATION_CLIENT` bearer tokens."""
-        import jwt as pyjwt
-
-        tenant = resolve_host_tenant(request, container.tenants)
         try:
-            unverified = pyjwt.decode(payload.client_assertion, options={"verify_signature": False})
-        except pyjwt.InvalidTokenError as exc:
-            raise FdiProblemError(status=401, error_code="INVALID_CLIENT_ASSERTION", title="Unauthorized", detail="Malformed client assertion.") from exc
-        client_id = str(unverified.get("iss") or "")
-        client_rec = container.analyst.get_machine_client(tenant.tenant_id, client_id)
-        if client_rec is None:
-            raise FdiProblemError(status=401, error_code="UNKNOWN_MACHINE_CLIENT", title="Unauthorized", detail="Registered machine client not found for tenant.")
-        expected_aud = f"https://{request.headers.get('host', f'{tenant.tenant_slug}.api.localhost')}/fdi-core/v1/auth/machine/token"
-        container.machine_auth.verify_client_assertion(
-            assertion_jwt=payload.client_assertion,
-            client_record=client_rec,
-            expected_audience=expected_aud,
-        )
-        token, ttl = container.machine_auth.issue_machine_token(client_rec)
-        return MachineTokenExchangeResponse(
-            access_token=token,
-            expires_in=ttl,
-            scope=" ".join(client_rec.scopes),
-            client_id=client_rec.client_id,
-        )
+            spki_b64: str | None = None
+            if payload.public_key_pem is not None:
+                spki_b64 = _validate_bank_public_key(payload.public_key_pem, payload.signing_alg)
+            jwks_url = validate_egress_url(payload.jwks_url) if payload.jwks_url is not None else None
+            spec = IntegrationClientSpec(
+                realm=tenant.keycloak_realm,
+                tenant_slug=tenant.tenant_slug,
+                client_id=payload.client_id,
+                signing_alg=payload.signing_alg,
+                allowed_portfolios=tuple(sorted(set(payload.allowed_portfolios))),
+                scopes=tuple(payload.scopes),
+                public_key_spki_b64=spki_b64,
+                jwks_url=jwks_url,
+            )
+            result = container.idp.upsert_integration_client(spec, replace_existing=payload.replace_existing_key)
+            key_fp = hashlib.sha256((spki_b64 or jwks_url or "").encode("utf-8")).hexdigest()
+            audit = container.analyst.append_audit_entry(
+                tenant.tenant_id,
+                case_id=None,
+                entity_type="MACHINE_CLIENT_REGISTERED" if result.created else "MACHINE_CLIENT_KEY_ROTATED",
+                entity_id=payload.client_id,
+                who_actor_id=actor.sub,
+                who_role="ADMIN",
+                old_value=None,
+                new_value=json.dumps({
+                    "client_id": payload.client_id,
+                    "signing_alg": payload.signing_alg,
+                    "key_source": "JWKS_URL" if jwks_url else "PUBLIC_KEY",
+                    "key_sha256": key_fp,
+                    "allowed_portfolios": list(spec.allowed_portfolios),
+                }),
+                why_rationale="Registered bank-system INTEGRATION_CLIENT in tenant Keycloak realm (private_key_jwt)."
+                if result.created
+                else "Rotated bank-system INTEGRATION_CLIENT signing key in tenant Keycloak realm.",
+                where_provenance={"realm": result.realm, "client_id": payload.client_id},
+            )
+            out = MachineClientResponse(
+                client_id=result.client_id,
+                tenant_slug=tenant.tenant_slug,
+                realm=result.realm,
+                signing_alg=payload.signing_alg,
+                key_source="JWKS_URL" if jwks_url else "PUBLIC_KEY",
+                allowed_portfolios=list(spec.allowed_portfolios),
+                scopes=list(spec.scopes),
+                token_endpoint=result.token_endpoint,
+                access_token_lifespan_s=spec.access_token_lifespan_s,
+                created=result.created,
+                audit_chain_seq=audit.chain_seq,
+            )
+            http_code = 201 if result.created else 200
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=http_code,
+                body=out.model_dump(),
+            )
+            response.status_code = http_code
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+
+def _validate_bank_public_key(public_key_pem: str, signing_alg: str) -> str:
+    """Parse SPKI PEM, enforce RS256 => RSA >= 2048 / ES256 => EC P-256, return base64 DER SPKI for Keycloak."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+    try:
+        key = serialization.load_pem_public_key(public_key_pem.encode("ascii"))
+    except (ValueError, TypeError, UnicodeEncodeError) as exc:
+        raise FdiProblemError(status=422, error_code="INVALID_PUBLIC_KEY", title="Validation Error", detail="public_key_pem is not a valid SPKI PEM public key.") from exc
+    if signing_alg == "RS256":
+        if not isinstance(key, rsa.RSAPublicKey) or key.key_size < 2048:
+            raise FdiProblemError(status=422, error_code="INVALID_PUBLIC_KEY", title="Validation Error", detail="RS256 requires an RSA public key of at least 2048 bits.")
+    elif not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+        raise FdiProblemError(status=422, error_code="INVALID_PUBLIC_KEY", title="Validation Error", detail="ES256 requires an EC P-256 public key.")
+    der = key.public_bytes(encoding=serialization.Encoding.DER, format=serialization.PublicFormat.SubjectPublicKeyInfo)
+    return base64.b64encode(der).decode("ascii")

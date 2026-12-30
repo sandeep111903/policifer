@@ -101,12 +101,71 @@ def validate_jwt_claims(
     raw_roles = claims.get("roles") or (claims.get("realm_access") or {}).get("roles") or []
     roles = frozenset(str(r) for r in raw_roles)
     portfolios = frozenset(str(p) for p in claims.get("allowed_portfolios", []))
+
+    if "INTEGRATION_CLIENT" in roles:
+        return _machine_principal_from_claims(claims, roles=roles, portfolios=portfolios, tenant_slug=token_slug)
+
     return ActorPrincipal(
         sub=str(claims["sub"]),
         tenant_slug=token_slug,
         roles=roles,
         acr=str(claims.get("acr", "pwd")),
         auth_age_seconds=auth_age,
+        allowed_portfolios=portfolios,
+    )
+
+
+FDI_TENANT_ROLES: frozenset[str] = frozenset(
+    {"ADMIN", "CREDIT_RISK_OFFICER", "FINANCIAL_SPECIALIST", "AUDITOR", "INTEGRATION_CLIENT"}
+)
+KEYCLOAK_SERVICE_ACCOUNT_PREFIX = "service-account-"
+
+
+def _machine_principal_from_claims(
+    claims: dict[str, Any],
+    *,
+    roles: frozenset[str],
+    portfolios: frozenset[str],
+    tenant_slug: Any,
+) -> ActorPrincipal:
+    """Bank-system tokens issued by the tenant Keycloak realm (`client_credentials` + `private_key_jwt`).
+
+    Rules:
+      - `INTEGRATION_CLIENT` must be the ONLY FDI role (never combined with a human role).
+      - Token must belong to a Keycloak service account (`preferred_username = service-account-<azp>`).
+      - At least one allowed portfolio must be present.
+      - Principal is `client:<azp>` and can never satisfy step-up MFA.
+    """
+    fdi_roles = roles & FDI_TENANT_ROLES
+    if fdi_roles != {"INTEGRATION_CLIENT"}:
+        raise FdiProblemError(
+            status=403,
+            error_code="MACHINE_ROLE_NOT_EXCLUSIVE",
+            title="Forbidden",
+            detail="INTEGRATION_CLIENT cannot be combined with other FDI roles.",
+        )
+    azp = str(claims.get("azp") or "")
+    username = str(claims.get("preferred_username") or "")
+    if username != f"{KEYCLOAK_SERVICE_ACCOUNT_PREFIX}{azp}":
+        raise FdiProblemError(
+            status=401,
+            error_code="MACHINE_TOKEN_NOT_SERVICE_ACCOUNT",
+            title="Unauthorized",
+            detail="INTEGRATION_CLIENT tokens must be issued to a bank-system service account.",
+        )
+    if not portfolios:
+        raise FdiProblemError(
+            status=403,
+            error_code="MACHINE_CLIENT_NO_PORTFOLIOS",
+            title="Forbidden",
+            detail="Bank-system client has no allowed portfolios.",
+        )
+    return ActorPrincipal(
+        sub=f"client:{azp}",
+        tenant_slug=tenant_slug,
+        roles=frozenset({"INTEGRATION_CLIENT"}),
+        acr="client_credentials",
+        auth_age_seconds=999999,
         allowed_portfolios=portfolios,
     )
 

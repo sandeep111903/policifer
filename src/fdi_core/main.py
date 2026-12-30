@@ -122,7 +122,6 @@ from src.fdi_core.security.auth import (
     resolve_host_tenant,
 )
 from src.fdi_core.security.http_guards import paginate_items
-from src.fdi_core.security.machine_auth import PrivateKeyJwtAuthenticator
 from src.fdi_core.security.validators import (
     derive_secret_path,
     validate_ai_endpoint_policy,
@@ -156,7 +155,6 @@ class AppContainer:
     default_bucket: str = "fdi-mvp1-documents"
     analyst: AnalystTrustRepositoryPort = field(default_factory=InMemoryAnalystTrustRepository)
     events: EventDeliveryPort = field(default_factory=StandardWebhookEventDeliveryAdapter)
-    machine_auth: PrivateKeyJwtAuthenticator = field(default_factory=PrivateKeyJwtAuthenticator)
 
 
 def _hash_payload(obj: Any) -> str:
@@ -194,17 +192,6 @@ def _default_actor_resolver(request: Request) -> ActorPrincipal:
 
 def _resolve_actor(request: Request) -> ActorPrincipal:
     container: AppContainer = request.app.state.container
-    auth_header = request.headers.get("authorization", "")
-    if auth_header.startswith("Bearer fdi_m2m_"):
-        m_actor = container.machine_auth.resolve_machine_token(auth_header[7:].strip())
-        if m_actor is None:
-            raise FdiProblemError(
-                status=401,
-                error_code="TOKEN_EXPIRED",
-                title="Unauthorized",
-                detail="Machine access token is invalid or expired.",
-            )
-        return m_actor
     return container.actor_resolver(request)
 
 

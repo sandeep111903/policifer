@@ -1874,12 +1874,21 @@ paths:
       - Machine Auth
       summary: Register Machine Client
       operationId: register_machine_client_fdi_core_v1_admin_machine_clients_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/MachineClientCreateRequest'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -1887,33 +1896,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MachineClientResponse'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /fdi-core/v1/auth/machine/token:
-    post:
-      tags:
-      - Machine Auth
-      summary: Exchange Machine Token
-      description: RFC 7523 `private_key_jwt` token endpoint issuing short-lived `INTEGRATION_CLIENT`
-        bearer tokens.
-      operationId: exchange_machine_token_fdi_core_v1_auth_machine_token_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MachineTokenExchangeRequest'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MachineTokenExchangeResponse'
         '422':
           description: Validation Error
           content:
@@ -2508,6 +2490,20 @@ components:
           type: integer
           title: Row Version
           default: 1
+        materiality_flag:
+          type: boolean
+          title: Materiality Flag
+          default: false
+        materiality_reasons:
+          items:
+            type: string
+          type: array
+          title: Materiality Reasons
+        approval_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approval Id
       type: object
       required:
       - conflict_id
@@ -3278,17 +3274,36 @@ components:
       properties:
         client_id:
           type: string
-          maxLength: 128
+          maxLength: 64
           minLength: 3
+          pattern: ^[a-z0-9][a-z0-9-]{2,63}$
           title: Client Id
-        public_key_pem:
+        signing_alg:
           type: string
-          minLength: 32
+          enum:
+          - RS256
+          - ES256
+          title: Signing Alg
+          default: RS256
+        public_key_pem:
+          anyOf:
+          - type: string
+            maxLength: 8192
+            minLength: 32
+          - type: 'null'
           title: Public Key Pem
+        jwks_url:
+          anyOf:
+          - type: string
+            maxLength: 2048
+            minLength: 12
+          - type: 'null'
+          title: Jwks Url
         allowed_portfolios:
           items:
             type: string
           type: array
+          maxItems: 100
           minItems: 1
           title: Allowed Portfolios
         scopes:
@@ -3296,12 +3311,24 @@ components:
             type: string
           type: array
           title: Scopes
+        replace_existing_key:
+          type: boolean
+          title: Replace Existing Key
+          default: false
+      additionalProperties: false
       type: object
       required:
       - client_id
-      - public_key_pem
       - allowed_portfolios
       title: MachineClientCreateRequest
+      description: 'Register a bank system (e.g. Pega / LOS) as a confidential client
+        in the tenant''s Keycloak realm.
+
+
+        Provide exactly one of `public_key_pem` (SPKI PEM, RSA >= 2048 for RS256 or
+        EC P-256 for ES256)
+
+        or `jwks_url` (public HTTPS JWKS endpoint of the bank system).'
     MachineClientResponse:
       properties:
         client_id:
@@ -3310,11 +3337,31 @@ components:
         tenant_slug:
           type: string
           title: Tenant Slug
+        realm:
+          type: string
+          title: Realm
         role:
           type: string
           const: INTEGRATION_CLIENT
           title: Role
           default: INTEGRATION_CLIENT
+        client_authentication:
+          type: string
+          const: private_key_jwt
+          title: Client Authentication
+          default: private_key_jwt
+        signing_alg:
+          type: string
+          enum:
+          - RS256
+          - ES256
+          title: Signing Alg
+        key_source:
+          type: string
+          enum:
+          - PUBLIC_KEY
+          - JWKS_URL
+          title: Key Source
         allowed_portfolios:
           items:
             type: string
@@ -3325,59 +3372,32 @@ components:
             type: string
           type: array
           title: Scopes
+        token_endpoint:
+          type: string
+          title: Token Endpoint
+        access_token_lifespan_s:
+          type: integer
+          title: Access Token Lifespan S
+        created:
+          type: boolean
+          title: Created
+        audit_chain_seq:
+          type: integer
+          title: Audit Chain Seq
       type: object
       required:
       - client_id
       - tenant_slug
+      - realm
+      - signing_alg
+      - key_source
       - allowed_portfolios
       - scopes
+      - token_endpoint
+      - access_token_lifespan_s
+      - created
+      - audit_chain_seq
       title: MachineClientResponse
-    MachineTokenExchangeRequest:
-      properties:
-        grant_type:
-          type: string
-          const: client_credentials
-          title: Grant Type
-          default: client_credentials
-        client_assertion_type:
-          type: string
-          const: urn:ietf:params:oauth:client-assertion-type:jwt-bearer
-          title: Client Assertion Type
-          default: urn:ietf:params:oauth:client-assertion-type:jwt-bearer
-        client_assertion:
-          type: string
-          minLength: 20
-          title: Client Assertion
-      type: object
-      required:
-      - client_assertion
-      title: MachineTokenExchangeRequest
-    MachineTokenExchangeResponse:
-      properties:
-        access_token:
-          type: string
-          title: Access Token
-        token_type:
-          type: string
-          const: Bearer
-          title: Token Type
-          default: Bearer
-        expires_in:
-          type: integer
-          title: Expires In
-        scope:
-          type: string
-          title: Scope
-        client_id:
-          type: string
-          title: Client Id
-      type: object
-      required:
-      - access_token
-      - expires_in
-      - scope
-      - client_id
-      title: MachineTokenExchangeResponse
     MaterialityPolicyConfig:
       properties:
         materiality_threshold_pct:
@@ -4201,6 +4221,27 @@ components:
           type: boolean
           title: Recalculated
           default: true
+        status:
+          type: string
+          enum:
+          - APPLIED
+          - PENDING_PEER_APPROVAL
+          title: Status
+          default: APPLIED
+        materiality_flag:
+          type: boolean
+          title: Materiality Flag
+          default: false
+        materiality_reasons:
+          items:
+            type: string
+          type: array
+          title: Materiality Reasons
+        approval_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approval Id
       type: object
       required:
       - case_id

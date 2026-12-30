@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from src.fdi_core.config import settings
 from src.fdi_core.errors import FdiProblemError
+from src.fdi_core.ports.interfaces import IntegrationClientResult, IntegrationClientSpec
 from src.fdi_core.workflows.ingestion_workflow import IngestionWorkflowInput
 
 
@@ -208,6 +211,154 @@ class KeycloakAdminRealmAdapter:
                     up_cfg["unmanagedAttributePolicy"] = "ENABLED"
                     client.put(f"{self.base_url}/admin/realms/{tenant_slug}/users/profile", json=up_cfg, headers=headers)
             return {"realm": tenant_slug, "invite_sent_to": admin_email}
+
+        if self._http_client is not None:
+            return _execute(self._http_client)
+        with httpx.Client(timeout=10.0) as client:
+            return _execute(client)
+
+    # ------------------------------------------------------------------
+    # Bank-system (INTEGRATION_CLIENT) confidential clients — `private_key_jwt`
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def build_integration_client_representation(spec: IntegrationClientSpec) -> dict[str, Any]:
+        """Keycloak client representation: `client_credentials` + Signed JWT client auth + FDI claim mappers."""
+        attributes: dict[str, str] = {
+            "token.endpoint.auth.signing.alg": spec.signing_alg,
+            "access.token.lifespan": str(spec.access_token_lifespan_s),
+            "fdi.integration_client": "true",
+        }
+        if spec.jwks_url:
+            attributes["use.jwks.url"] = "true"
+            attributes["jwks.url"] = spec.jwks_url
+        else:
+            attributes["use.jwks.url"] = "false"
+            attributes["jwt.credential.public.key"] = str(spec.public_key_spki_b64 or "")
+
+        def _hardcoded(name: str, value: str, json_type: str) -> dict[str, Any]:
+            return {
+                "name": f"fdi-{name}",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-hardcoded-claim-mapper",
+                "config": {
+                    "claim.name": name,
+                    "claim.value": value,
+                    "jsonType.label": json_type,
+                    "access.token.claim": "true",
+                    "id.token.claim": "false",
+                    "userinfo.token.claim": "false",
+                },
+            }
+
+        return {
+            "clientId": spec.client_id,
+            "name": f"FDI bank system {spec.client_id}",
+            "enabled": True,
+            "protocol": "openid-connect",
+            "publicClient": False,
+            "bearerOnly": False,
+            "standardFlowEnabled": False,
+            "implicitFlowEnabled": False,
+            "directAccessGrantsEnabled": False,
+            "serviceAccountsEnabled": True,
+            "clientAuthenticatorType": "client-jwt",
+            "attributes": attributes,
+            "protocolMappers": [
+                {
+                    "name": "fdi-audience",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "config": {
+                        "included.client.audience": settings.jwt_audience,
+                        "access.token.claim": "true",
+                        "id.token.claim": "false",
+                    },
+                },
+                _hardcoded("tenant_slug", spec.tenant_slug, "String"),
+                _hardcoded("allowed_portfolios", json.dumps(sorted(spec.allowed_portfolios)), "JSON"),
+                _hardcoded("fdi_scopes", json.dumps(list(spec.scopes)), "JSON"),
+            ],
+        }
+
+    def upsert_integration_client(
+        self,
+        spec: IntegrationClientSpec,
+        *,
+        replace_existing: bool = False,
+    ) -> IntegrationClientResult:
+        def _fail(step: str, resp: httpx.Response) -> FdiProblemError:
+            return FdiProblemError(
+                status=503,
+                error_code="KEYCLOAK_CLIENT_PROVISION_FAILED",
+                title="Identity Provider Provisioning Failed",
+                detail=f"Keycloak returned HTTP {resp.status_code} while {step}.",
+            )
+
+        def _execute(client: httpx.Client) -> IntegrationClientResult:
+            token = self._get_admin_token(client)
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            realm_url = f"{self.base_url}/admin/realms/{quote(spec.realm, safe='')}"
+            rep = self.build_integration_client_representation(spec)
+
+            found = client.get(f"{realm_url}/clients", params={"clientId": spec.client_id}, headers=headers)
+            if found.status_code != 200:
+                raise _fail("looking up the client", found)
+            existing = [c for c in found.json() if c.get("clientId") == spec.client_id]
+
+            if existing:
+                if not replace_existing:
+                    raise FdiProblemError(
+                        status=409,
+                        error_code="MACHINE_CLIENT_EXISTS",
+                        title="Conflict",
+                        detail="A bank-system client with this client_id already exists; set replace_existing_key=true to rotate its key.",
+                    )
+                if existing[0].get("attributes", {}).get("fdi.integration_client") != "true":
+                    raise FdiProblemError(
+                        status=409,
+                        error_code="CLIENT_ID_RESERVED",
+                        title="Conflict",
+                        detail="This client_id belongs to a non-integration Keycloak client and cannot be modified.",
+                    )
+                client_uuid = str(existing[0]["id"])
+                upd = client.put(f"{realm_url}/clients/{client_uuid}", json={**rep, "id": client_uuid}, headers=headers)
+                if upd.status_code not in {200, 204}:
+                    raise _fail("updating the client", upd)
+                created = False
+            else:
+                crt = client.post(f"{realm_url}/clients", json=rep, headers=headers)
+                if crt.status_code != 201:
+                    raise _fail("creating the client", crt)
+                location = crt.headers.get("location", "")
+                client_uuid = location.rstrip("/").rsplit("/", 1)[-1] if location else ""
+                if not client_uuid:
+                    again = client.get(f"{realm_url}/clients", params={"clientId": spec.client_id}, headers=headers)
+                    client_uuid = str(again.json()[0]["id"])
+                created = True
+
+            sa = client.get(f"{realm_url}/clients/{client_uuid}/service-account-user", headers=headers)
+            if sa.status_code != 200:
+                raise _fail("resolving the service-account user", sa)
+            sa_user_id = str(sa.json()["id"])
+            role = client.get(f"{realm_url}/roles/INTEGRATION_CLIENT", headers=headers)
+            if role.status_code != 200:
+                raise _fail("loading the INTEGRATION_CLIENT realm role", role)
+            mapped = client.post(
+                f"{realm_url}/users/{sa_user_id}/role-mappings/realm",
+                json=[role.json()],
+                headers=headers,
+            )
+            if mapped.status_code not in {200, 204}:
+                raise _fail("assigning the INTEGRATION_CLIENT role", mapped)
+
+            issuer_base = (settings.keycloak_issuer_base_url or self.base_url).rstrip("/")
+            return IntegrationClientResult(
+                client_id=spec.client_id,
+                realm=spec.realm,
+                created=created,
+                token_endpoint=f"{issuer_base}/realms/{spec.realm}/protocol/openid-connect/token",
+            )
 
         if self._http_client is not None:
             return _execute(self._http_client)

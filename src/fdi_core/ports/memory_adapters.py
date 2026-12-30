@@ -6,7 +6,11 @@ import uuid
 from typing import Any
 
 from src.fdi_core.errors import FdiProblemError
-from src.fdi_core.ports.interfaces import TenantContext
+from src.fdi_core.ports.interfaces import (
+    IntegrationClientResult,
+    IntegrationClientSpec,
+    TenantContext,
+)
 
 
 class InMemoryTenantRepository:
@@ -130,8 +134,34 @@ class InMemoryStorageAdapter:
 
 
 class InMemoryIdentityProviderAdapter:
+    def __init__(self) -> None:
+        self.integration_clients: dict[tuple[str, str], IntegrationClientSpec] = {}
+
     def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]:
         return {"realm": tenant_slug, "invite_sent_to": admin_email}
+
+    def upsert_integration_client(
+        self,
+        spec: IntegrationClientSpec,
+        *,
+        replace_existing: bool = False,
+    ) -> IntegrationClientResult:
+        key = (spec.realm, spec.client_id)
+        exists = key in self.integration_clients
+        if exists and not replace_existing:
+            raise FdiProblemError(
+                status=409,
+                error_code="MACHINE_CLIENT_EXISTS",
+                title="Conflict",
+                detail="A bank-system client with this client_id already exists; set replace_existing_key=true to rotate its key.",
+            )
+        self.integration_clients[key] = spec
+        return IntegrationClientResult(
+            client_id=spec.client_id,
+            realm=spec.realm,
+            created=not exists,
+            token_endpoint=f"http://keycloak:8080/realms/{spec.realm}/protocol/openid-connect/token",
+        )
 
 
 class InMemoryWorkflowAdapter:

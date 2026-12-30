@@ -15,7 +15,6 @@ from src.fdi_core.ports.analyst_ports import (
     ApprovalRequestRecord,
     AuditLogRecord,
     ConflictCardRecord,
-    MachineClientRecord,
     MissingDocRecord,
     OutboxEventRecord,
     RowMappingRecord,
@@ -34,7 +33,6 @@ class PostgresAnalystTrustRepository:
     def __init__(self, *, app_dsn: str) -> None:
         self.app_dsn = app_dsn
         self._materiality_cache: dict[str, float] = {}
-        self._machine_clients: dict[tuple[str, str], MachineClientRecord] = {}
 
     def get_materiality_threshold_pct(self, tenant_id: str) -> float:
         return self._materiality_cache.get(tenant_id, 5.0)
@@ -766,13 +764,6 @@ class PostgresAnalystTrustRepository:
             if row is None:
                 raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Outbox event not found.")
             return self._row_to_outbox(tenant_id, row)
-
-    def save_machine_client(self, record: MachineClientRecord) -> MachineClientRecord:
-        self._machine_clients[(record.tenant_id, record.client_id)] = record
-        return record
-
-    def get_machine_client(self, tenant_id: str, client_id: str) -> MachineClientRecord | None:
-        return self._machine_clients.get((tenant_id, client_id))
 
     @staticmethod
     def _row_to_conflict(tenant_id: str, row: dict[str, Any]) -> ConflictCardRecord:

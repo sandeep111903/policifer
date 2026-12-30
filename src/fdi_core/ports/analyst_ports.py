@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from src.fdi_core.validation.checks import CHECK_SEVERITY
@@ -148,15 +148,6 @@ class OutboxEventRecord:
     attempts: int = 0
     last_error: str | None = None
 
-
-@dataclass
-class MachineClientRecord:
-    client_id: str
-    tenant_id: str
-    tenant_slug: str
-    public_key_pem: str
-    allowed_portfolios: frozenset[str] = field(default_factory=frozenset)
-    scopes: tuple[str, ...] = ("cases:write", "cases:read", "documents:upload", "snapshots:read")
 
 
 class AnalystTrustRepositoryPort(Protocol):
@@ -346,10 +337,6 @@ class AnalystTrustRepositoryPort(Protocol):
         attempts: int,
         last_error: str | None = None,
     ) -> OutboxEventRecord: ...
-
-    # P1-3 Machine Clients (private_key_jwt)
-    def save_machine_client(self, record: MachineClientRecord) -> MachineClientRecord: ...
-    def get_machine_client(self, tenant_id: str, client_id: str) -> MachineClientRecord | None: ...
 
 
 class EventDeliveryPort(Protocol):

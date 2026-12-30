@@ -13,7 +13,6 @@ from src.fdi_core.ports.analyst_ports import (
     ApprovalRequestRecord,
     AuditLogRecord,
     ConflictCardRecord,
-    MachineClientRecord,
     MissingDocRecord,
     OutboxEventRecord,
     RowMappingRecord,
@@ -69,7 +68,6 @@ class InMemoryAnalystTrustRepository:
         self._snapshots: dict[tuple[str, str], VerifiedSnapshotRecord] = {}
         self._webhooks: dict[tuple[str, str], WebhookSubscriptionRecord] = {}
         self._outbox: dict[tuple[str, str], OutboxEventRecord] = {}
-        self._machine_clients: dict[tuple[str, str], MachineClientRecord] = {}
 
     def get_materiality_threshold_pct(self, tenant_id: str) -> float:
         return self._materiality_pct.get(tenant_id, 5.0)
@@ -537,9 +535,3 @@ class InMemoryAnalystTrustRepository:
         rec.last_error = last_error
         return rec
 
-    def save_machine_client(self, record: MachineClientRecord) -> MachineClientRecord:
-        self._machine_clients[(record.tenant_id, record.client_id)] = record
-        return record
-
-    def get_machine_client(self, tenant_id: str, client_id: str) -> MachineClientRecord | None:
-        return self._machine_clients.get((tenant_id, client_id))

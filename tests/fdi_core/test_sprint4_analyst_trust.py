@@ -7,7 +7,7 @@ Exit Proofs covered:
   4. Tier-1 Waiver workflow + Verified Snapshot Exit Gate (blocks on FAILED/PENDING_WAIVER, unblocks on peer-FS WAIVED)
   5. Verified Snapshot Freeze (S3 Object Lock GOVERNANCE / 365d anchor-first) + JSON & XLSX export + WORM SHA-256 chain verification & tamper detection
   6. 3-Year Counterparty Carry-Over preview & apply + Missing-Doc Chaser + Presigned PDF.js viewer URL
-  7. P1-3 INTEGRATION_CLIENT RFC 7523 `private_key_jwt` auth (RS256, jti replay blocked, allowed routes vs forbidden freeze/approve)
+  7. P1-3 INTEGRATION_CLIENT bank systems via per-tenant Keycloak `private_key_jwt` (client provisioning, MFA, no silent key overwrite, stateless token verification, role-exclusivity)
   8. SSRF-Safe Standard Webhooks (blocks IMDS/RFC1918/loopback/HTTP/redirects) + dual-secret HMAC rotation + Outbox DLQ redeliver
   9. Offline SQL/FORCE-RLS unit verification of PostgresAnalystTrustRepository across all Sprint 4 tables
 """
@@ -31,7 +31,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
+from src.fdi_core.adapters.live_infra_adapters import KeycloakAdminRealmAdapter
 from src.fdi_core.adapters.webhooks import StandardWebhookEventDeliveryAdapter
+from src.fdi_core.errors import FdiProblemError
 from src.fdi_core.main import AppContainer, create_app
 from src.fdi_core.ports.ai_ports import (
     CellBBox,
@@ -41,8 +43,9 @@ from src.fdi_core.ports.ai_ports import (
     ParsedTableRow,
 )
 from src.fdi_core.ports.case_ports import PeriodFinancialState
-from src.fdi_core.ports.interfaces import ActorPrincipal
+from src.fdi_core.ports.interfaces import ActorPrincipal, IntegrationClientSpec
 from src.fdi_core.runtime import build_memory_container
+from src.fdi_core.security.live_auth import KeycloakJwksActorResolver
 
 
 def _make_actor(
@@ -88,6 +91,7 @@ def _setup_tenant_and_case(
         "fs2_no_mfa": _make_actor("fs-2", {"FINANCIAL_SPECIALIST"}, portfolios={"CORP-NL"}, acr="pwd", auth_age=900),
         "fs_other_port": _make_actor("fs-3", {"FINANCIAL_SPECIALIST"}, portfolios={"CRE-DE"}),
         "admin": _make_actor("admin-1", {"ADMIN"}, portfolios={"CORP-NL"}),
+        "admin_no_mfa": _make_actor("admin-1", {"ADMIN"}, portfolios={"CORP-NL"}, acr="pwd", auth_age=900),
         "cro": _make_actor("cro-1", {"CREDIT_RISK_OFFICER"}, portfolios={"CORP-NL"}),
         "auditor": _make_actor("aud-1", {"AUDITOR"}, portfolios=set()),
     }
@@ -245,7 +249,8 @@ def test_row_viewer_remap_split_validation_if_match_and_conflict_cards() -> None
     )
     assert r_bad_split.status_code == 422 and r_bad_split.json()["error_code"] == "SPLIT_WEIGHTS_MUST_SUM_100"
 
-    # 4. Valid SPLIT == 100% + propose_synonym creates SYNONYM_PROMOTE CRO draft & bumps ETag -> "3"
+    # 4. Material SPLIT == 100% (-40% on staffCosts: 100k -> 60k) MUST route to peer FS approval (202, B3)!
+    h_fs2 = {"Host": "s4bank.api.localhost", "x-test-actor": "fs2"}
     r_split = client.post(
         f"/fdi-core/v1/cases/{case_id}/rows/remap",
         headers={**hdr, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"2"'},
@@ -261,12 +266,47 @@ def test_row_viewer_remap_split_validation_if_match_and_conflict_cards() -> None
             "propose_synonym": True,
         },
     )
-    assert r_split.status_code == 200
+    assert r_split.status_code == 202
     sb = r_split.json()
-    assert sb["case_row_version"] == 3 and sb["synonym_approval_id"] is not None
-    assert r_split.headers["etag"] == '"3"'
+    assert sb["status"] == "PENDING_PEER_APPROVAL" and sb["materiality_flag"] is True
+    assert sb["recalculated"] is False and sb["approval_id"] is not None
+    assert "DELTA_EXCEEDS_5_PCT" in sb["materiality_reasons"]
+    # Self-approval MUST fail (403); peer FS with MFA approves (200) and applies remap + synonym draft
+    assert client.post(
+        f"/fdi-core/v1/approvals/{sb['approval_id']}/decide",
+        headers={**hdr, "Idempotency-Key": str(uuid.uuid4())},
+        json={"decision": "APPROVE", "rationale": "Self-approve remap attempt"},
+    ).status_code == 403
+    r_split_ok = client.post(
+        f"/fdi-core/v1/approvals/{sb['approval_id']}/decide",
+        headers={**h_fs2, "Idempotency-Key": str(uuid.uuid4())},
+        json={"decision": "APPROVE", "rationale": "Peer verified 60/40 split against footnote 4"},
+    )
+    assert r_split_ok.status_code == 200 and r_split_ok.json()["status"] == "APPROVED"
+    p25_after = next(p for p in container.cases.get_case_financials(tid, case_id) if p.period_label == "2025")
+    assert p25_after.extracted_fields["staffCosts"] == "60000"
+    assert any(a.request_type == "SYNONYM_PROMOTE" for a in container.analyst.list_approvals(tid, status="PENDING"))
 
-    # 5. Conflict Card creation & resolution with If-Match
+    # 4b. Non-material MAP (within 5%: otherOperatingExpenses 40000 -> 40000 = 0% via 40% split or small row) applies immediately (200)
+    cur_c = container.cases.get_case(tid, case_id)
+    assert cur_c is not None
+    r_minor_map = client.post(
+        f"/fdi-core/v1/cases/{case_id}/rows/remap",
+        headers={**hdr, "Idempotency-Key": str(uuid.uuid4()), "If-Match": f'"{cur_c.row_version}"'},
+        json={
+            "period_label": "2025",
+            "table_row_ids": [row1_id],
+            "action": "MAP",
+            "allocations": [{"field_id": "receivables", "weight_pct": 100.0}],
+            "rationale": "Re-link receivables line item with zero value delta",
+            "propose_synonym": True,
+        },
+    )
+    assert r_minor_map.status_code == 200
+    assert r_minor_map.json()["status"] == "APPLIED" and r_minor_map.json()["synonym_approval_id"] is not None
+    assert r_minor_map.headers["etag"] == f'"{cur_c.row_version + 1}"'
+
+    # 5. Conflict Card: non-material (+4% cash: 50k -> 52k) resolves immediately (200) with If-Match
     card = container.analyst.create_conflict_card(
         tid,
         case_id=case_id,
@@ -294,6 +334,39 @@ def test_row_viewer_remap_split_validation_if_match_and_conflict_cards() -> None
         json={"chosen_candidate_idx": 0, "rationale": "Audited statutory filing takes precedence"},
     )
     assert r_cres.status_code == 200 and r_cres.json()["status"] == "RESOLVED"
+
+    # 5b. Conflict Card on BCR input (netResult) MUST route to peer FS approval (202, card stays OPEN until approved, B3!)
+    bcr_card = container.analyst.create_conflict_card(
+        tid,
+        case_id=case_id,
+        period_label="2025",
+        field_id="netResult",
+        candidates=[
+            {"source_label": "Audited 2025", "value": "71000", "trust_tier": 1, "page_no": 4},
+            {"source_label": "Draft Interim", "value": "70000", "trust_tier": 4, "page_no": 2},
+        ],
+        recommended_candidate_idx=0,
+    )
+    r_cbcr = client.post(
+        f"/fdi-core/v1/cases/{case_id}/conflicts/{bcr_card.conflict_id}/resolve",
+        headers={**hdr, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"1"'},
+        json={"chosen_candidate_idx": 0, "rationale": "Select audited netResult for BCR"},
+    )
+    assert r_cbcr.status_code == 202
+    assert r_cbcr.json()["status"] == "OPEN" and r_cbcr.json()["materiality_flag"] is True
+    assert "BCR_SENSITIVE_INPUT" in r_cbcr.json()["materiality_reasons"]
+    bcr_appr_id = r_cbcr.json()["approval_id"]
+    assert bcr_appr_id is not None
+    # Peer FS approves -> conflict card becomes RESOLVED and netResult updates to 71000
+    assert client.post(
+        f"/fdi-core/v1/approvals/{bcr_appr_id}/decide",
+        headers={**h_fs2, "Idempotency-Key": str(uuid.uuid4())},
+        json={"decision": "APPROVE", "rationale": "Peer confirmed audited netResult"},
+    ).status_code == 200
+    resolved_bcr = container.analyst.get_conflict_card(tid, bcr_card.conflict_id)
+    assert resolved_bcr is not None and resolved_bcr.status == "RESOLVED"
+    p25_final = next(p for p in container.cases.get_case_financials(tid, case_id) if p.period_label == "2025")
+    assert p25_final.extracted_fields["netResult"] == "71000"
 
 
 def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -> None:
@@ -516,64 +589,203 @@ def test_3yr_carry_over_missing_docs_and_presigned_pdf_viewer() -> None:
     assert r_view.json()["expires_in_s"] == 300 and "X-Amz-Expires=300" in r_view.json()["viewer_url"]
 
 
-def test_p1_3_integration_client_private_key_jwt_auth_and_rbac_boundaries() -> None:
-    _container, client, _actors, _tid, case_id, _doc_id = _setup_tenant_and_case()
+def test_p1_3_bank_system_clients_provisioned_in_keycloak_and_tokens_verified_statelessly() -> None:
+    """Bank systems use per-tenant Keycloak `client_credentials` + `private_key_jwt`; FDI keeps zero sign-in state."""
+    container, client, actors, tid, case_id, _doc_id = _setup_tenant_and_case()
     h_admin = {"Host": "s4bank.api.localhost", "x-test-actor": "admin"}
 
-    # Generate RSA-2048 keypair for Pega / LOS machine client
     priv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pub_pem = priv_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     ).decode("ascii")
+    reg_body = {"client_id": "pega-los-nl", "public_key_pem": pub_pem, "allowed_portfolios": ["CORP-NL"]}
 
-    r_reg = client.post(
+    # 1. Registration requires step-up MFA and an Idempotency-Key
+    r_no_mfa = client.post(
         "/fdi-core/v1/admin/machine-clients",
-        headers=h_admin,
-        json={"client_id": "pega-los-nl", "public_key_pem": pub_pem, "allowed_portfolios": ["CORP-NL"]},
+        headers={"Host": "s4bank.api.localhost", "x-test-actor": "admin_no_mfa", "Idempotency-Key": str(uuid.uuid4())},
+        json=reg_body,
     )
+    assert r_no_mfa.status_code == 401 and r_no_mfa.json()["error_code"] == "INSUFFICIENT_USER_AUTHENTICATION"
+    assert client.post("/fdi-core/v1/admin/machine-clients", headers=h_admin, json=reg_body).status_code == 400
+
+    # 2. Weak key / both-or-neither key sources rejected
+    weak_pem = rsa.generate_private_key(public_exponent=65537, key_size=1024).public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    r_weak = client.post(
+        "/fdi-core/v1/admin/machine-clients",
+        headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
+        json={**reg_body, "public_key_pem": weak_pem},
+    )
+    assert r_weak.status_code == 422 and r_weak.json()["error_code"] == "INVALID_PUBLIC_KEY"
+    assert client.post(
+        "/fdi-core/v1/admin/machine-clients",
+        headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
+        json={**reg_body, "jwks_url": "https://keys.bank.example/jwks.json"},
+    ).status_code == 422
+
+    # 3. Valid registration provisions the Keycloak client (201) + WORM audit entry
+    r_reg = client.post("/fdi-core/v1/admin/machine-clients", headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())}, json=reg_body)
     assert r_reg.status_code == 201
+    rb = r_reg.json()
+    assert rb["created"] is True and rb["client_authentication"] == "private_key_jwt" and rb["realm"] == "s4bank"
+    assert rb["token_endpoint"].endswith("/realms/s4bank/protocol/openid-connect/token")
+    assert rb["access_token_lifespan_s"] == 300
+    spec = container.idp.integration_clients[("s4bank", "pega-los-nl")]  # type: ignore[attr-defined]
+    assert spec.public_key_spki_b64 and spec.allowed_portfolios == ("CORP-NL",)
 
-    now = int(time.time())
-    jti = str(uuid.uuid4())
-    assertion = jwt.encode(
-        {
-            "iss": "pega-los-nl",
-            "sub": "pega-los-nl",
-            "aud": "https://s4bank.api.localhost/fdi-core/v1/auth/machine/token",
-            "exp": now + 120,
+    # 4. Re-registering the same client_id never silently overwrites the key (409); explicit rotation -> 200
+    r_dup = client.post("/fdi-core/v1/admin/machine-clients", headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())}, json=reg_body)
+    assert r_dup.status_code == 409 and r_dup.json()["error_code"] == "MACHINE_CLIENT_EXISTS"
+    r_rot = client.post(
+        "/fdi-core/v1/admin/machine-clients",
+        headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
+        json={**reg_body, "replace_existing_key": True},
+    )
+    assert r_rot.status_code == 200 and r_rot.json()["created"] is False
+    audit_types = [e.entity_type for e in container.analyst.list_audit_entries(tid)]
+    assert "MACHINE_CLIENT_REGISTERED" in audit_types and "MACHINE_CLIENT_KEY_ROTATED" in audit_types
+
+    # 5. Keycloak-issued service-account tokens are verified statelessly via realm JWKS
+    kc_priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    kc_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(kc_priv.public_key()))
+    kc_jwk.update({"kid": "kc-s4bank-1", "use": "sig", "alg": "RS256"})
+    resolver = KeycloakJwksActorResolver(
+        tenant_repo=container.tenants,
+        keycloak_base_url="http://keycloak:8080",
+        http_client=httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"keys": [kc_jwk]}))),
+        min_refresh_interval_s=0.0,
+    )
+    test_actor_lookup = container.actor_resolver
+    container.actor_resolver = lambda req: resolver(req) if req.headers.get("authorization") else test_actor_lookup(req)
+
+    def _kc_token(**overrides: Any) -> str:
+        now = int(time.time())
+        claims: dict[str, Any] = {
+            "iss": "http://keycloak:8080/realms/s4bank",
+            "aud": ["fdi-core", "account"],
+            "azp": "pega-los-nl",
+            "sub": str(uuid.uuid4()),
+            "preferred_username": "service-account-pega-los-nl",
             "iat": now,
-            "jti": jti,
-        },
-        priv_key,
-        algorithm="RS256",
-    )
-    r_tok = client.post(
-        "/fdi-core/v1/auth/machine/token",
-        headers={"Host": "s4bank.api.localhost"},
-        json={"client_assertion": assertion},
-    )
-    assert r_tok.status_code == 200
-    token = r_tok.json()["access_token"]
-    assert token.startswith("fdi_m2m_")
+            "exp": now + 300,
+            "acr": "1",
+            "realm_access": {"roles": ["INTEGRATION_CLIENT", "default-roles-s4bank", "offline_access"]},
+            "tenant_slug": "s4bank",
+            "allowed_portfolios": ["CORP-NL"],
+        }
+        claims.update(overrides)
+        return jwt.encode(claims, kc_priv, algorithm="RS256", headers={"kid": "kc-s4bank-1"})
 
-    # Replaying identical jti MUST be blocked (401 ASSERTION_REPLAY_DETECTED)
-    r_replay = client.post(
-        "/fdi-core/v1/auth/machine/token",
-        headers={"Host": "s4bank.api.localhost"},
-        json={"client_assertion": assertion},
-    )
-    assert r_replay.status_code == 401 and r_replay.json()["error_code"] == "ASSERTION_REPLAY_DETECTED"
-
-    # Machine client CAN read cases & snapshots, CANNOT freeze snapshot (403)
-    h_m2m = {"Host": "s4bank.api.localhost", "Authorization": f"Bearer {token}"}
+    h_m2m = {"Host": "s4bank.api.localhost", "Authorization": f"Bearer {_kc_token()}"}
     assert client.get("/fdi-core/v1/cases", headers=h_m2m).status_code == 200
     assert client.get("/fdi-core/v1/snapshots", headers=h_m2m).status_code == 200
+    # Bank system can never freeze, approve, or register clients
     assert client.post(
         f"/fdi-core/v1/cases/{case_id}/snapshots/freeze",
-        headers={**h_m2m, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"1"'},
+        headers={**h_m2m, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"2"'},
         json={"signoff_note": "Machine client must not freeze"},
     ).status_code == 403
+    assert client.post(
+        "/fdi-core/v1/admin/machine-clients",
+        headers={**h_m2m, "Idempotency-Key": str(uuid.uuid4())},
+        json={**reg_body, "client_id": "rogue-client"},
+    ).status_code == 403
+
+    # 6. Negative token rules: role mixing, non-service-account, no portfolios, expired
+    def _get(tok: str) -> httpx.Response:
+        return client.get("/fdi-core/v1/cases", headers={"Host": "s4bank.api.localhost", "Authorization": f"Bearer {tok}"})
+
+    r_mixed = _get(_kc_token(realm_access={"roles": ["INTEGRATION_CLIENT", "FINANCIAL_SPECIALIST"]}))
+    assert r_mixed.status_code == 403 and r_mixed.json()["error_code"] == "MACHINE_ROLE_NOT_EXCLUSIVE"
+    r_human = _get(_kc_token(preferred_username="jan.devries"))
+    assert r_human.status_code == 401 and r_human.json()["error_code"] == "MACHINE_TOKEN_NOT_SERVICE_ACCOUNT"
+    r_noport = _get(_kc_token(allowed_portfolios=[]))
+    assert r_noport.status_code == 403 and r_noport.json()["error_code"] == "MACHINE_CLIENT_NO_PORTFOLIOS"
+    r_exp = _get(_kc_token(exp=int(time.time()) - 120))
+    assert r_exp.status_code == 401 and r_exp.json()["error_code"] == "TOKEN_EXPIRED"
+    assert actors["admin"].sub == "admin-1"
+
+
+def test_keycloak_admin_adapter_provisions_private_key_jwt_client_and_role() -> None:
+    """Live Keycloak Admin REST payloads: client-jwt auth, FDI claim mappers, INTEGRATION_CLIENT role, no silent overwrite."""
+    calls: list[tuple[str, str, Any]] = []
+    state: dict[str, Any] = {"clients": []}
+
+    def _kc(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content) if req.content and req.headers.get("content-type", "").startswith("application/json") else None
+        calls.append((req.method, req.url.path, body))
+        p = req.url.path
+        if p.endswith("/protocol/openid-connect/token"):
+            return httpx.Response(200, json={"access_token": "adm"})
+        if p == "/admin/realms/s4bank/clients" and req.method == "GET":
+            return httpx.Response(200, json=state["clients"])
+        if p == "/admin/realms/s4bank/clients" and req.method == "POST":
+            state["clients"] = [{"id": "c-uuid-1", "clientId": body["clientId"], "attributes": body["attributes"]}]
+            return httpx.Response(201, headers={"Location": "http://keycloak:8080/admin/realms/s4bank/clients/c-uuid-1"})
+        if p == "/admin/realms/s4bank/clients/c-uuid-1" and req.method == "PUT":
+            return httpx.Response(204)
+        if p.endswith("/service-account-user"):
+            return httpx.Response(200, json={"id": "sa-user-1"})
+        if p == "/admin/realms/s4bank/roles/INTEGRATION_CLIENT":
+            return httpx.Response(200, json={"id": "role-ic", "name": "INTEGRATION_CLIENT"})
+        if p == "/admin/realms/s4bank/users/sa-user-1/role-mappings/realm":
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    kc = KeycloakAdminRealmAdapter(
+        base_url="http://keycloak:8080",
+        admin_user="kcadmin",
+        admin_password="x",
+        http_client=httpx.Client(transport=httpx.MockTransport(_kc)),
+    )
+    spec = IntegrationClientSpec(
+        realm="s4bank",
+        tenant_slug="s4bank",
+        client_id="pega-los-nl",
+        signing_alg="RS256",
+        allowed_portfolios=("CORP-NL",),
+        scopes=("cases:read",),
+        public_key_spki_b64="MIIBIjANBgkq",
+    )
+    res = kc.upsert_integration_client(spec)
+    assert res.created is True and res.token_endpoint == "http://keycloak:8080/realms/s4bank/protocol/openid-connect/token"
+
+    created = next(b for (m, p, b) in calls if m == "POST" and p == "/admin/realms/s4bank/clients")
+    assert created["clientAuthenticatorType"] == "client-jwt"
+    assert created["serviceAccountsEnabled"] is True and created["standardFlowEnabled"] is False and created["directAccessGrantsEnabled"] is False
+    assert created["attributes"]["jwt.credential.public.key"] == "MIIBIjANBgkq"
+    assert created["attributes"]["use.jwks.url"] == "false"
+    assert created["attributes"]["token.endpoint.auth.signing.alg"] == "RS256"
+    assert created["attributes"]["access.token.lifespan"] == "300"
+    mappers = {m["name"]: m for m in created["protocolMappers"]}
+    assert mappers["fdi-audience"]["config"]["included.client.audience"] == "fdi-core"
+    assert mappers["fdi-tenant_slug"]["config"]["claim.value"] == "s4bank"
+    assert json.loads(mappers["fdi-allowed_portfolios"]["config"]["claim.value"]) == ["CORP-NL"]
+    role_map = next(b for (m, p, b) in calls if p.endswith("/role-mappings/realm"))
+    assert role_map == [{"id": "role-ic", "name": "INTEGRATION_CLIENT"}]
+
+    # No silent overwrite; explicit rotation issues PUT on the existing client UUID
+    with pytest.raises(FdiProblemError) as dup:
+        kc.upsert_integration_client(spec)
+    assert dup.value.error_code == "MACHINE_CLIENT_EXISTS" and dup.value.status == 409
+    rotated = kc.upsert_integration_client(
+        IntegrationClientSpec(**{**spec.__dict__, "public_key_spki_b64": None, "jwks_url": "https://keys.bank.example/jwks.json"}),
+        replace_existing=True,
+    )
+    assert rotated.created is False
+    put_body = next(b for (m, p, b) in calls if m == "PUT")
+    assert put_body["id"] == "c-uuid-1" and put_body["attributes"]["use.jwks.url"] == "true"
+    assert "jwt.credential.public.key" not in put_body["attributes"]
+
+    # Refuses to modify a non-integration client (e.g. the fdi-core portal client)
+    state["clients"] = [{"id": "c-uuid-9", "clientId": "pega-los-nl", "attributes": {}}]
+    with pytest.raises(FdiProblemError) as reserved:
+        kc.upsert_integration_client(spec, replace_existing=True)
+    assert reserved.value.error_code == "CLIENT_ID_RESERVED"
 
 
 def test_ssrf_webhook_blocks_dual_secret_rotation_and_dlq_redeliver() -> None:
@@ -663,7 +875,7 @@ def test_postgres_analyst_trust_repository_rls_and_crud(monkeypatch: pytest.Monk
     from src.fdi_core.adapters.postgres_analyst_repo import (
         PostgresAnalystTrustRepository,
     )
-    from src.fdi_core.ports.analyst_ports import MachineClientRecord, RowMappingRecord
+    from src.fdi_core.ports.analyst_ports import RowMappingRecord
 
     tid = str(uuid.uuid4())
     cid = str(uuid.uuid4())
@@ -798,7 +1010,4 @@ def test_postgres_analyst_trust_repository_rls_and_crud(monkeypatch: pytest.Monk
     queue_one.append({**ob_row, "delivery_status": "DELIVERED", "attempts": 1})
     assert repo.update_outbox_delivery(tid, uid, delivery_status="DELIVERED", attempts=1).delivery_status == "DELIVERED"
 
-    mc = MachineClientRecord("c1", tid, "s4bank", "pem", frozenset({"CORP-NL"}))
-    repo.save_machine_client(mc)
-    assert repo.get_machine_client(tid, "c1") == mc
     assert all(x == tid for x in rls_calls) and len(rls_calls) >= 20
