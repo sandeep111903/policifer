@@ -1,10 +1,20 @@
-"""Idempotent Temporal Activities for Financial Document Ingestion (Hexagonal Ports only)."""
+"""Idempotent, Durable, Non-Blocking Temporal Activities for Financial Document Ingestion.
+
+Sprint 3.5 Hardening guarantees:
+  - P0-2: ZERO in-process worker memory state (`self._parsed_ast` / `self._mapped_periods` removed).
+    All intermediate AST tables, rows, pending chunks, and extracted periods persist durably via
+    `CaseRuntimeRepositoryPort` (`pages`, `fin_tables`, `fin_table_rows`, `mapping_runs`,
+    `case_chunks`, `financial_periods`, `financial_states`) so worker restarts never break runs.
+  - P0-3: All activities are synchronous `def` executed by Temporal's `ThreadPoolExecutor`
+    activity executor, ensuring sync `httpx`/`psycopg` I/O never blocks the asyncio event loop.
+"""
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import time
-import uuid
 from collections.abc import Callable
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import UTC, datetime
@@ -20,7 +30,6 @@ from src.fdi_core.ports.ai_ports import (
     EmbeddingProviderPort,
     EndpointRole,
     LLMProviderPort,
-    ParsedDocumentAST,
     VLMProviderPort,
 )
 from src.fdi_core.ports.case_ports import (
@@ -79,7 +88,7 @@ def _safe_heartbeat(payload: dict[str, Any]) -> None:
 
 
 class IngestionActivities:
-    """Stateless-friendly activity bundle wired via Hexagonal Ports (no direct vendor SDKs)."""
+    """100% stateless, crash-recoverable activity bundle wired strictly via Hexagonal Ports."""
 
     def __init__(
         self,
@@ -105,9 +114,6 @@ class IngestionActivities:
         self.cold_start = cold_start
         self.endpoint_resolver = endpoint_resolver
         self.bucket_resolver = bucket_resolver
-        # Ephemeral per-job parse/map cache keyed by job_id (for clean multi-step handoff inside worker)
-        self._parsed_ast: dict[str, ParsedDocumentAST] = {}
-        self._mapped_periods: dict[str, dict[str, dict[str, Any]]] = {}
         self._validator = LockedAccountingValidator()
 
     def _probe_for_role(self, role: EndpointRole) -> Callable[[AiEndpointConfig], float]:
@@ -120,7 +126,7 @@ class IngestionActivities:
         return lambda cfg: self.embedder.probe_health(cfg)
 
     @activity.defn(name="preflight_warmup_activity")
-    async def preflight_warmup_activity(self, inp: IngestionWorkflowInput) -> PreflightResult:
+    def preflight_warmup_activity(self, inp: IngestionWorkflowInput) -> PreflightResult:
         required_roles: tuple[EndpointRole, ...] = ("PARSER", "LLM", "EMBEDDING")
         warming: list[str] = []
         for role in required_roles:
@@ -150,7 +156,7 @@ class IngestionActivities:
         return PreflightResult(ready=True, warming_roles=[])
 
     @activity.defn(name="mark_job_failed_activity")
-    async def mark_job_failed_activity(
+    def mark_job_failed_activity(
         self, inp: IngestionWorkflowInput, error_code: str, error_summary: str
     ) -> None:
         self.case_repo.update_job(
@@ -166,7 +172,7 @@ class IngestionActivities:
         self.case_repo.update_document_status(inp.tenant_id, inp.document_id, upload_status="FAILED")
 
     @activity.defn(name="parse_document_activity")
-    async def parse_document_activity(self, inp: IngestionWorkflowInput) -> ParseResult:
+    def parse_document_activity(self, inp: IngestionWorkflowInput) -> ParseResult:
         t0 = time.perf_counter()
         self.case_repo.update_job(inp.tenant_id, inp.job_id, status="PARSING", current_step="parsing_pdf", progress_pct=20)
         doc = self.case_repo.get_document(inp.tenant_id, inp.case_id, inp.document_id)
@@ -186,7 +192,8 @@ class IngestionActivities:
             page_chunk_size=25,
             correlation_id=inp.correlation_id,
         )
-        self._parsed_ast[inp.job_id] = ast
+        # Durable persistence into pages, fin_tables, fin_table_rows, and PENDING case_chunks (zero RAM handoff!)
+        self.case_repo.save_parsed_ast(inp.tenant_id, inp.case_id, inp.document_id, ast)
         self.case_repo.update_document_status(
             inp.tenant_id,
             inp.document_id,
@@ -219,23 +226,26 @@ class IngestionActivities:
         )
 
     @activity.defn(name="map_and_extract_activity")
-    async def map_and_extract_activity(self, inp: IngestionWorkflowInput) -> MappingResult:
+    def map_and_extract_activity(self, inp: IngestionWorkflowInput) -> MappingResult:
         t0 = time.perf_counter()
         self.case_repo.update_job(inp.tenant_id, inp.job_id, status="MAPPING", current_step="mapping_canonical_fields", progress_pct=50)
-        ast = self._parsed_ast.get(inp.job_id)
-        if ast is None:
-            raise ValueError("Parsed AST missing; parse_document_activity must precede mapping.")
+        tables = self.case_repo.get_parsed_tables(inp.tenant_id, inp.document_id)
+        if not tables:
+            raise ValueError("Durable parsed tables missing; parse_document_activity must precede mapping.")
+        doc = self.case_repo.get_document(inp.tenant_id, inp.case_id, inp.document_id)
+        scenario = (doc.scenario if doc and doc.scenario else "ACTUAL")
 
         # Prepare row descriptors (IDs + labels only — LLM maps row_ref -> field_id, NEVER generates numbers!)
         row_index: dict[str, tuple[Any, Any]] = {}
         prompt_rows: list[dict[str, str]] = []
-        for tbl in ast.tables:
+        for tbl in tables:
             for row in tbl.rows:
                 row_index[row.row_ref] = (tbl, row)
                 prompt_rows.append({"row_ref": row.row_ref, "label": row.label_orig, "statement": tbl.statement_type})
 
         cfg = self.endpoint_resolver(inp.tenant_id, "LLM")
         _safe_heartbeat({"stage": "MAPPING", "rows": len(prompt_rows)})
+        input_hash = hashlib.sha256(json.dumps(prompt_rows, sort_keys=True).encode("utf-8")).hexdigest()
         llm_res = self.llm.invoke_structured(
             cfg,
             task="canonical_row_mapping",
@@ -243,6 +253,14 @@ class IngestionActivities:
             user_payload={"rows": prompt_rows},
             json_schema=ROW_MAPPING_SCHEMA,
             correlation_id=inp.correlation_id,
+        )
+        self.case_repo.record_mapping_run(
+            inp.tenant_id,
+            inp.document_id,
+            prompt_sha256=llm_res.prompt_sha256,
+            model_id=llm_res.model_id,
+            input_hash=input_hash,
+            validated_output=llm_res.parsed_json,
         )
 
         # Assemble exact numeric values STRICTLY from parsed table cells (never from LLM!)
@@ -259,6 +277,7 @@ class IngestionActivities:
                 p_entry = periods_map.setdefault(
                     period_label,
                     {
+                        "scenario": scenario,
                         "currency": tbl.currency,
                         "scale": tbl.scale,
                         "extracted_fields": {},
@@ -275,7 +294,10 @@ class IngestionActivities:
                         "y1": row.bbox.y1,
                     }
 
-        self._mapped_periods[inp.job_id] = periods_map
+        # Durable handoff into financial_periods + financial_states (EXTRACTED)
+        self.case_repo.save_extracted_periods(
+            inp.tenant_id, inp.case_id, inp.document_id, periods_map, scenario=scenario
+        )
         sorted_periods = sorted(periods_map.keys())
         dur = int((time.perf_counter() - t0) * 1000)
         self.case_repo.update_job(
@@ -299,31 +321,28 @@ class IngestionActivities:
         )
 
     @activity.defn(name="embed_case_chunks_activity")
-    async def embed_case_chunks_activity(self, inp: IngestionWorkflowInput) -> EmbedResult:
+    def embed_case_chunks_activity(self, inp: IngestionWorkflowInput) -> EmbedResult:
         t0 = time.perf_counter()
-        ast = self._parsed_ast.get(inp.job_id)
-        if ast is None:
-            raise ValueError("Parsed AST missing for embedding.")
-
-        texts = [p.text for p in ast.pages if p.text.strip()]
-        if not texts:
+        pending_chunks = self.case_repo.get_pending_case_chunks(inp.tenant_id, inp.document_id)
+        if not pending_chunks:
             return EmbedResult(chunks_embedded=0, dimensions=1024)
 
+        texts = [ch.body for ch in pending_chunks]
         cfg = self.endpoint_resolver(inp.tenant_id, "EMBEDDING")
         _safe_heartbeat({"stage": "EMBEDDING", "chunks": len(texts)})
         emb = self.embedder.embed_texts(cfg, texts=texts, correlation_id=inp.correlation_id)
 
         records: list[CaseChunkRecord] = []
-        for idx, (page, vec) in enumerate(zip([p for p in ast.pages if p.text.strip()], emb.vectors, strict=False)):
+        for ch, vec in zip(pending_chunks, emb.vectors, strict=False):
             records.append(
                 CaseChunkRecord(
-                    chunk_id=str(uuid.uuid4()),
+                    chunk_id=ch.chunk_id,
                     tenant_id=inp.tenant_id,
                     case_id=inp.case_id,
                     document_id=inp.document_id,
-                    page_no=page.page_no,
-                    chunk_index=idx,
-                    body=page.text,
+                    page_no=ch.page_no,
+                    chunk_index=ch.chunk_index,
+                    body=ch.body,
                     embedding=vec,
                 )
             )
@@ -346,12 +365,12 @@ class IngestionActivities:
         return EmbedResult(chunks_embedded=len(records), dimensions=emb.dimensions)
 
     @activity.defn(name="validate_and_calculate_activity")
-    async def validate_and_calculate_activity(
+    def validate_and_calculate_activity(
         self, inp: IngestionWorkflowInput, sorted_periods: list[str]
     ) -> ValidateCalcResult:
         t0 = time.perf_counter()
         self.case_repo.update_job(inp.tenant_id, inp.job_id, status="VALIDATING", current_step="dmn_and_checks", progress_pct=85)
-        periods_map = self._mapped_periods.get(inp.job_id, {})
+        periods_map = self.case_repo.get_extracted_periods(inp.tenant_id, inp.case_id)
 
         states: list[PeriodFinancialState] = []
         all_tier1: list[str] = []
@@ -392,11 +411,11 @@ class IngestionActivities:
             states.append(
                 PeriodFinancialState(
                     period_label=period_label,
-                    scenario="ACTUAL",
-                    currency=p_data["currency"],
-                    scale=p_data["scale"],
+                    scenario=str(p_data.get("scenario") or "ACTUAL"),
+                    currency=str(p_data.get("currency") or "EUR"),
+                    scale=str(p_data.get("scale") or "1"),
                     extracted_fields=extracted,
-                    field_bboxes=p_data["field_bboxes"],
+                    field_bboxes=dict(p_data.get("field_bboxes") or {}),
                     derived_fields=dmn_res.derived,
                     ratios=dmn_res.ratios,
                     validation_report=chk_report.to_dict(),
@@ -428,7 +447,7 @@ class IngestionActivities:
         )
 
     @activity.defn(name="generate_narrative_activity")
-    async def generate_narrative_activity(
+    def generate_narrative_activity(
         self,
         inp: IngestionWorkflowInput,
         integrity_status: str,

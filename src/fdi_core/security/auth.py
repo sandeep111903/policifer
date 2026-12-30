@@ -72,12 +72,20 @@ def validate_jwt_claims(
             detail="Authorized party claim is missing.",
         )
     now = int(time.time())
-    if int(claims.get("exp", 0)) <= now:
+    leeway = 30
+    if int(claims.get("exp", 0)) <= (now - leeway):
         raise FdiProblemError(
             status=401,
             error_code="TOKEN_EXPIRED",
             title="Unauthorized",
             detail="Authentication token has expired.",
+        )
+    if claims.get("nbf") is not None and int(claims["nbf"]) > (now + leeway):
+        raise FdiProblemError(
+            status=401,
+            error_code="TOKEN_NOT_YET_VALID",
+            title="Unauthorized",
+            detail="Authentication token is not valid yet (nbf).",
         )
     token_slug = claims.get("tenant_slug")
     if expected_tenant_slug is not None and token_slug != expected_tenant_slug:

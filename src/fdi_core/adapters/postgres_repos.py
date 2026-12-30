@@ -39,6 +39,12 @@ from src.fdi_core.adapters.kie_dmn_adapter import (
 )
 from src.fdi_core.adapters.presigned_storage import build_quarantine_object_key
 from src.fdi_core.errors import FdiProblemError
+from src.fdi_core.ports.ai_ports import (
+    CellBBox,
+    ParsedDocumentAST,
+    ParsedTable,
+    ParsedTableRow,
+)
 from src.fdi_core.ports.case_ports import (
     CaseChunkRecord,
     CaseRecord,
@@ -53,6 +59,7 @@ from src.fdi_core.ports.case_ports import (
 from src.fdi_core.ports.dmn_port import DecisionAndFormulaPort, DmnModelRecord
 from src.fdi_core.ports.interfaces import StoragePort, TenantContext
 from src.fdi_core.ports.memory_adapters import InMemoryIdempotencyStore
+from src.fdi_core.validation.canonical_seed import PLATFORM_CANONICAL_FIELDS
 
 ALLOWED_DB_RATIO_STATUSES: frozenset[str] = frozenset({
     "OK",
@@ -67,63 +74,6 @@ ALLOWED_DB_RATIO_STATUSES: frozenset[str] = frozenset({
     "EXEMPT",
     "NOT_APPLICABLE",
 })
-
-# Core IFRS canonical fields seeded into fdi_core.canonical_fields when fdi_platform.seed_canonical_fields is empty
-DEFAULT_CANONICAL_FIELDS: tuple[tuple[str, str, str, str], ...] = (
-    ("revenue", "EXTRACTED", "INCOME_STATEMENT", "Revenue"),
-    ("costOfGoodsSold", "EXTRACTED", "INCOME_STATEMENT", "Cost of Goods Sold"),
-    ("grossProfit", "EXTRACTED", "INCOME_STATEMENT", "Gross Profit"),
-    ("operatingExpenses", "EXTRACTED", "INCOME_STATEMENT", "Operating Expenses"),
-    ("depreciationAndAmortization", "EXTRACTED", "INCOME_STATEMENT", "Depreciation & Amortization"),
-    ("ebitda", "EXTRACTED", "INCOME_STATEMENT", "EBITDA"),
-    ("ebit", "EXTRACTED", "INCOME_STATEMENT", "Operating Profit (EBIT)"),
-    ("interestExpense", "EXTRACTED", "INCOME_STATEMENT", "Interest Expense"),
-    ("interestIncome", "EXTRACTED", "INCOME_STATEMENT", "Interest Income"),
-    ("profitBeforeTax", "EXTRACTED", "INCOME_STATEMENT", "Profit Before Tax"),
-    ("taxExpense", "EXTRACTED", "INCOME_STATEMENT", "Income Tax Expense"),
-    ("netProfit", "EXTRACTED", "INCOME_STATEMENT", "Net Profit"),
-    ("cashAndEquivalents", "EXTRACTED", "BALANCE_SHEET", "Cash and Cash Equivalents"),
-    ("tradeReceivables", "EXTRACTED", "BALANCE_SHEET", "Trade Receivables"),
-    ("inventory", "EXTRACTED", "BALANCE_SHEET", "Inventories"),
-    ("otherCurrentAssets", "EXTRACTED", "BALANCE_SHEET", "Other Current Assets"),
-    ("currentAssets", "EXTRACTED", "BALANCE_SHEET", "Total Current Assets"),
-    ("tangibleFixedAssets", "EXTRACTED", "BALANCE_SHEET", "Property, Plant & Equipment"),
-    ("intangibleAssets", "EXTRACTED", "BALANCE_SHEET", "Intangible Assets"),
-    ("financialFixedAssets", "EXTRACTED", "BALANCE_SHEET", "Financial Fixed Assets"),
-    ("nonCurrentAssets", "EXTRACTED", "BALANCE_SHEET", "Total Non-Current Assets"),
-    ("totalAssets", "EXTRACTED", "BALANCE_SHEET", "Total Assets"),
-    ("tradePayables", "EXTRACTED", "BALANCE_SHEET", "Trade Payables"),
-    ("shortTermDebt", "EXTRACTED", "BALANCE_SHEET", "Short-Term Debt"),
-    ("currentPortionLongTermDebt", "EXTRACTED", "BALANCE_SHEET", "Current Portion of Long-Term Debt"),
-    ("otherCurrentLiabilities", "EXTRACTED", "BALANCE_SHEET", "Other Current Liabilities"),
-    ("currentLiabilities", "EXTRACTED", "BALANCE_SHEET", "Total Current Liabilities"),
-    ("longTermDebt", "EXTRACTED", "BALANCE_SHEET", "Long-Term Debt"),
-    ("subordinatedDebt", "EXTRACTED", "BALANCE_SHEET", "Subordinated Debt"),
-    ("provisions", "EXTRACTED", "BALANCE_SHEET", "Provisions"),
-    ("deferredTaxLiabilities", "EXTRACTED", "BALANCE_SHEET", "Deferred Tax Liabilities"),
-    ("nonCurrentLiabilities", "EXTRACTED", "BALANCE_SHEET", "Total Non-Current Liabilities"),
-    ("shareCapital", "EXTRACTED", "BALANCE_SHEET", "Share Capital"),
-    ("retainedEarnings", "EXTRACTED", "BALANCE_SHEET", "Retained Earnings & Reserves"),
-    ("revaluationReserve", "EXTRACTED", "BALANCE_SHEET", "Revaluation Reserve"),
-    ("equity", "EXTRACTED", "BALANCE_SHEET", "Total Equity"),
-    ("totalEquityAndLiabilities", "EXTRACTED", "BALANCE_SHEET", "Total Equity and Liabilities"),
-    ("operatingCashFlow", "EXTRACTED", "CASH_FLOW", "Operating Cash Flow"),
-    ("investingCashFlow", "EXTRACTED", "CASH_FLOW", "Investing Cash Flow"),
-    ("financingCashFlow", "EXTRACTED", "CASH_FLOW", "Financing Cash Flow"),
-    ("capex", "EXTRACTED", "CASH_FLOW", "Capital Expenditure"),
-    ("dividendsPaid", "EXTRACTED", "CASH_FLOW", "Dividends Paid"),
-    ("totalDebt", "DERIVED", "BALANCE_SHEET", "Total Interest-Bearing Debt"),
-    ("netDebt", "DERIVED", "BALANCE_SHEET", "Net Debt"),
-    ("tangibleNetWorth", "DERIVED", "BALANCE_SHEET", "Tangible Net Worth"),
-    ("workingCapital", "DERIVED", "BALANCE_SHEET", "Net Working Capital"),
-    ("netWorkingCapital", "DERIVED", "BALANCE_SHEET", "Operating Net Working Capital"),
-    ("freeCashFlow", "DERIVED", "CASH_FLOW", "Free Cash Flow"),
-    ("debtService", "DERIVED", "CASH_FLOW", "Annual Debt Service"),
-    ("netInterestExpense", "DERIVED", "INCOME_STATEMENT", "Net Interest Expense"),
-    ("ebitdaComputed", "DERIVED", "INCOME_STATEMENT", "Computed EBITDA"),
-    ("grossProfitComputed", "DERIVED", "INCOME_STATEMENT", "Computed Gross Profit"),
-    ("totalLiabilitiesComputed", "DERIVED", "BALANCE_SHEET", "Computed Total Liabilities"),
-)
 
 
 def map_dmn_ratio_status_to_db(dmn_status: str | None) -> str:
@@ -165,10 +115,11 @@ def _to_dec_or_none(val: Any) -> Decimal | None:
         return None
 
 
-def _fmt_dec_str(val: Decimal | None) -> str | None:
+def _fmt_dec_str(val: Decimal | float | None) -> str | None:
     if val is None:
         return None
-    norm = val.normalize()
+    dec = val if isinstance(val, Decimal) else Decimal(str(val))
+    norm = dec.normalize()
     s = format(norm, "f")
     return "0" if s == "-0" else s
 
@@ -228,6 +179,11 @@ class PostgresTenantRepository:
         self.storage_port = storage_port
         self.dmn_engine = dmn_engine or LocalReferenceDmnAdapter(baseline_xml_path)
         self._baseline_xml_path = baseline_xml_path or DEFAULT_BASELINE_DMN_PATH
+
+    def list_active_tenants(self) -> list[TenantContext]:
+        with plain_tx(self.onboarding_dsn) as cur:
+            cur.execute("SELECT * FROM fdi_core.tenants WHERE status = 'ACTIVE' ORDER BY created_at ASC")
+            return [_row_to_tenant_ctx(r) for r in cur.fetchall()]
 
     def resolve_by_slug(self, slug: str) -> TenantContext | None:
         with plain_tx(self.app_dsn) as cur:
@@ -502,23 +458,31 @@ class PostgresTenantRepository:
             seeded_cnt = int(cnt_row["cnt"]) if cnt_row else 0
 
             if seeded_cnt == 0:
-                for fid, fcls, stmt, dname in DEFAULT_CANONICAL_FIELDS:
+                for fld in PLATFORM_CANONICAL_FIELDS:
                     cur.execute(
                         """
                         INSERT INTO fdi_core.canonical_fields (
                             tenant_id, field_id, field_class, statement_type,
-                            display_name, unit, version, status, created_by_actor_id
-                        ) VALUES (%s, %s, %s, %s, %s, %s, 1, 'ACTIVE', 'platform:seed')
+                            display_name, unit, synonyms, version, status, created_by_actor_id
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'ACTIVE', 'platform:seed')
                         ON CONFLICT (tenant_id, field_id, version) DO NOTHING
                         """,
-                        (tenant_id, fid, fcls, stmt, dname, str(data.get("default_currency", "EUR"))),
+                        (
+                            tenant_id,
+                            fld.field_id,
+                            fld.field_class,
+                            fld.statement_type,
+                            fld.display_name,
+                            fld.unit,
+                            Jsonb({"synonyms": list(fld.default_synonyms)}),
+                        ),
                     )
                 cur.execute(
                     "SELECT count(*)::int AS cnt FROM fdi_core.canonical_fields WHERE tenant_id = %s AND status = 'ACTIVE'",
                     (tenant_id,),
                 )
                 cnt_row = cur.fetchone()
-                seeded_cnt = int(cnt_row["cnt"]) if cnt_row else len(DEFAULT_CANONICAL_FIELDS)
+                seeded_cnt = int(cnt_row["cnt"]) if cnt_row else len(PLATFORM_CANONICAL_FIELDS)
 
             # Seed tenant's active v1 NEUTRAL_HEALTH DMN model from fdi_platform.default_dmn_templates
             cur.execute(
@@ -1019,7 +983,7 @@ class PostgresCaseRuntimeRepository:
             portfolio_id=str(r["portfolio_id"]),
             external_ref=r.get("external_ref"),
             registration_number=r.get("registration_number"),
-            company_registration_date=reg_dt.isoformat() if hasattr(reg_dt, "isoformat") else reg_dt,
+            company_registration_date=reg_dt.isoformat() if (reg_dt is not None and hasattr(reg_dt, "isoformat")) else reg_dt,
             nace_code=r.get("nace_code"),
         )
 
@@ -1072,7 +1036,7 @@ class PostgresCaseRuntimeRepository:
             status=str(r["status"]),  # type: ignore[arg-type]
             current_step=str(r["current_step"]),
             progress_pct=int(r["progress_pct"]),
-            heartbeat_at=hb.isoformat() if hasattr(hb, "isoformat") else hb,
+            heartbeat_at=hb.isoformat() if (hb is not None and hasattr(hb, "isoformat")) else hb,
             error_code=r.get("error_code"),
             error_summary=r.get("error_summary"),
             created_by_actor_id=r.get("created_by_actor_id"),
@@ -1576,12 +1540,277 @@ class PostgresCaseRuntimeRepository:
         assert seeded is not None
         return str(seeded["id"])
 
-    def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None:
+    def save_parsed_ast(
+        self,
+        tenant_id: str,
+        case_id: str,
+        document_id: str,
+        ast: ParsedDocumentAST,
+    ) -> None:
+        """Persist parsed pages, fin_tables, fin_table_rows, and PENDING case_chunks durably in Postgres (P0-2)."""
         cid = str(uuid.UUID(str(case_id)))
+        did = str(uuid.UUID(str(document_id)))
+        valid_page_types = {
+            "BALANCE_SHEET",
+            "INCOME_STATEMENT",
+            "CASH_FLOW",
+            "NOTES",
+            "AUDITOR_REPORT",
+            "DIRECTORS_REPORT",
+            "NARRATIVE",
+            "OTHER",
+        }
+        valid_stmt_types = {"BALANCE_SHEET", "INCOME_STATEMENT", "CASH_FLOW", "NOTES_TABLE", "OTHER"}
         with tenant_tx(self.app_dsn, tenant_id) as cur:
-            dmn_id = self._ensure_active_neutral_dmn_id(cur, tenant_id)
-            for p in periods:
-                p_start, p_end, p_days = derive_period_dates(p.period_label)
+            for page in ast.pages:
+                pt = page.page_type if page.page_type in valid_page_types else "OTHER"
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.pages (
+                        tenant_id, document_id, page_no, page_type, classifier_method, confidence
+                    ) VALUES (%s, %s, %s, %s, 'HEURISTIC', 1.0)
+                    ON CONFLICT (tenant_id, document_id, page_no)
+                    DO UPDATE SET page_type = EXCLUDED.page_type
+                    """,
+                    (tenant_id, did, page.page_no, pt),
+                )
+
+            chunk_idx = 0
+            for page in ast.pages:
+                if not page.text.strip():
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.case_chunks (
+                        tenant_id, case_id, document_id, section_type,
+                        chunk_index, page_start, page_end, body,
+                        embedding_model_version, embedding_status
+                    ) VALUES (%s, %s, %s, 'PAGE_TEXT', %s, %s, %s, %s, 'BAAI/bge-m3', 'PENDING')
+                    ON CONFLICT (tenant_id, document_id, chunk_index)
+                    DO UPDATE SET
+                        body = EXCLUDED.body,
+                        page_start = EXCLUDED.page_start,
+                        page_end = EXCLUDED.page_end,
+                        embedding_status = 'PENDING'
+                    """,
+                    (tenant_id, cid, did, chunk_idx, page.page_no, page.page_no, page.text),
+                )
+                chunk_idx += 1
+
+            for tbl in ast.tables:
+                st = tbl.statement_type if tbl.statement_type in valid_stmt_types else "OTHER"
+                scale_num = _to_dec_or_none(tbl.scale)
+                if scale_num is None or scale_num <= 0:
+                    scale_num = Decimal(1)
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.fin_tables (
+                        tenant_id, document_id, table_ref, statement_type,
+                        pages, scale, currency, periods, raw_json
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, document_id, table_ref)
+                    DO UPDATE SET
+                        statement_type = EXCLUDED.statement_type,
+                        pages = EXCLUDED.pages,
+                        scale = EXCLUDED.scale,
+                        currency = EXCLUDED.currency,
+                        periods = EXCLUDED.periods,
+                        raw_json = EXCLUDED.raw_json
+                    RETURNING id::text AS table_id
+                    """,
+                    (
+                        tenant_id,
+                        did,
+                        tbl.table_ref,
+                        st,
+                        list(tbl.pages) or [1],
+                        scale_num,
+                        tbl.currency[:3].upper(),
+                        list(tbl.periods),
+                        Jsonb({"scale_str": tbl.scale}),
+                    ),
+                )
+                trow = cur.fetchone()
+                assert trow is not None
+                table_id = str(trow["table_id"])
+                for row in tbl.rows:
+                    bbox_dict = (
+                        {
+                            "page_no": row.bbox.page_no,
+                            "x0": row.bbox.x0,
+                            "y0": row.bbox.y0,
+                            "x1": row.bbox.x1,
+                            "y1": row.bbox.y1,
+                        }
+                        if row.bbox is not None
+                        else None
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO fdi_core.fin_table_rows (
+                            tenant_id, table_id, row_ref, label_orig, label_norm,
+                            is_subtotal, values, bbox, injection_flags
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (tenant_id, table_id, row_ref)
+                        DO UPDATE SET
+                            label_orig = EXCLUDED.label_orig,
+                            label_norm = EXCLUDED.label_norm,
+                            is_subtotal = EXCLUDED.is_subtotal,
+                            values = EXCLUDED.values,
+                            bbox = EXCLUDED.bbox,
+                            injection_flags = EXCLUDED.injection_flags
+                        """,
+                        (
+                            tenant_id,
+                            table_id,
+                            row.row_ref,
+                            row.label_orig,
+                            row.label_orig.strip().lower(),
+                            False,
+                            Jsonb(dict(row.period_values)),
+                            Jsonb(bbox_dict) if bbox_dict is not None else None,
+                            Jsonb([]),
+                        ),
+                    )
+
+    def get_parsed_tables(self, tenant_id: str, document_id: str) -> list[ParsedTable]:
+        did = str(uuid.UUID(str(document_id)))
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            cur.execute(
+                """
+                SELECT id::text AS table_id, table_ref, statement_type, pages, scale, currency, periods, raw_json
+                FROM fdi_core.fin_tables
+                WHERE tenant_id = %s AND document_id = %s
+                ORDER BY table_ref ASC
+                """,
+                (tenant_id, did),
+            )
+            t_rows = cur.fetchall()
+            out: list[ParsedTable] = []
+            for tr in t_rows:
+                cur.execute(
+                    """
+                    SELECT row_ref, label_orig, is_subtotal, values, bbox, injection_flags
+                    FROM fdi_core.fin_table_rows
+                    WHERE tenant_id = %s AND table_id = %s
+                    ORDER BY row_ref ASC
+                    """,
+                    (tenant_id, str(tr["table_id"])),
+                )
+                parsed_rows: list[ParsedTableRow] = []
+                for rr in cur.fetchall():
+                    bb = rr.get("bbox")
+                    cell_bb = (
+                        CellBBox(
+                            page_no=int(bb["page_no"]),
+                            x0=float(bb["x0"]),
+                            y0=float(bb["y0"]),
+                            x1=float(bb["x1"]),
+                            y1=float(bb["y1"]),
+                        )
+                        if isinstance(bb, dict)
+                        else None
+                    )
+                    parsed_rows.append(
+                        ParsedTableRow(
+                            row_ref=str(rr["row_ref"]),
+                            label_orig=str(rr["label_orig"]),
+                            period_values={str(k): str(v) for k, v in dict(rr.get("values") or {}).items()},
+                            bbox=cell_bb,
+                        )
+                    )
+                raw_meta = dict(tr.get("raw_json") or {})
+                scale_str = str(raw_meta.get("scale_str") or _fmt_dec_str(tr.get("scale")) or "1")
+                st_raw = str(tr["statement_type"])
+                out.append(
+                    ParsedTable(
+                        table_ref=str(tr["table_ref"]),
+                        statement_type=st_raw,  # type: ignore[arg-type]
+                        pages=tuple(int(x) for x in (tr.get("pages") or ())),
+                        currency=str(tr["currency"]).strip(),
+                        scale=scale_str,
+                        periods=tuple(str(x) for x in (tr.get("periods") or ())),
+                        rows=tuple(parsed_rows),
+                    )
+                )
+            return out
+
+    def get_pending_case_chunks(self, tenant_id: str, document_id: str) -> list[CaseChunkRecord]:
+        did = str(uuid.UUID(str(document_id)))
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            cur.execute(
+                """
+                SELECT id::text AS chunk_id, case_id::text AS case_id, document_id::text AS document_id,
+                       page_start AS page_no, chunk_index, body
+                FROM fdi_core.case_chunks
+                WHERE tenant_id = %s AND document_id = %s
+                ORDER BY chunk_index ASC
+                """,
+                (tenant_id, did),
+            )
+            return [
+                CaseChunkRecord(
+                    chunk_id=str(r["chunk_id"]),
+                    tenant_id=tenant_id,
+                    case_id=str(r["case_id"]),
+                    document_id=str(r["document_id"]),
+                    page_no=int(r["page_no"]),
+                    chunk_index=int(r["chunk_index"]),
+                    body=str(r["body"]),
+                    embedding=(),
+                )
+                for r in cur.fetchall()
+            ]
+
+    def record_mapping_run(
+        self,
+        tenant_id: str,
+        document_id: str,
+        *,
+        prompt_sha256: str,
+        model_id: str,
+        input_hash: str,
+        validated_output: dict[str, Any],
+    ) -> None:
+        did = str(uuid.UUID(str(document_id)))
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            cur.execute(
+                "SELECT id::text AS table_id FROM fdi_core.fin_tables WHERE tenant_id = %s AND document_id = %s ORDER BY table_ref ASC LIMIT 1",
+                (tenant_id, did),
+            )
+            trow = cur.fetchone()
+            if trow is None:
+                return
+            cur.execute(
+                """
+                INSERT INTO fdi_core.mapping_runs (
+                    tenant_id, table_id, input_hash, prompt_sha256, model_id, validated_output
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (tenant_id, str(trow["table_id"]), input_hash, prompt_sha256, model_id, Jsonb(validated_output)),
+            )
+
+    def save_extracted_periods(
+        self,
+        tenant_id: str,
+        case_id: str,
+        document_id: str,
+        periods_map: dict[str, dict[str, Any]],
+        *,
+        scenario: str = "ACTUAL",
+    ) -> None:
+        cid = str(uuid.UUID(str(case_id)))
+        did = str(uuid.UUID(str(document_id)))
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            for period_label, pdata in periods_map.items():
+                p_start, p_end, p_days = derive_period_dates(period_label)
+                extracted = dict(pdata.get("extracted_fields") or {})
+                if extracted.get("periodDays"):
+                    with contextlib.suppress(ValueError):
+                        p_days = max(1, int(Decimal(str(extracted["periodDays"]))))
+                currency = str(pdata.get("currency") or "EUR")[:3].upper()
+                scale = str(pdata.get("scale") or "1")
+                scen = str(pdata.get("scenario") or scenario)
                 cur.execute(
                     """
                     INSERT INTO fdi_core.financial_periods (
@@ -1590,6 +1819,118 @@ class PostgresCaseRuntimeRepository:
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'CONSOLIDATED', %s)
                     ON CONFLICT (tenant_id, case_id, period_label, scenario, accounting_basis)
                     DO UPDATE SET
+                        period_days = EXCLUDED.period_days,
+                        currency = EXCLUDED.currency,
+                        updated_at = now()
+                    RETURNING id::text AS period_id
+                    """,
+                    (tenant_id, cid, period_label, p_start, p_end, p_days, scen, currency),
+                )
+                prow = cur.fetchone()
+                assert prow is not None
+                pid = str(prow["period_id"])
+                bboxes = dict(pdata.get("field_bboxes") or {})
+                for fid, raw_val in extracted.items():
+                    dec_v = _to_dec_or_none(raw_val)
+                    bbox = bboxes.get(fid)
+                    cur.execute(
+                        """
+                        INSERT INTO fdi_core.financial_states (
+                            tenant_id, case_id, period_id, field_id, value,
+                            unit, currency, status, field_type, provenance_type,
+                            source_document_id, bbox, method
+                        ) VALUES (
+                            %s, %s, %s, %s, %s,
+                            %s, %s, %s, 'EXTRACTED', 'DOCUMENT',
+                            %s, %s, %s
+                        )
+                        ON CONFLICT (tenant_id, case_id, period_id, field_id)
+                        DO UPDATE SET
+                            value = EXCLUDED.value,
+                            unit = EXCLUDED.unit,
+                            currency = EXCLUDED.currency,
+                            status = EXCLUDED.status,
+                            source_document_id = EXCLUDED.source_document_id,
+                            bbox = EXCLUDED.bbox,
+                            method = EXCLUDED.method
+                        """,
+                        (
+                            tenant_id,
+                            cid,
+                            pid,
+                            fid,
+                            dec_v,
+                            currency,
+                            currency,
+                            "POPULATED" if dec_v is not None else "MISSING",
+                            did,
+                            Jsonb(bbox) if bbox is not None else None,
+                            f"scale:{scale}",
+                        ),
+                    )
+
+    def get_extracted_periods(self, tenant_id: str, case_id: str) -> dict[str, dict[str, Any]]:
+        cid = str(uuid.UUID(str(case_id)))
+        out: dict[str, dict[str, Any]] = {}
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            cur.execute(
+                """
+                SELECT id::text AS period_id, period_label, scenario, currency
+                FROM fdi_core.financial_periods
+                WHERE tenant_id = %s AND case_id = %s
+                ORDER BY period_end ASC, period_label ASC
+                """,
+                (tenant_id, cid),
+            )
+            for pr in cur.fetchall():
+                pid = str(pr["period_id"])
+                cur.execute(
+                    """
+                    SELECT field_id, value, bbox, method
+                    FROM fdi_core.financial_states
+                    WHERE tenant_id = %s AND case_id = %s AND period_id = %s AND field_type <> 'DERIVED'
+                    """,
+                    (tenant_id, cid, pid),
+                )
+                extracted: dict[str, str] = {}
+                bboxes: dict[str, dict[str, Any]] = {}
+                scale = "1"
+                for fs in cur.fetchall():
+                    meth = str(fs.get("method") or "")
+                    if meth.startswith("scale:"):
+                        scale = meth.split(":", 1)[1]
+                    val_s = _fmt_dec_str(fs.get("value"))
+                    if val_s is not None:
+                        extracted[str(fs["field_id"])] = val_s
+                    if fs.get("bbox"):
+                        bboxes[str(fs["field_id"])] = dict(fs["bbox"])
+                out[str(pr["period_label"])] = {
+                    "scenario": str(pr["scenario"]),
+                    "currency": str(pr["currency"]).strip(),
+                    "scale": scale,
+                    "extracted_fields": extracted,
+                    "field_bboxes": bboxes,
+                }
+        return out
+
+    def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None:
+        cid = str(uuid.UUID(str(case_id)))
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            dmn_id = self._ensure_active_neutral_dmn_id(cur, tenant_id)
+            for p in periods:
+                p_start, p_end, p_days = derive_period_dates(p.period_label)
+                if p.extracted_fields.get("periodDays"):
+                    with contextlib.suppress(ValueError):
+                        p_days = max(1, int(Decimal(str(p.extracted_fields["periodDays"]))))
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.financial_periods (
+                        tenant_id, case_id, period_label, period_start, period_end,
+                        period_days, scenario, accounting_basis, currency
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'CONSOLIDATED', %s)
+                    ON CONFLICT (tenant_id, case_id, period_label, scenario, accounting_basis)
+                    DO UPDATE SET
+                        period_days = EXCLUDED.period_days,
                         currency = EXCLUDED.currency,
                         updated_at = now()
                     RETURNING id::text AS period_id
@@ -1606,8 +1947,8 @@ class PostgresCaseRuntimeRepository:
                     else {}
                 )
 
-                # 1. Extracted financial_states
-                for fid, raw_val in p.extracted_fields.items():
+                # 1. Extracted financial_states (unit = ISO currency, scale preserved in method)
+                for idx_f, (fid, raw_val) in enumerate(p.extracted_fields.items()):
                     dec_v = _to_dec_or_none(raw_val)
                     bbox = p.field_bboxes.get(fid)
                     cur.execute(
@@ -1615,11 +1956,11 @@ class PostgresCaseRuntimeRepository:
                         INSERT INTO fdi_core.financial_states (
                             tenant_id, case_id, period_id, field_id, value,
                             unit, currency, status, field_type, provenance_type,
-                            bbox, failed_checks, narrative
+                            bbox, method, failed_checks, narrative
                         ) VALUES (
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, 'EXTRACTED', 'DOCUMENT',
-                            %s, %s, %s
+                            %s, %s, %s, %s
                         )
                         ON CONFLICT (tenant_id, case_id, period_id, field_id)
                         DO UPDATE SET
@@ -1628,6 +1969,7 @@ class PostgresCaseRuntimeRepository:
                             currency = EXCLUDED.currency,
                             status = EXCLUDED.status,
                             bbox = EXCLUDED.bbox,
+                            method = EXCLUDED.method,
                             failed_checks = EXCLUDED.failed_checks,
                             narrative = EXCLUDED.narrative
                         """,
@@ -1637,12 +1979,13 @@ class PostgresCaseRuntimeRepository:
                             pid,
                             fid,
                             dec_v,
-                            p.scale,
+                            p.currency,
                             p.currency,
                             "POPULATED" if dec_v is not None else "MISSING",
                             Jsonb(bbox) if bbox is not None else None,
+                            f"scale:{p.scale}",
                             list(field_failed_map.get(fid, [])),
-                            p.narrative_brief,
+                            p.narrative_brief if idx_f == 0 else None,
                         ),
                     )
 
@@ -1653,7 +1996,7 @@ class PostgresCaseRuntimeRepository:
                         """
                         INSERT INTO fdi_core.financial_states (
                             tenant_id, case_id, period_id, field_id, value,
-                            unit, currency, status, field_type, provenance_type, narrative
+                            unit, currency, status, field_type, provenance_type, method
                         ) VALUES (
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, 'DERIVED', 'DMN_DERIVED', %s
@@ -1663,7 +2006,7 @@ class PostgresCaseRuntimeRepository:
                             value = EXCLUDED.value,
                             unit = EXCLUDED.unit,
                             status = EXCLUDED.status,
-                            narrative = EXCLUDED.narrative
+                            method = EXCLUDED.method
                         """,
                         (
                             tenant_id,
@@ -1671,16 +2014,20 @@ class PostgresCaseRuntimeRepository:
                             pid,
                             dfid,
                             dec_dv,
-                            p.scale,
+                            p.currency,
                             p.currency,
                             "POPULATED" if dec_dv is not None else "MISSING",
-                            p.narrative_brief,
+                            f"scale:{p.scale}",
                         ),
                     )
 
-                # 3. Locked accounting validation_results (C-01..C-14)
+                # 3. Locked accounting validation_results (C-01..C-14; report_meta stored once per period)
                 checks_list = p.validation_report.get("checks", []) if isinstance(p.validation_report, dict) else []
-                for chk in checks_list:
+                report_meta = {k: v for k, v in p.validation_report.items() if k != "checks"} if isinstance(p.validation_report, dict) else {}
+                for idx_c, chk in enumerate(checks_list):
+                    det_obj: dict[str, Any] = {"raw_check": chk}
+                    if idx_c == 0:
+                        det_obj["report_meta"] = report_meta
                     cur.execute(
                         """
                         INSERT INTO fdi_core.validation_results (
@@ -1711,14 +2058,12 @@ class PostgresCaseRuntimeRepository:
                             _to_dec_or_none(chk.get("residual")),
                             _to_dec_or_none(chk.get("tolerance")),
                             list(chk.get("affected_fields") or []),
-                            Jsonb({"raw_check": chk, "report_meta": {
-                                k: v for k, v in p.validation_report.items() if k != "checks"
-                            }}),
+                            Jsonb(det_obj),
                         ),
                     )
 
-                # 4. Neutral Health DMN case_ratios
-                for rid, robj in p.ratios.items():
+                # 4. Neutral Health DMN case_ratios (period narrative stored once, never duplicated on every ratio)
+                for idx_r, (rid, robj) in enumerate(p.ratios.items()):
                     r_dict = robj if isinstance(robj, dict) else {"value": robj, "status": "OK"}
                     dec_rv = _to_dec_or_none(r_dict.get("value"))
                     db_status = map_dmn_ratio_status_to_db(r_dict.get("status"))
@@ -1757,7 +2102,7 @@ class PostgresCaseRuntimeRepository:
                                 "dmn_model_name": p.dmn_model_name,
                                 "scale": p.scale,
                             }),
-                            p.narrative_brief,
+                            p.narrative_brief if idx_r == 0 else None,
                         ),
                     )
 
@@ -1790,7 +2135,7 @@ class PostgresCaseRuntimeRepository:
                 pid = str(pr["period_id"])
                 cur.execute(
                     """
-                    SELECT field_id, value, unit, status, field_type, bbox, narrative
+                    SELECT field_id, value, unit, status, field_type, bbox, method, narrative
                     FROM fdi_core.financial_states
                     WHERE tenant_id = %s AND case_id = %s AND period_id = %s
                     """,
@@ -1803,8 +2148,9 @@ class PostgresCaseRuntimeRepository:
                 narrative: str | None = None
                 for fs in cur.fetchall():
                     fid = str(fs["field_id"])
-                    if fs.get("unit"):
-                        scale = str(fs["unit"])
+                    meth = str(fs.get("method") or "")
+                    if meth.startswith("scale:"):
+                        scale = meth.split(":", 1)[1]
                     if fs.get("narrative") and narrative is None:
                         narrative = str(fs["narrative"])
                     if str(fs["field_type"]) == "DERIVED":
@@ -1944,13 +2290,13 @@ class PostgresCaseRuntimeRepository:
                     document_id::text AS document_id,
                     page_start AS page_no,
                     chunk_index,
-                    GREATEST(0.0, 1.0 - (embedding <=> %s::extensions.vector)) AS vector_score,
+                    GREATEST(0.0, 1.0 - (embedding OPERATOR(extensions.<=>) %s::extensions.vector)) AS vector_score,
                     LEAST(1.0, COALESCE(ts_rank_cd(content_tsv, plainto_tsquery('simple', %s)), 0.0)) AS fts_score,
                     LEFT(body, 400) AS snippet
                 FROM fdi_core.case_chunks
                 WHERE tenant_id = %s AND case_id = %s AND embedding IS NOT NULL
                 ORDER BY (
-                    0.7 * GREATEST(0.0, 1.0 - (embedding <=> %s::extensions.vector))
+                    0.7 * GREATEST(0.0, 1.0 - (embedding OPERATOR(extensions.<=>) %s::extensions.vector))
                     + 0.3 * LEAST(1.0, COALESCE(ts_rank_cd(content_tsv, plainto_tsquery('simple', %s)), 0.0))
                 ) DESC
                 LIMIT %s

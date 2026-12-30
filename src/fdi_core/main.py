@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -114,6 +115,7 @@ from src.fdi_core.security.auth import (
     require_step_up_mfa,
     resolve_host_tenant,
 )
+from src.fdi_core.security.http_guards import paginate_items
 from src.fdi_core.security.validators import (
     derive_secret_path,
     validate_ai_endpoint_policy,
@@ -211,20 +213,37 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         else None
     )
 
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if embedded_workers is not None:
+            with contextlib.suppress(Exception):
+                embedded_workers.start_for_active_tenants()
+        try:
+            yield
+        finally:
+            if embedded_workers is not None:
+                embedded_workers.shutdown()
+
     app = FastAPI(
         title="Standalone FDI (fdi_core) API",
         version="1.0.0",
         description="Sovereign Financial Document Intelligence — Platform Control Plane (/fdi-platform/v1) & Tenant Runtime (/fdi-core/v1).",
+        lifespan=_lifespan,
     )
     app.state.container = container
+    app.state.embedded_workers = embedded_workers
     app.add_exception_handler(FdiProblemError, fdi_problem_handler)  # type: ignore[arg-type]
 
     @app.middleware("http")
     async def correlation_id_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
         corr_id = request.headers.get("x-correlation-id") or str(uuid.uuid4())
+        traceparent = request.headers.get("traceparent")
         request.state.correlation_id = corr_id
+        request.state.traceparent = traceparent
         response = await call_next(request)
         response.headers["X-Correlation-ID"] = corr_id
+        if traceparent:
+            response.headers["traceparent"] = traceparent
         return response
 
     # =========================================================================
@@ -340,7 +359,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         tenant_id: str,
         body: TenantLifecycleRequest,
         actor: ActorDep,
-    ) -> TenantLifecycleResponse:
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
         require_step_up_mfa(actor)
         if not container.policy_authorizer(
             plane="platform",
@@ -349,8 +369,28 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             correlation_id=getattr(request.state, "correlation_id", None),
         ):
             raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Platform operator role required.")
-        updated = container.tenants.update_tenant_status(tenant_id, "SUSPENDED")
-        return TenantLifecycleResponse(tenant_id=updated.tenant_id, status="SUSPENDED")
+        endpoint = f"POST:/fdi-platform/v1/tenants/{tenant_id}/suspend"
+        idem_k = _validate_uuid(idempotency_key) if idempotency_key is not None else None
+        if idem_k is not None:
+            state, cached_status, cached_body = container.idempotency.acquire(
+                tenant_id="platform", principal=actor.sub, endpoint=endpoint, key=idem_k, request_hash=_hash_payload(body.model_dump())
+            )
+            if state == "REPLAY" and cached_status is not None and cached_body is not None:
+                return JSONResponse(status_code=cached_status, content=cached_body)
+        try:
+            updated = container.tenants.update_tenant_status(tenant_id, "SUSPENDED")
+            resp = TenantLifecycleResponse(tenant_id=updated.tenant_id, status="SUSPENDED").model_dump()
+            if idem_k is not None:
+                container.idempotency.complete(
+                    tenant_id="platform", principal=actor.sub, endpoint=endpoint, key=idem_k, status_code=200, body=resp
+                )
+            return JSONResponse(status_code=200, content=resp)
+        except Exception:
+            if idem_k is not None:
+                container.idempotency.release_on_server_error(
+                    tenant_id="platform", principal=actor.sub, endpoint=endpoint, key=idem_k
+                )
+            raise
 
     # =========================================================================
     # Group 1: FDI Control Center 6-Tab Onboarding (/fdi-core/v1/admin/onboarding/*)
@@ -535,9 +575,12 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     def list_dmn_models(
         request: Request,
         actor: ActorDep,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
     ) -> DmnModelListResponse:
         tenant = _require_tenant_admin(request, actor, action="dmn:draft")
         records = container.dmn_models.list_models(tenant.tenant_id)
+        page, next_cursor = paginate_items(records, limit=limit, cursor=cursor)
         return DmnModelListResponse(
             models=[
                 DmnModelSummary(
@@ -551,8 +594,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                     row_version=r.row_version,
                     has_dry_run_report=r.golden_vector_report is not None,
                 )
-                for r in records
-            ]
+                for r in page
+            ],
+            next_cursor=next_cursor,
         )
 
     @app.post(
@@ -755,9 +799,15 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         tags=["Counterparties & Cases"],
         openapi_extra={"x-fdi-permission": "case:read"},
     )
-    def list_counterparties(request: Request, actor: ActorDep) -> CounterpartyListResponse:
+    def list_counterparties(
+        request: Request,
+        actor: ActorDep,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+    ) -> CounterpartyListResponse:
         tenant = _authorize_tenant_action(request, actor, "case:read")
         items = container.cases.list_counterparties(tenant.tenant_id, _allowed_portfolios(actor))
+        page, next_cursor = paginate_items(items, limit=limit, cursor=cursor)
         return CounterpartyListResponse(
             counterparties=[
                 CounterpartyResponse(
@@ -771,8 +821,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                     company_registration_date=c.company_registration_date,
                     nace_code=c.nace_code,
                 )
-                for c in items
-            ]
+                for c in page
+            ],
+            next_cursor=next_cursor,
         )
 
     @app.post(
@@ -828,9 +879,12 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         request: Request,
         actor: ActorDep,
         external_case_ref: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
     ) -> CaseListResponse:
         tenant = _authorize_tenant_action(request, actor, "case:read")
         items = container.cases.list_cases(tenant.tenant_id, _allowed_portfolios(actor), external_case_ref=external_case_ref)
+        page, next_cursor = paginate_items(items, limit=limit, cursor=cursor)
         return CaseListResponse(
             cases=[
                 CaseResponse(
@@ -843,8 +897,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                     overlay_enabled=c.overlay_enabled,
                     row_version=c.row_version,
                 )
-                for c in items
-            ]
+                for c in page
+            ],
+            next_cursor=next_cursor,
         )
 
     @app.post(
@@ -1071,13 +1126,20 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         tags=["Document Intake"],
         openapi_extra={"x-fdi-permission": "document:read"},
     )
-    def list_case_documents(request: Request, case_id: str, actor: ActorDep) -> DocumentListResponse:
+    def list_case_documents(
+        request: Request,
+        case_id: str,
+        actor: ActorDep,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+    ) -> DocumentListResponse:
         tenant = _authorize_tenant_action(request, actor, "document:read")
         case = container.cases.get_case(tenant.tenant_id, case_id)
         if case is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
         _authorize_tenant_action(request, actor, "document:read", portfolio_id=case.portfolio_id)
         docs = container.cases.list_documents(tenant.tenant_id, case_id)
+        page, next_cursor = paginate_items(docs, limit=limit, cursor=cursor)
         return DocumentListResponse(
             documents=[
                 DocumentSummary(
@@ -1092,8 +1154,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                     page_count=d.page_count,
                     integrity_status=d.integrity_status,
                 )
-                for d in docs
-            ]
+                for d in page
+            ],
+            next_cursor=next_cursor,
         )
 
     @app.get(
@@ -1128,6 +1191,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         request: Request,
         actor: ActorDep,
         case_id: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
     ) -> JobListResponse:
         tenant = _authorize_tenant_action(request, actor, "job:read")
         if case_id is not None:
@@ -1136,7 +1201,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                 raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
             _authorize_tenant_action(request, actor, "job:read", portfolio_id=case.portfolio_id)
         jobs = container.cases.list_jobs(tenant.tenant_id, case_id=case_id)
-        return JobListResponse(jobs=[_to_job_response(j) for j in jobs])
+        page, next_cursor = paginate_items(jobs, limit=limit, cursor=cursor)
+        return JobListResponse(jobs=[_to_job_response(j) for j in page], next_cursor=next_cursor)
 
     @app.get(
         "/fdi-core/v1/jobs/{job_id}",
@@ -1193,39 +1259,45 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         if state == "REPLAY" and cached_status is not None and cached_body is not None:
             return JSONResponse(status_code=cached_status, content=cached_body)
 
-        corr_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
-        new_job = container.cases.create_job(
-            tenant.tenant_id,
-            job_type=orig.job_type,
-            case_id=orig.case_id,
-            document_id=orig.document_id,
-            temporal_workflow_id="pending",
-            correlation_id=corr_id,
-            created_by=actor.sub,
-        )
-        if embedded_workers is not None:
-            embedded_workers.ensure_namespace_worker(tenant.temporal_namespace)
-        wf_id = container.ingestion_workflow.start_document_ingestion(
-            tenant_id=tenant.tenant_id,
-            temporal_namespace=tenant.temporal_namespace,
-            case_id=orig.case_id,
-            document_id=orig.document_id,
-            job_id=new_job.job_id,
-            correlation_id=corr_id,
-        )
-        new_job = container.cases.update_job(
-            tenant.tenant_id,
-            new_job.job_id,
-            status=new_job.status,
-            current_step=new_job.current_step,
-            progress_pct=new_job.progress_pct,
-            temporal_workflow_id=wf_id,
-        )
-        resp = _to_job_response(new_job).model_dump()
-        container.idempotency.complete(
-            tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=202, body=resp
-        )
-        return JSONResponse(status_code=202, content=resp)
+        try:
+            corr_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+            new_job = container.cases.create_job(
+                tenant.tenant_id,
+                job_type=orig.job_type,
+                case_id=orig.case_id,
+                document_id=orig.document_id,
+                temporal_workflow_id="pending",
+                correlation_id=corr_id,
+                created_by=actor.sub,
+            )
+            if embedded_workers is not None:
+                embedded_workers.ensure_namespace_worker(tenant.temporal_namespace)
+            wf_id = container.ingestion_workflow.start_document_ingestion(
+                tenant_id=tenant.tenant_id,
+                temporal_namespace=tenant.temporal_namespace,
+                case_id=orig.case_id,
+                document_id=orig.document_id,
+                job_id=new_job.job_id,
+                correlation_id=corr_id,
+            )
+            new_job = container.cases.update_job(
+                tenant.tenant_id,
+                new_job.job_id,
+                status=new_job.status,
+                current_step=new_job.current_step,
+                progress_pct=new_job.progress_pct,
+                temporal_workflow_id=wf_id,
+            )
+            resp = _to_job_response(new_job).model_dump()
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key, status_code=202, body=resp
+            )
+            return JSONResponse(status_code=202, content=resp)
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=key
+            )
+            raise
 
     @app.post(
         "/fdi-core/v1/jobs/{job_id}/cancel",
@@ -1233,7 +1305,12 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         tags=["Durable Jobs"],
         openapi_extra={"x-fdi-permission": "job:manage"},
     )
-    def cancel_job(request: Request, job_id: str, actor: ActorDep) -> JobResponse:
+    def cancel_job(
+        request: Request,
+        job_id: str,
+        actor: ActorDep,
+        idempotency_key: IdemKeyDep = None,
+    ) -> JSONResponse:
         tenant = _authorize_tenant_action(request, actor, "job:manage")
         job = container.cases.get_job(tenant.tenant_id, job_id)
         if job is None:
@@ -1242,14 +1319,34 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             case = container.cases.get_case(tenant.tenant_id, job.case_id)
             if case is not None:
                 _authorize_tenant_action(request, actor, "job:manage", portfolio_id=case.portfolio_id)
-        container.ingestion_workflow.cancel_workflow(
-            temporal_namespace=tenant.temporal_namespace,
-            workflow_id=job.temporal_workflow_id,
-        )
-        updated = container.cases.update_job(
-            tenant.tenant_id, job_id, status="CANCELLED", current_step="cancelled", progress_pct=job.progress_pct
-        )
-        return _to_job_response(updated)
+        endpoint = f"POST:/fdi-core/v1/jobs/{job_id}/cancel"
+        idem_k = _validate_uuid(idempotency_key) if idempotency_key is not None else None
+        if idem_k is not None:
+            state, cached_status, cached_body = container.idempotency.acquire(
+                tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=idem_k, request_hash=_hash_payload({"job_id": job_id})
+            )
+            if state == "REPLAY" and cached_status is not None and cached_body is not None:
+                return JSONResponse(status_code=cached_status, content=cached_body)
+        try:
+            container.ingestion_workflow.cancel_workflow(
+                temporal_namespace=tenant.temporal_namespace,
+                workflow_id=job.temporal_workflow_id,
+            )
+            updated = container.cases.update_job(
+                tenant.tenant_id, job_id, status="CANCELLED", current_step="cancelled", progress_pct=job.progress_pct
+            )
+            resp = _to_job_response(updated).model_dump()
+            if idem_k is not None:
+                container.idempotency.complete(
+                    tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=idem_k, status_code=200, body=resp
+                )
+            return JSONResponse(status_code=200, content=resp)
+        except Exception:
+            if idem_k is not None:
+                container.idempotency.release_on_server_error(
+                    tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=idem_k
+                )
+            raise
 
     # =========================================================================
     # Group 4: Multi-Period Financials & Exact-KNN Case Search
@@ -1429,4 +1526,15 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+def _build_default_app() -> FastAPI:
+    from src.fdi_core.config import settings
+    from src.fdi_core.runtime import build_memory_container
+
+    if settings.runtime_mode == "live" and (not settings.database_app_url or not settings.database_onboarding_url):
+        # Avoid import-time crash when tools import `src.fdi_core.main` without live DB credentials;
+        # Docker/production uses `uvicorn --factory src.fdi_core.main:create_app`.
+        return create_app(build_memory_container())
+    return create_app()
+
+
+app = _build_default_app()

@@ -21,6 +21,9 @@ class InMemoryTenantRepository:
     def resolve_by_slug(self, slug: str) -> TenantContext | None:
         return self.tenants_by_slug.get(slug)
 
+    def list_active_tenants(self) -> list[TenantContext]:
+        return [t for t in self.tenants_by_id.values() if t.status == "ACTIVE"]
+
     def create_tenant(self, data: dict[str, Any]) -> TenantContext:
         slug = data["tenant_slug"]
         if slug in self.tenants_by_slug:

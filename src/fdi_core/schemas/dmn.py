@@ -25,6 +25,7 @@ class DmnModelSummary(StrictModel):
 
 class DmnModelListResponse(StrictModel):
     models: list[DmnModelSummary]
+    next_cursor: str | None = None
 
 
 class CreateDmnDraftRequest(StrictModel):

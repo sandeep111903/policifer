@@ -52,3 +52,20 @@ async def fdi_problem_handler(request: Request, exc: FdiProblemError) -> JSONRes
         media_type="application/problem+json",
         headers=headers,
     )
+
+
+def map_worm_db_error(exc: Exception) -> FdiProblemError:
+    """Translate PostgreSQL SQLSTATE 55000 WORM immutability trigger errors into RFC 9457 `WORM_IMMUTABLE`."""
+    if "WORM_IMMUTABILITY_VIOLATION" in str(exc) or getattr(exc, "sqlstate", None) == "55000":
+        return FdiProblemError(
+            status=409,
+            error_code="WORM_IMMUTABLE",
+            title="Immutable WORM Record",
+            detail="Audit logs and verified snapshots are write-once immutable records and cannot be modified or deleted.",
+        )
+    return FdiProblemError(
+        status=500,
+        error_code="INTERNAL_ERROR",
+        title="Internal Server Error",
+        detail="Database operation failed.",
+    )

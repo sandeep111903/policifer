@@ -11,14 +11,25 @@ permissions:
 
 jobs:
   python-unit-and-lint:
-    name: Python Ruff Lint, Unit & Temporal Replay Tests
+    name: Python Ruff, Mypy, Coverage (>=80%), OpenAPI Drift & Temporal Replay
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
       - name: Run Ruff lint on fdi_core
         run: uv run --no-project --python 3.12 --with ruff ruff check src/fdi_core tests/fdi_core scripts/fdi_core
-      - name: Run Sprint 1-3 pytest & Temporal Replayer determinism gate
+      - name: Run Mypy static type check on src/fdi_core
+        env:
+          PYTHONPATH: "."
+        run: |
+          uv run --no-project --python 3.12 \
+            --with mypy --with types-PyYAML \
+            --with fastapi --with pydantic --with pydantic-settings \
+            --with httpx --with defusedxml --with pyyaml \
+            --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
+            --with temporalio \
+            mypy --explicit-package-bases src/fdi_core --ignore-missing-imports --no-error-summary
+      - name: Run Sprint 1-3.5 pytest with coverage (>=80% on core) & Temporal Replayer
         env:
           PYTHONPATH: "."
         run: |
@@ -26,14 +37,35 @@ jobs:
             --with fastapi --with pydantic --with pydantic-settings \
             --with httpx --with defusedxml --with pyyaml \
             --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
-            --with temporalio --with pytest --with pytest-asyncio \
+            --with temporalio --with pytest --with pytest-asyncio --with pytest-cov \
             python -m pytest \
               tests/fdi_core/test_sprint1_api.py \
               tests/fdi_core/test_sprint2_checks.py \
               tests/fdi_core/test_sprint2_dmn_api.py \
               tests/fdi_core/test_sprint3_ai_and_intake.py \
               tests/fdi_core/test_sprint3_temporal_replay.py \
-              tests/fdi_core/test_live_wiring_unit.py -v
+              tests/fdi_core/test_live_wiring_unit.py \
+              tests/fdi_core/test_sprint35_hardening.py \
+              --cov=src/fdi_core --cov-report=term-missing --cov-fail-under=80 -v
+      - name: Enforce OpenAPI 3.1 Contract Lock (zero uncommitted drift)
+        env:
+          PYTHONPATH: "."
+        run: |
+          uv run --no-project --python 3.12 \
+            --with fastapi --with pydantic --with pydantic-settings \
+            --with httpx --with defusedxml --with pyyaml \
+            --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
+            --with temporalio \
+            python scripts/fdi_core/export_openapi.py
+          git diff --exit-code contracts/openapi-fdi-core.yaml
+      - name: Run oasdiff breaking-change check against origin/fdi-core/development
+        continue-on-error: false
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/tufin/oasdiff/main/install.sh | sh
+          git fetch origin fdi-core/development --depth=1 || true
+          if git show origin/fdi-core/development:contracts/openapi-fdi-core.yaml >/tmp/base-openapi.yaml 2>/dev/null; then
+            oasdiff breaking /tmp/base-openapi.yaml contracts/openapi-fdi-core.yaml
+          fi
 
   opa-policy-tests:
     name: OPA RBAC & SoD Unit Tests

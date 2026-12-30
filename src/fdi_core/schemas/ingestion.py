@@ -38,6 +38,7 @@ class CounterpartyResponse(StrictModel):
 
 class CounterpartyListResponse(StrictModel):
     counterparties: list[CounterpartyResponse]
+    next_cursor: str | None = None
 
 
 # ---- Cases (Group 3) ----
@@ -60,6 +61,7 @@ class CaseResponse(StrictModel):
 
 class CaseListResponse(StrictModel):
     cases: list[CaseResponse]
+    next_cursor: str | None = None
 
 
 # ---- Direct-to-S3 Presigned POST Document Intake (Group 3) ----
@@ -114,6 +116,7 @@ class DocumentSummary(StrictModel):
 
 class DocumentListResponse(StrictModel):
     documents: list[DocumentSummary]
+    next_cursor: str | None = None
 
 
 class ViewerUrlResponse(StrictModel):
@@ -149,6 +152,7 @@ class JobResponse(StrictModel):
 
 class JobListResponse(StrictModel):
     jobs: list[JobResponse]
+    next_cursor: str | None = None
 
 
 # ---- Financial Spread & Case Search (Group 4) ----

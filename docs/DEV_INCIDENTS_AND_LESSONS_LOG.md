@@ -154,3 +154,16 @@
 - **Root Cause**: In OPA Rego, `not expr` succeeds only when `expr` is `false` or **undefined**. JSON `null` (`"portfolio_id": null`) is a defined non-boolean value in Rego (truthy), so `not input.resource.portfolio_id` evaluated to `false` whenever Python serialized `None` as JSON `null`.
 - **Fix**: Added explicit `input.resource.portfolio_id == null` and `""` rules to `infra/local/opa/policy.rego`, added `test_specialist_allowed_when_portfolio_id_is_json_null` to `infra/local/opa/policy_test.rego`, and omitted `None` fields when building `input.resource` in `HttpOpaAuthorizer` (`src/fdi_core/security/live_auth.py`).
 - **Preventive Rule**: In OPA Rego policies consuming JSON inputs from typed languages, never rely solely on `not input.x` for optional fields; explicitly handle `input.x == null` and include JSON-`null` cases in `policy_test.rego`.
+
+
+### INC-20: Alembic `alembic_version.version_num` `VARCHAR(32)` Truncation on Migration `0002` (2026-12-30)
+- **Symptom**: Running `alembic upgrade head` against live AWS Postgres 16 raised `psycopg.errors.StringDataRightTruncation: value too long for type character varying(32)` on `UPDATE fdi_core.alembic_version SET version_num='0002_seed_platform_canonical_fields'` (35 characters).
+- **Root Cause**: Alembic creates `alembic_version.version_num` as `VARCHAR(32)` by default. While `0001_create_fdi_core_schema` was 27 characters, `0002_seed_platform_canonical_fields` exceeded 32 characters.
+- **Fix**: Shortened the revision identifier to `0002_seed_canonical_v2` (22 characters) before committing migration `0002`, and verified `alembic upgrade head` cleanly on live AWS Postgres 16 (`0002_seed_canonical_v2 (head)`).
+- **Preventive Rule**: Always keep Alembic `revision` IDs `<= 32` characters (e.g. `0003_short_slug`) and test every new migration against live Postgres 16 before committing.
+
+### INC-21: `pgvector` Cosine Distance Operator `<=>` Fails Under Restricted `fdi_app_rw` `search_path` (2026-12-30)
+- **Symptom**: Live hybrid search (`PostgresCaseRuntimeRepository.search_case_chunks`) against `Policy_v1.63.pdf` on AWS Postgres 16 raised `psycopg.errors.UndefinedFunction: operator does not exist: extensions.vector <=> extensions.vector`.
+- **Root Cause**: `pgvector` is installed inside schema `extensions` (`extensions.vector`), and the least-privilege runtime role `fdi_app_rw` does not include `extensions` in its `search_path`. Offline fake-psycopg tests never parsed SQL operator resolution.
+- **Fix**: Schema-qualified both cosine distance expressions in `src/fdi_core/adapters/postgres_repos.py` using Postgres `OPERATOR(extensions.<=>)` syntax (`embedding OPERATOR(extensions.<=>) %s::extensions.vector`), rebuilt `fdi-api`, and verified live hybrid search returning page 82 from `Policy_v1.63.pdf`.
+- **Preventive Rule**: Whenever referencing operators from extensions installed outside `public` (e.g. `extensions.vector`), always use Postgres `OPERATOR(extensions.<op>)` syntax and validate SQL queries against a real Postgres 16 instance.

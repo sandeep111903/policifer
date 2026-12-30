@@ -91,10 +91,12 @@ def compute_neutral_health_reference(inp: dict[str, Any]) -> dict[str, Any]:
         eff_ebitda = None
 
     # 1. grossDebt
+    gd: Decimal | None
     if lt_debt is not None and cp_lt is not None and st_bank is not None:
-        gd: Decimal | None = lt_debt + cp_lt + (cp_lease if cp_lease is not None else Decimal(0)) + st_bank
+        gd_val = lt_debt + cp_lt + (cp_lease if cp_lease is not None else Decimal(0)) + st_bank
         if (include_sub is False) and sub_debt is not None:
-            gd = gd - sub_debt
+            gd_val = gd_val - sub_debt
+        gd = gd_val
     else:
         gd = None
 

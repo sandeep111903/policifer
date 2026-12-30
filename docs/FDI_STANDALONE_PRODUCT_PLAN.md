@@ -1,7 +1,7 @@
 # Standalone Financial Document Intelligence (FDI) — Product Plan & Roadmap
 
-> **Status**: Active Product Plan (Technology-Agnostic; Schema & Code Changes Deferred Pending Consultation)
-> **Last Updated**: 2026-12-21
+> **Status**: Active Product Plan (Aligned with `fdi_core` Sprints 0–3.5 & Built-In Curated EU/IFRS/FINREP/Local-GAAP/EBA Baselines)
+> **Last Updated**: 2026-12-30
 > **Program Context**: Separates **Standalone FDI** (active product focus) from the broader **HyperCred Credit Memo & Advisory** program. See [`RESEARCH_AND_MEMORY_LOG.md`](RESEARCH_AND_MEMORY_LOG.md) for dual-policy cross-verification (`Policy_v1.63.pdf` vs. `TEST-CRP-001`).
 
 ---
@@ -35,9 +35,10 @@
 - **Option C — Sovereign / Customer-VPC Pack (BYOC)**: Customer-hosted EU deployment keeping 100% of borrower data inside the institution's regulatory perimeter.
 
 ### European & UK Regulatory, Security & Governance Requirements (Stage 4 — Locked)
-1. **EU & UK Regulatory Alignment**:
-   - **EU**: **EU AI Act** (strict evidence extraction + deterministic math + human-in-the-loop—explicitly outside Annex III high-risk autonomous credit scoring), **EBA LOM (`EBA/GL/2020/06`)** cell-to-page data lineage & override auditability, **DORA** operational resilience & exit portability, and **GDPR**.
-   - **UK**: **UK GDPR**, **FCA/PRA Operational Resilience**, and **PRA SS1/23 Model Risk Management** (versioned formulas, Golden Test-Vector dry-runs, and human oversight).
+1. **EU & UK Regulatory Alignment & Built-In Curated Baseline Packs**:
+   - **Built-In Accounting & Supervisory Baselines (`fdi_platform`, auto-loaded by `country_code` + `primary_gaap`)**: Pre-loaded, Golden-Vector-tested packs aligned with **EU-Endorsed IFRS (`Reg. 2023/1803`)**, **IFRS 18 (`Reg. 2026/338`, eff. Jan 2027) & EBA FINREP (`Sep 2027`)**, **EBA LOM (`EBA/GL/2020/06`)**, **IAASB ISA 570 (Going Concern)**, and **National GAAP / Statutory Audit Law** (e.g. **Dutch Book 2 BW Art. 2:393/2:396** 2-of-3 audit-size rules + mandatory **SBR** from Jan 1, 2026; **UK FRS 102**; **DE HGB**).
+   - **Editable Defaults + Bank Policy Overlays (Mandatory Four-Eyes)**: Tenants can edit cloned baseline DMN rules **or** layer proprietary bank credit policies (`Policy_v1.63.pdf` / BCR / UWC bands) on top; every edit creates a `DRAFT` requiring automated FEEL validation, Golden-Vector dry-run, and **Credit Risk Officer** sign-off (mutually exclusive from **Admin**). Locked accounting identities (`C-01..C-14`) remain non-editable.
+   - **Hard Regulatory Boundary**: **EU AI Act** (outside Annex III high-risk autonomous credit scoring—informs humans only), **DORA** operational resilience & 1-click exit portability, **GDPR / UK GDPR**, **FCA/PRA Operational Resilience**, and **PRA SS1/23**. CRR III / IFRS 9 ECL belong to downstream bank risk models (RSME 2.0); AML/KYC and CSRD/ISSA 5000 stay outside core financial spreading.
 2. **Data Sovereignty & Zero-Training Commitment**: Regional data residency (**EU or UK**), **zero retention or training** on customer documents by third-party AI providers, and an enterprise **Customer-Hosted (BYOC)** deployment option.
 3. **Accounting & Language Launch Order (Global-Ready)**:
    - **MVP**: **Dutch GAAP (`NL`)** + **IFRS / English (`EN`)** *(baseline built)*.

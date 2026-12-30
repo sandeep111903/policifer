@@ -1,7 +1,7 @@
 # Policifer Project Instructions, Memory & Rules
 
 > **Living Research & Understanding Log**: See [`docs/RESEARCH_AND_MEMORY_LOG.md`](docs/RESEARCH_AND_MEMORY_LOG.md) for the full, continuously updated synthesis of workstreams, domain concepts, architectural decisions, dual-policy cross-verification (`Policy_v1.63.pdf` vs. `TEST-CRP-001`), and open verification points. Update that log whenever research findings, designs, or implementation states change.
-> **Development Incidents & Lessons Memory Log**: See [`docs/DEV_INCIDENTS_AND_LESSONS_LOG.md`](docs/DEV_INCIDENTS_AND_LESSONS_LOG.md) for every build, CI/CD, AWS, DB, DMN, and Temporal incident (`INC-01..INC-15`) with root causes and preventive rules. Append new incidents whenever unexpected failures occur.
+> **Development Incidents & Lessons Memory Log**: See [`docs/DEV_INCIDENTS_AND_LESSONS_LOG.md`](docs/DEV_INCIDENTS_AND_LESSONS_LOG.md) for every build, CI/CD, AWS, DB, DMN, and Temporal incident (`INC-01..INC-21`) with root causes and preventive rules. Append new incidents whenever unexpected failures occur.
 
 ---
 
@@ -28,6 +28,7 @@
 - **AI informs, human decides**: No agent or pipeline (FDI, Policy RAG, Specialist Assistant, or Competitor Intelligence Agent) outputs autonomous credit scores, ratings, or approve/decline underwriting verdicts (EU AI Act high-risk credit-scoring boundary).
 - **Strict separation of concerns**: Keep evidence-backed extracted values distinct from derived calculations, policy lookups, and AI-drafted narratives. Never generate numbers in LLM prompts; preserve document/page provenance, source labels, and confidence end to end.
 - **Policy-versioned logic**: Keep bank-specific formulas and thresholds in a versioned registry; surface `POLICY_UNDEFINED` rather than silently guessing a formula or threshold.
+- **Built-in Curated Regulatory & GAAP Baselines (`fdi_core`)**: `fdi_platform` ships curated, Golden-Vector-tested `(country_code, primary_gaap)` baseline packs anchored to **EU-Endorsed IFRS (`Reg. 2023/1803`)**, **IFRS 18 (`Reg. 2026/338`, eff. Jan 2027) / EBA FINREP (`Sep 2027`)**, **EBA/GL/2020/06** + **IAASB ISA 570**, and **National GAAP / Audit Law** (e.g., Dutch Book 2 BW Art. 2:393/2:396 + mandatory SBR Jan 2026, UK FRS 102, DE HGB). Auto-loaded during onboarding (never LLM-generated from raw EUR-Lex PDFs at onboarding). Tenants may edit cloned baseline DMN rules **or** layer bank-specific Policy Overlays (`Policy_v1.63.pdf` / BCR) on top—every edit creates a `DRAFT` requiring FEEL validation, Golden-Vector dry-run, and **Admin → Credit Risk Officer** four-eyes approval (`C-01..C-14` stay locked). CRR III / IFRS 9 ECL remain in downstream risk engines; AML/CSRD remain outside core financial spreading.
 
 ---
 
@@ -35,10 +36,10 @@
 
 Always maintain a clean separation between **Standalone FDI** (active focus in this project) and the broader **HyperCred Credit Memo** program:
 
-1. **Standalone Financial Document Intelligence (FDI — `src/fin/`, Active Focus)**:
+1. **Standalone Financial Document Intelligence (FDI — `src/fdi_core/` active product; legacy `src/fin/` frozen at `v1.0-baseline`)**:
    - **Goal**: Give a financial specialist a **year-by-year (multi-period) view of a company's financial health** — accurate extracted figures, derived metrics, deterministic accounting checks, and transparent ratios showing the actual numbers that drive **any** downstream decision (not coupled to credit-memo verdicts).
-   - **Status**: **Implemented & Deployed** (Modal `fin-api`, `fin-orchestrator`, `fin-embedder` + Postgres 16/`pgvector` + AWS S3 + Pega `Financial_1` `BP-25`).
-   - **Core Scope**: Multi-tenant (`tenant_id`, `case_id`); S3 naming `<case_id>_<stem>_<timestamp>.<ext>`; Canonical dictionary v2.0 (`config/fin/canonical_fields.yaml`: **42 `EXTRACTED` + 11 `DERIVED` = 53 financial-analysis fields**, plus **16 `CONTEXT`**, **18 `CASE_INPUT`**, and dynamic tenant custom fields via `CanonicalFieldRegistry`); checks `C-01..C-14`; **26 versioned ratios** (`config/fin/ratio_registry.yaml`, currently parameterized with sample test policy `TEST-CRP-001/002 v1.4`); `<100-word` contextual narratives.
+   - **Status**: **`fdi_core` Sprints 0–3.5 Verified Live on AWS** (`fdi-api`, Postgres 16/`pgvector` `FORCE RLS`, AWS S3/SSM, Temporal, ARM64 Apache KIE DMN 1.5, Keycloak, OPA, Caddy; legacy `v1` frozen untouched on `origin/main`).
+   - **Core Scope**: Multi-tenant (`tenant_id`, `tenant_slug`, `case_id`); Canonical dictionary v2.0 seeded via Alembic `0002_seed_canonical_v2` (**53 core financial fields** = `42 EXTRACTED + 11 DERIVED`, plus **16 `CONTEXT`** + **24 `CASE_INPUT`** = **93 platform seed fields**, 100% superset of `neutral-health-ifrs.dmn`); locked checks `C-01..C-14`; **21 Neutral Health DMN ratios** (pre-loaded EU/IFRS/FINREP/Local-GAAP/EBA baseline) + optional CRO-approved Bank Policy Overlay DMN; `<100-word` non-advisory narratives.
 2. **HyperCred Credit Memo & Advisory Workstreams (Broader Program / Downstream Consumers)**:
    - **Policy Document RAG (`src/policifer/`)** — **Implemented (Ingestion, Enrichment & Retrieval)**: Structure-aware Docling GPU parsing into relational Postgres tables (`sections`, `blocks`, `figures`, `annotations`, `chunks`) + `pgvector`/FTS hybrid retrieval + 2-stage VLM figure enrichment (`classify-v1.0` -> `enrich-v1.0`). Authoritative target corpus: **`Policy/Policy_v1.63.pdf`** (keep `TEST-*` docs segregated as test fixtures). Coverage-led evaluation ongoing.
    - **Specialist AI Assistant** — **Planned (Design Stage)**: Pega case-aware chat using active case context + approved policy evidence for answers, follow-up questions, and bounded report drafts (Introduction, Business Analysis, historical Financial Analysis) behind explicit specialist approval, RBAC, masking, and audit trail.

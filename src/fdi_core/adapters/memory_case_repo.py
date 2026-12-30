@@ -10,6 +10,7 @@ from typing import Any
 from src.fdi_core.adapters.ai_http_adapters import cosine_similarity
 from src.fdi_core.adapters.presigned_storage import build_quarantine_object_key
 from src.fdi_core.errors import FdiProblemError
+from src.fdi_core.ports.ai_ports import ParsedDocumentAST, ParsedTable
 from src.fdi_core.ports.case_ports import (
     CaseChunkRecord,
     CaseRecord,
@@ -29,6 +30,10 @@ class InMemoryCaseRuntimeRepository:
         self._cases: dict[tuple[str, str], CaseRecord] = {}
         self._docs: dict[tuple[str, str], DocumentRecord] = {}
         self._jobs: dict[tuple[str, str], JobRecord] = {}
+        self._parsed_tables: dict[tuple[str, str], list[ParsedTable]] = {}
+        self._pending_chunks: dict[tuple[str, str], list[CaseChunkRecord]] = {}
+        self._mapping_runs: list[dict[str, Any]] = []
+        self._extracted_periods: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
         self._financials: dict[tuple[str, str], list[PeriodFinancialState]] = {}
         self._chunks: dict[tuple[str, str], list[CaseChunkRecord]] = {}
 
@@ -277,6 +282,78 @@ class InMemoryCaseRuntimeRepository:
         )
         self._jobs[(tenant_id, job_id)] = updated
         return updated
+
+    def save_parsed_ast(
+        self,
+        tenant_id: str,
+        case_id: str,
+        document_id: str,
+        ast: ParsedDocumentAST,
+    ) -> None:
+        self._parsed_tables[(tenant_id, document_id)] = list(ast.tables)
+        pending: list[CaseChunkRecord] = []
+        for idx, page in enumerate(p for p in ast.pages if p.text.strip()):
+            pending.append(
+                CaseChunkRecord(
+                    chunk_id=str(uuid.uuid4()),
+                    tenant_id=tenant_id,
+                    case_id=case_id,
+                    document_id=document_id,
+                    page_no=page.page_no,
+                    chunk_index=idx,
+                    body=page.text,
+                    embedding=(),
+                )
+            )
+        self._pending_chunks[(tenant_id, document_id)] = pending
+
+    def get_parsed_tables(self, tenant_id: str, document_id: str) -> list[ParsedTable]:
+        return list(self._parsed_tables.get((tenant_id, document_id), []))
+
+    def get_pending_case_chunks(self, tenant_id: str, document_id: str) -> list[CaseChunkRecord]:
+        return list(self._pending_chunks.get((tenant_id, document_id), []))
+
+    def record_mapping_run(
+        self,
+        tenant_id: str,
+        document_id: str,
+        *,
+        prompt_sha256: str,
+        model_id: str,
+        input_hash: str,
+        validated_output: dict[str, Any],
+    ) -> None:
+        self._mapping_runs.append({
+            "tenant_id": tenant_id,
+            "document_id": document_id,
+            "prompt_sha256": prompt_sha256,
+            "model_id": model_id,
+            "input_hash": input_hash,
+            "validated_output": validated_output,
+        })
+
+    def save_extracted_periods(
+        self,
+        tenant_id: str,
+        case_id: str,
+        document_id: str,
+        periods_map: dict[str, dict[str, Any]],
+        *,
+        scenario: str = "ACTUAL",
+    ) -> None:
+        stored: dict[str, dict[str, Any]] = {}
+        for plabel, pdata in periods_map.items():
+            stored[plabel] = {
+                "scenario": scenario,
+                "currency": pdata.get("currency", "EUR"),
+                "scale": pdata.get("scale", "1"),
+                "extracted_fields": dict(pdata.get("extracted_fields") or {}),
+                "field_bboxes": dict(pdata.get("field_bboxes") or {}),
+            }
+        self._extracted_periods[(tenant_id, case_id)] = stored
+
+    def get_extracted_periods(self, tenant_id: str, case_id: str) -> dict[str, dict[str, Any]]:
+        return {k: dict(v) for k, v in self._extracted_periods.get((tenant_id, case_id), {}).items()}
 
     def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None:
         self._financials[(tenant_id, case_id)] = list(periods)
