@@ -46,6 +46,7 @@ from src.fdi_core.ports.ai_ports import (
 from src.fdi_core.ports.analyst_ports import (
     AnalystTrustRepositoryPort,
     EventDeliveryPort,
+    WebhookWorkflowPort,
 )
 from src.fdi_core.ports.case_ports import (
     CaseRuntimeRepositoryPort,
@@ -65,6 +66,7 @@ from src.fdi_core.ports.interfaces import (
     TenantRepositoryPort,
     WorkflowPort,
 )
+from src.fdi_core.ports.memory_adapters import InMemoryWebhookWorkflowAdapter
 from src.fdi_core.schemas.dmn import (
     CreateDmnDraftRequest,
     DmnDraftResponse,
@@ -155,6 +157,7 @@ class AppContainer:
     default_bucket: str = "fdi-mvp1-documents"
     analyst: AnalystTrustRepositoryPort = field(default_factory=InMemoryAnalystTrustRepository)
     events: EventDeliveryPort = field(default_factory=StandardWebhookEventDeliveryAdapter)
+    webhook_workflow: WebhookWorkflowPort = field(default_factory=InMemoryWebhookWorkflowAdapter)
 
 
 def _hash_payload(obj: Any) -> str:
@@ -321,6 +324,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Platform operator role required.")
         key = _validate_uuid(idempotency_key)
         validate_tenant_slug(body.tenant_slug)
+        if not settings.worm_envelope_encryption_enabled and body.data_residency_mode != "SYNTHETIC_MVP":
+            raise FdiProblemError(
+                status=422,
+                error_code="ENCRYPTION_REQUIRED_FOR_REAL_DATA",
+                title="Envelope Encryption Required",
+                detail="Only SYNTHETIC_MVP tenants are permitted until Sprint 7 WORM envelope encryption is active.",
+            )
         req_hash = _hash_payload(body.model_dump())
 
         state, cached_status, cached_body = container.idempotency.acquire(
@@ -551,6 +561,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     ) -> JSONResponse:
         tenant = _require_tenant_admin(request, actor)
         require_step_up_mfa(actor)
+        if not settings.worm_envelope_encryption_enabled and tenant.data_residency_mode != "SYNTHETIC_MVP":
+            raise FdiProblemError(
+                status=422,
+                error_code="ENCRYPTION_REQUIRED_FOR_REAL_DATA",
+                title="Envelope Encryption Required",
+                detail="Only SYNTHETIC_MVP tenants may be activated until Sprint 7 WORM envelope encryption is active.",
+            )
         key = _validate_uuid(idempotency_key)
         req_hash = _hash_payload({"tenant_id": tenant.tenant_id, "action": "activate"})
         state, cached_status, cached_body = container.idempotency.acquire(
@@ -733,6 +750,11 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         portfolio_id: str | None = None,
     ):
         tenant = resolve_host_tenant(request, container.tenants)
+        # Q6: Uniform 404 on object-level tenant/portfolio wall mismatch; 403 on role/scope/SoD denies
+        if actor.tenant_slug != tenant.tenant_slug:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+        if portfolio_id is not None and "AUDITOR" not in actor.roles and portfolio_id not in actor.allowed_portfolios:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
         if not container.policy_authorizer(
             plane="tenant",
             action=action,
@@ -741,7 +763,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             resource_portfolio_id=portfolio_id,
             correlation_id=getattr(request.state, "correlation_id", None),
         ):
-            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Requested resource was not found.")
+            raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Insufficient role or scope for this action.")
         return tenant
 
     def _allowed_portfolios(actor: ActorPrincipal) -> frozenset[str] | None:

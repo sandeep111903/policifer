@@ -1,12 +1,15 @@
-"""SSRF-Safe Standard Webhooks / CloudEvents v1.0 Delivery & Pure-Python Snapshot XLSX Exporter.
+"""SSRF-Safe IP-Pinned Standard Webhooks / CloudEvents v1.0 Delivery & Pure-Python Snapshot XLSX Exporter.
 
-Security guarantees:
+Security guarantees (Sprint 4.5 H5 hardened):
   - HTTPS-only target URLs; explicit rejection of userinfo, localhost, private RFC 1918, loopback,
-    link-local / AWS IMDS (169.254.169.254), CGNAT (100.64/10), multicast, and reserved IP ranges.
-  - DNS resolution pinning verified before every outbound delivery; HTTP redirects strictly disabled
-    (`follow_redirects=False`) so a 302 cannot pivot to internal networks.
+    link-local / AWS IMDS (169.254.169.254), CGNAT (100.64/10), NAT64 (64:ff9b::/96, 64:ff9b:1::/48),
+    IPv4-mapped IPv6 (::ffff:0:0/96 unwrapped & re-checked), multicast, and reserved IP ranges.
+  - Real IP pinning: DNS is resolved once, EVERY returned IP is validated, and the outbound TLS socket
+    connects directly to the validated literal IP address while preserving `Host` header and TLS SNI
+    (`extensions={"sni_hostname": host.encode("ascii")}`), with `follow_redirects=False`. Eliminates
+    the DNS-rebinding TOCTOU window completely.
   - Standard Webhooks signing (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<b64> ...`)
-    supporting dual-secret rotation (signs with both active and previous secret during grace window).
+    supporting dual-secret rotation (signs with both active and previous secret during 24h grace window).
 """
 
 from __future__ import annotations
@@ -42,6 +45,8 @@ BLOCKED_NETWORKS = (
     ipaddress.ip_network("224.0.0.0/4"),
     ipaddress.ip_network("240.0.0.0/4"),
     ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("64:ff9b::/96"),       # NAT64 well-known prefix (RFC 6052)
+    ipaddress.ip_network("64:ff9b:1::/48"),     # NAT64 local-use prefix (RFC 8215)
     ipaddress.ip_network("fc00::/7"),
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("ff00::/8"),
@@ -57,25 +62,53 @@ def _default_dns_resolver(host: str, port: int) -> list[str]:
 
 def _assert_public_ip(ip_str: str) -> None:
     ip_obj = ipaddress.ip_address(ip_str)
-    if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
-        raise FdiProblemError(
-            status=422,
-            error_code="WEBHOOK_SSRF_BLOCKED",
-            title="Blocked Webhook Destination",
-            detail=f"Webhook destination resolves to prohibited non-public IP address ({ip_str}).",
-        )
-    for net in BLOCKED_NETWORKS:
-        if ip_obj in net:
+    # Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:169.254.169.254) and check the inner IPv4 too
+    candidates = [ip_obj]
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        candidates.append(ip_obj.ipv4_mapped)
+    for cand in candidates:
+        if (
+            cand.is_private
+            or cand.is_loopback
+            or cand.is_link_local
+            or cand.is_multicast
+            or cand.is_reserved
+            or cand.is_unspecified
+        ):
             raise FdiProblemError(
                 status=422,
                 error_code="WEBHOOK_SSRF_BLOCKED",
                 title="Blocked Webhook Destination",
-                detail=f"Webhook destination resolves to prohibited network ({net}).",
+                detail=f"Webhook destination resolves to prohibited non-public IP address ({ip_str}).",
             )
+        for net in BLOCKED_NETWORKS:
+            if cand.version == net.version and cand in net:
+                raise FdiProblemError(
+                    status=422,
+                    error_code="WEBHOOK_SSRF_BLOCKED",
+                    title="Blocked Webhook Destination",
+                    detail=f"Webhook destination resolves to prohibited network ({net}).",
+                )
+
+
+def _format_pinned_url(target_url: str, pinned_ip: str) -> tuple[str, str, str]:
+    """Return `(pinned_url, host_header, original_hostname)` connecting directly to `pinned_ip`."""
+    parsed = urlparse(target_url.strip())
+    orig_host = str(parsed.hostname or "").strip().lower()
+    port = parsed.port or 443
+    ip_obj = ipaddress.ip_address(pinned_ip)
+    ip_host = f"[{pinned_ip}]" if ip_obj.version == 6 else pinned_ip
+    netloc = f"{ip_host}:{port}"
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    pinned_url = f"https://{netloc}{path}"
+    host_header = orig_host if port == 443 else f"{orig_host}:{port}"
+    return pinned_url, host_header, orig_host
 
 
 class StandardWebhookEventDeliveryAdapter:
-    """DNS-pinned, SSRF-hardened Standard Webhooks + CloudEvents v1.0 delivery adapter."""
+    """IP-pinned, SSRF-hardened Standard Webhooks + CloudEvents v1.0 delivery adapter (H5)."""
 
     def __init__(
         self,
@@ -114,7 +147,6 @@ class StandardWebhookEventDeliveryAdapter:
             )
         port = parsed.port or 443
         try:
-            # Direct IP literal check first
             ipaddress.ip_address(host)
             ips = [host]
         except ValueError:
@@ -146,8 +178,9 @@ class StandardWebhookEventDeliveryAdapter:
         subject: str,
         correlation_id: str,
         data: dict[str, Any],
+        sequence: int | None = None,
     ) -> dict[str, Any]:
-        return {
+        ce: dict[str, Any] = {
             "specversion": "1.0",
             "id": str(uuid.uuid4()),
             "source": f"urn:fdi-core:tenant:{tenant_slug}",
@@ -158,6 +191,9 @@ class StandardWebhookEventDeliveryAdapter:
             "correlationid": correlation_id,
             "data": data,
         }
+        if sequence is not None:
+            ce["sequence"] = sequence
+        return ce
 
     def sign_payload(
         self,
@@ -185,24 +221,32 @@ class StandardWebhookEventDeliveryAdapter:
         cloudevent: dict[str, Any],
         secrets: list[str],
     ) -> tuple[bool, int | None, str | None]:
-        """Re-validate DNS at delivery time (prevents DNS rebinding) and POST with redirects disabled."""
+        """Resolve & validate DNS once, then connect directly to the pinned IP with Host + TLS SNI (H5)."""
         try:
-            self.validate_target_url(target_url)
+            validated_ips = self.validate_target_url(target_url)
         except FdiProblemError as exc:
             return False, None, f"{exc.error_code}: {exc.detail}"
 
+        pinned_ip = validated_ips[0]
+        pinned_url, host_header, orig_host = _format_pinned_url(target_url, pinned_ip)
         body_bytes = json.dumps(cloudevent, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ts = int(time.time())
         sig = self.sign_payload(webhook_id=webhook_id, timestamp=ts, body_bytes=body_bytes, secrets=secrets)
         headers = {
+            "Host": host_header,
             "Content-Type": "application/cloudevents+json",
             "webhook-id": webhook_id,
             "webhook-timestamp": str(ts),
             "webhook-signature": sig,
         }
+        extensions = {
+            "sni_hostname": orig_host.encode("ascii"),
+            "pinned_ip": pinned_ip,
+        }
         try:
             with httpx.Client(timeout=self._timeout_s, follow_redirects=False, transport=self._transport) as client:
-                resp = client.post(target_url, content=body_bytes, headers=headers)
+                req = client.build_request("POST", pinned_url, content=body_bytes, headers=headers, extensions=extensions)
+                resp = client.send(req)
             if 200 <= resp.status_code < 300:
                 return True, resp.status_code, None
             if 300 <= resp.status_code < 400:
@@ -220,8 +264,11 @@ def render_snapshot_xlsx(snapshot_payload: dict[str, Any]) -> bytes:
     for period in snapshot_payload.get("periods", []):
         plabel = str(period.get("period_label", ""))
         curr = str(period.get("currency", "EUR"))
+        prov_map = period.get("field_provenance") or {}
         for fid, val in sorted((period.get("extracted_fields") or {}).items()):
-            rows.append([plabel, str(fid), "EXTRACTED", str(val), curr, "DOCUMENT"])
+            p_info = prov_map.get(fid) if isinstance(prov_map, dict) else None
+            p_label = str(p_info.get("provenance_type", "DOCUMENT")) if isinstance(p_info, dict) else "DOCUMENT"
+            rows.append([plabel, str(fid), "EXTRACTED", str(val), curr, p_label])
         for fid, val in sorted((period.get("derived_fields") or {}).items()):
             rows.append([plabel, str(fid), "DERIVED", str(val), curr, "DMN_DERIVED"])
         for rid, rmeta in sorted((period.get("ratios") or {}).items()):

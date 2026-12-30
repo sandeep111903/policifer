@@ -20,6 +20,7 @@ class FdiProblemError(Exception):
         detail: str,
         headers: dict[str, str] | None = None,
         retry_after_seconds: int | None = None,
+        extensions: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(detail)
         self.status = status
@@ -28,6 +29,7 @@ class FdiProblemError(Exception):
         self.detail = detail
         self.headers = dict(headers or {})
         self.retry_after_seconds = retry_after_seconds
+        self.extensions = dict(extensions or {})
         if retry_after_seconds is not None:
             self.headers["Retry-After"] = str(retry_after_seconds)
 
@@ -45,6 +47,9 @@ async def fdi_problem_handler(request: Request, exc: FdiProblemError) -> JSONRes
     }
     if exc.retry_after_seconds is not None:
         payload["retry_after_seconds"] = exc.retry_after_seconds
+    for ext_k, ext_v in exc.extensions.items():
+        if ext_k not in payload:
+            payload[ext_k] = ext_v
     headers = {"X-Correlation-ID": correlation_id, **exc.headers}
     return JSONResponse(
         status_code=exc.status,

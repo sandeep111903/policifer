@@ -1,10 +1,18 @@
-"""Pydantic v2 DTO Contracts for Sprint 4 (Analyst Trust, Overrides, Carry-Over, Snapshots, Machine Auth & Webhooks)."""
+"""Pydantic v2 DTO Contracts for Sprint 4/4.5 (Analyst Trust, Overrides, Carry-Over, Snapshots, Machine Auth & Webhooks)."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class _StrictModel(BaseModel):
+    """Base model enforcing strict contract schema (`extra='forbid'`) across all Sprint 4/4.5 DTOs."""
+
+    model_config = ConfigDict(extra="forbid")
+
 
 # ---------------------------------------------------------------------------
 # Group 5A: Row Viewer, Remap / Split / Combine / Exclude & Synonym Proposal
@@ -13,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 RemapAction = Literal["MAP", "SPLIT", "COMBINE", "EXCLUDE"]
 
 
-class ExtractedRowItem(BaseModel):
+class ExtractedRowItem(_StrictModel):
     table_row_id: str
     table_ref: str
     row_ref: str
@@ -23,18 +31,19 @@ class ExtractedRowItem(BaseModel):
     mapped_fields: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class ExtractedRowListResponse(BaseModel):
+class ExtractedRowListResponse(_StrictModel):
     case_id: str
+    document_id: str
     rows: list[ExtractedRowItem]
     next_cursor: str | None = None
 
 
-class RowRemapAllocation(BaseModel):
+class RowRemapAllocation(_StrictModel):
     field_id: str = Field(..., min_length=1, max_length=120)
     weight_pct: float = Field(default=100.0, gt=0.0, le=100.0)
 
 
-class RowRemapRequest(BaseModel):
+class RowRemapRequest(_StrictModel):
     period_label: str = Field(..., min_length=1, max_length=32)
     table_row_ids: list[str] = Field(..., min_length=1)
     action: RemapAction
@@ -43,8 +52,32 @@ class RowRemapRequest(BaseModel):
     propose_synonym: bool = False
     synonym_label: str | None = Field(default=None, max_length=256)
 
+    @model_validator(mode="after")
+    def _validate_remap_semantics(self) -> RowRemapRequest:
+        if self.action == "MAP":
+            if len(self.allocations) != 1:
+                raise ValueError("MAP action requires exactly 1 target allocation.")
+            if abs(Decimal(str(self.allocations[0].weight_pct)) - Decimal(100)) > Decimal("0.001"):
+                raise ValueError("MAP allocation weight_pct must equal 100.0.")
+        elif self.action == "COMBINE":
+            if len(self.table_row_ids) < 2:
+                raise ValueError("COMBINE action requires at least 2 source table_row_ids.")
+            if len(self.allocations) != 1:
+                raise ValueError("COMBINE action requires exactly 1 target allocation.")
+            if abs(Decimal(str(self.allocations[0].weight_pct)) - Decimal(100)) > Decimal("0.001"):
+                raise ValueError("COMBINE allocation weight_pct must equal 100.0.")
+        elif self.action == "SPLIT":
+            if len(self.allocations) < 2:
+                raise ValueError("SPLIT action requires at least 2 target allocations.")
+            total_pct = sum(Decimal(str(a.weight_pct)) for a in self.allocations)
+            if abs(total_pct - Decimal(100)) > Decimal("0.001"):
+                raise ValueError(f"SPLIT allocation weights must sum to 100.0%, got {total_pct}%.")
+        elif self.action == "EXCLUDE" and self.allocations:
+            raise ValueError("EXCLUDE action must not specify target allocations.")
+        return self
 
-class RowRemapResponse(BaseModel):
+
+class RowRemapResponse(_StrictModel):
     case_id: str
     period_label: str
     action: RemapAction
@@ -63,7 +96,7 @@ class RowRemapResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class ConflictCandidate(BaseModel):
+class ConflictCandidate(_StrictModel):
     source_document_id: str | None = None
     source_label: str
     value: str
@@ -72,7 +105,7 @@ class ConflictCandidate(BaseModel):
     reported_date: str | None = None
 
 
-class ConflictCardResponse(BaseModel):
+class ConflictCardResponse(_StrictModel):
     conflict_id: str
     case_id: str
     period_label: str
@@ -89,31 +122,32 @@ class ConflictCardResponse(BaseModel):
     approval_id: str | None = None
 
 
-class ConflictCardListResponse(BaseModel):
+class ConflictCardListResponse(_StrictModel):
     case_id: str
     conflicts: list[ConflictCardResponse]
     next_cursor: str | None = None
 
 
-class ConflictResolveRequest(BaseModel):
+class ConflictResolveRequest(_StrictModel):
     chosen_candidate_idx: int = Field(..., ge=0)
     rationale: str = Field(..., min_length=5, max_length=1000)
 
 
 # ---------------------------------------------------------------------------
-# Group 5C: 5-W Override Lock, Tier-1 Waivers & WORM Audit Log
+# Group 5C: 5-W Override Lock, Tier-1 Waivers & WORM Audit Trail
 # ---------------------------------------------------------------------------
 
 
-class MaterialityPolicyConfig(BaseModel):
-    """Tenant-configurable materiality threshold for peer-FS 4-eyes routing (default 5.0%)."""
+class MaterialityPolicyConfig(_StrictModel):
+    """Read-only active materiality policy (fixed 5.0% platform default in Sprint 4.5; governed Policy Overlay DMN in Sprint 5)."""
 
     materiality_threshold_pct: float = Field(default=5.0, ge=0.0, le=100.0)
     require_peer_for_tier1_fields: bool = True
     require_peer_for_bcr_inputs: bool = True
+    source: Literal["PLATFORM_DEFAULT_MVP", "POLICY_OVERLAY_DMN"] = "PLATFORM_DEFAULT_MVP"
 
 
-class OverrideCreateRequest(BaseModel):
+class OverrideCreateRequest(_StrictModel):
     period_label: str = Field(..., min_length=1, max_length=32)
     field_id: str = Field(..., min_length=1, max_length=120)
     new_value: str = Field(..., min_length=1, max_length=64)
@@ -121,7 +155,7 @@ class OverrideCreateRequest(BaseModel):
     where_provenance: dict[str, Any] = Field(default_factory=dict)
 
 
-class OverrideResponse(BaseModel):
+class OverrideResponse(_StrictModel):
     case_id: str
     period_label: str
     field_id: str
@@ -137,15 +171,15 @@ class OverrideResponse(BaseModel):
     case_row_version: int
 
 
-class Tier1WaiverRequest(BaseModel):
+class Tier1WaiverRequest(_StrictModel):
     period_label: str = Field(..., min_length=1, max_length=32)
-    check_id: str = Field(..., pattern=r"^C-(01|03|04|05|08|10|12)$")
+    check_id: str | None = Field(default=None, pattern=r"^C-(01|03|04|05|08|10|12)$")
     why_rationale: str = Field(..., min_length=10, max_length=1500)
     waiver_document_id: str | None = None
     where_provenance: dict[str, Any] = Field(default_factory=dict)
 
 
-class Tier1WaiverResponse(BaseModel):
+class Tier1WaiverResponse(_StrictModel):
     case_id: str
     period_label: str
     check_id: str
@@ -155,7 +189,7 @@ class Tier1WaiverResponse(BaseModel):
     audit_entry_hash: str
 
 
-class AuditLogEntryResponse(BaseModel):
+class AuditLogEntryResponse(_StrictModel):
     audit_id: str
     chain_seq: int
     case_id: str | None = None
@@ -174,9 +208,10 @@ class AuditLogEntryResponse(BaseModel):
     when_utc: str
 
 
-class AuditLogListResponse(BaseModel):
+class AuditLogListResponse(_StrictModel):
     entries: list[AuditLogEntryResponse]
     chain_valid: bool = True
+    chain_head_hash: str | None = None
     next_cursor: str | None = None
 
 
@@ -185,7 +220,7 @@ class AuditLogListResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class ApprovalRequestResponse(BaseModel):
+class ApprovalRequestResponse(_StrictModel):
     approval_id: str
     case_id: str | None = None
     portfolio_id: str | None = None
@@ -202,12 +237,12 @@ class ApprovalRequestResponse(BaseModel):
     decision_rationale: str | None = None
 
 
-class ApprovalListResponse(BaseModel):
+class ApprovalListResponse(_StrictModel):
     approvals: list[ApprovalRequestResponse]
     next_cursor: str | None = None
 
 
-class ApprovalDecisionRequest(BaseModel):
+class ApprovalDecisionRequest(_StrictModel):
     decision: Literal["APPROVE", "REJECT"]
     rationale: str = Field(..., min_length=5, max_length=1500)
 
@@ -217,7 +252,7 @@ class ApprovalDecisionRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class CarryOverPeriodCandidate(BaseModel):
+class CarryOverPeriodCandidate(_StrictModel):
     period_label: str
     source_snapshot_id: str
     source_snapshot_version: int
@@ -226,19 +261,19 @@ class CarryOverPeriodCandidate(BaseModel):
     already_present_in_case: bool
 
 
-class CarryOverPreviewResponse(BaseModel):
+class CarryOverPreviewResponse(_StrictModel):
     case_id: str
     counterparty_id: str
     latest_snapshot_id: str | None = None
     available_periods: list[CarryOverPeriodCandidate] = Field(default_factory=list)
 
 
-class CarryOverApplyRequest(BaseModel):
+class CarryOverApplyRequest(_StrictModel):
     periods: list[str] = Field(..., min_length=1)
     overwrite_existing: bool = False
 
 
-class CarryOverApplyResponse(BaseModel):
+class CarryOverApplyResponse(_StrictModel):
     case_id: str
     source_snapshot_id: str
     carried_periods: list[str]
@@ -246,7 +281,7 @@ class CarryOverApplyResponse(BaseModel):
     case_row_version: int
 
 
-class MissingDocCreateRequest(BaseModel):
+class MissingDocCreateRequest(_StrictModel):
     period_label: str | None = Field(default=None, max_length=32)
     required_doc_category: Literal[
         "CAT1_STATUTORY_ACCOUNTS",
@@ -258,13 +293,13 @@ class MissingDocCreateRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
 
 
-class MissingDocPatchRequest(BaseModel):
+class MissingDocPatchRequest(_StrictModel):
     status: Literal["MISSING", "REQUESTED", "RECEIVED", "WAIVED"]
     resolved_document_id: str | None = None
     reason: str | None = Field(default=None, max_length=500)
 
 
-class MissingDocResponse(BaseModel):
+class MissingDocResponse(_StrictModel):
     missing_doc_id: str
     case_id: str
     period_label: str | None = None
@@ -274,13 +309,13 @@ class MissingDocResponse(BaseModel):
     resolved_document_id: str | None = None
 
 
-class MissingDocListResponse(BaseModel):
+class MissingDocListResponse(_StrictModel):
     case_id: str
     missing_documents: list[MissingDocResponse]
     next_cursor: str | None = None
 
 
-class DocumentViewerUrlResponse(BaseModel):
+class DocumentViewerUrlResponse(_StrictModel):
     document_id: str
     viewer_url: str
     expires_in_s: int
@@ -292,11 +327,11 @@ class DocumentViewerUrlResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SnapshotFreezeRequest(BaseModel):
+class SnapshotFreezeRequest(_StrictModel):
     signoff_note: str = Field(..., min_length=5, max_length=1500)
 
 
-class SnapshotResponse(BaseModel):
+class SnapshotResponse(_StrictModel):
     snapshot_id: str
     case_id: str
     counterparty_id: str
@@ -306,6 +341,7 @@ class SnapshotResponse(BaseModel):
     periods_covered: list[str]
     neutral_dmn_sha256: str
     payload_sha256: str
+    prev_snapshot_sha256: str | None = None
     s3_anchor_uri: str
     object_lock_mode: Literal["GOVERNANCE"] = "GOVERNANCE"
     retention_until: str
@@ -313,12 +349,12 @@ class SnapshotResponse(BaseModel):
     signoff_note: str | None = None
 
 
-class SnapshotListResponse(BaseModel):
+class SnapshotListResponse(_StrictModel):
     snapshots: list[SnapshotResponse]
     next_cursor: str | None = None
 
 
-class SnapshotExportResponse(BaseModel):
+class SnapshotExportResponse(_StrictModel):
     snapshot_id: str
     export_format: Literal["JSON", "XLSX"]
     download_url: str
@@ -332,17 +368,17 @@ class SnapshotExportResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class WebhookCreateRequest(BaseModel):
+class WebhookCreateRequest(_StrictModel):
     target_url: str = Field(..., min_length=10, max_length=1024)
     event_types: list[str] = Field(..., min_length=1)
     signing_secret: str = Field(..., min_length=16, max_length=256)
 
 
-class WebhookRotateSecretRequest(BaseModel):
+class WebhookRotateSecretRequest(_StrictModel):
     new_signing_secret: str = Field(..., min_length=16, max_length=256)
 
 
-class WebhookResponse(BaseModel):
+class WebhookResponse(_StrictModel):
     subscription_id: str
     target_url: str
     event_types: list[str]
@@ -351,15 +387,29 @@ class WebhookResponse(BaseModel):
     is_active: bool = True
 
 
-class WebhookListResponse(BaseModel):
+class WebhookListResponse(_StrictModel):
     subscriptions: list[WebhookResponse]
     next_cursor: str | None = None
 
 
-class OutboxEventResponse(BaseModel):
+class WebhookDeleteResponse(_StrictModel):
+    subscription_id: str
+    is_active: bool = False
+    audit_chain_seq: int
+
+
+class WebhookTestPingResponse(_StrictModel):
+    subscription_id: str
+    delivered: bool
+    http_status: int | None = None
+    error: str | None = None
+
+
+class OutboxEventResponse(_StrictModel):
     event_id: str
     event_type: str
     subject_id: str | None = None
+    subject_seq: int | None = None
     correlation_id: str
     delivery_status: Literal["PENDING", "DELIVERED", "DEAD_LETTER"]
     attempts: int
@@ -367,12 +417,12 @@ class OutboxEventResponse(BaseModel):
     cloudevent: dict[str, Any]
 
 
-class OutboxListResponse(BaseModel):
+class OutboxListResponse(_StrictModel):
     events: list[OutboxEventResponse]
     next_cursor: str | None = None
 
 
-class OutboxRedeliverResponse(BaseModel):
+class OutboxRedeliverResponse(_StrictModel):
     event_id: str
     delivery_status: Literal["PENDING", "DELIVERED", "DEAD_LETTER"]
     attempts: int
@@ -381,45 +431,59 @@ class OutboxRedeliverResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# P1-3: INTEGRATION_CLIENT bank-system clients (per-tenant Keycloak, `private_key_jwt`)
+# P1-3: INTEGRATION_CLIENT bank-system clients (per-tenant Keycloak, PEM-only `private_key_jwt`)
 # ---------------------------------------------------------------------------
 
 
-class MachineClientCreateRequest(BaseModel):
+class MachineClientCreateRequest(_StrictModel):
     """Register a bank system (e.g. Pega / LOS) as a confidential client in the tenant's Keycloak realm.
 
-    Provide exactly one of `public_key_pem` (SPKI PEM, RSA >= 2048 for RS256 or EC P-256 for ES256)
-    or `jwks_url` (public HTTPS JWKS endpoint of the bank system).
+    MVP accepts SPKI PEM public keys only (`RSA >= 2048` for RS256 or `EC P-256` for ES256);
+    remote `jwks_url` with SSRF resolution pinning is scheduled for Sprint 5.
     """
-
-    model_config = ConfigDict(extra="forbid")
 
     client_id: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]{2,63}$")
     signing_alg: Literal["RS256", "ES256"] = "RS256"
-    public_key_pem: str | None = Field(default=None, min_length=32, max_length=8192)
-    jwks_url: str | None = Field(default=None, min_length=12, max_length=2048)
+    public_key_pem: str = Field(..., min_length=32, max_length=8192)
     allowed_portfolios: list[str] = Field(..., min_length=1, max_length=100)
-    scopes: list[str] = Field(default_factory=lambda: ["cases:write", "cases:read", "documents:upload", "snapshots:read"])
+    scopes: list[str] = Field(
+        default_factory=lambda: ["cases:write", "cases:read", "documents:upload", "snapshots:read"]
+    )
     replace_existing_key: bool = False
 
-    @model_validator(mode="after")
-    def _exactly_one_key_source(self) -> MachineClientCreateRequest:
-        if (self.public_key_pem is None) == (self.jwks_url is None):
-            raise ValueError("Provide exactly one of public_key_pem or jwks_url.")
-        return self
 
-
-class MachineClientResponse(BaseModel):
+class MachineClientResponse(_StrictModel):
     client_id: str
     tenant_slug: str
     realm: str
     role: Literal["INTEGRATION_CLIENT"] = "INTEGRATION_CLIENT"
     client_authentication: Literal["private_key_jwt"] = "private_key_jwt"
     signing_alg: Literal["RS256", "ES256"]
-    key_source: Literal["PUBLIC_KEY", "JWKS_URL"]
+    key_source: Literal["PUBLIC_KEY"] = "PUBLIC_KEY"
     allowed_portfolios: list[str]
     scopes: list[str]
     token_endpoint: str
     access_token_lifespan_s: int
     created: bool
+    audit_chain_seq: int
+
+
+class MachineClientListItem(_StrictModel):
+    client_id: str
+    enabled: bool
+    signing_alg: str
+    allowed_portfolios: list[str]
+    scopes: list[str]
+
+
+class MachineClientListResponse(_StrictModel):
+    realm: str
+    clients: list[MachineClientListItem]
+    next_cursor: str | None = None
+
+
+class MachineClientDisableResponse(_StrictModel):
+    client_id: str
+    realm: str
+    enabled: bool = False
     audit_chain_seq: int

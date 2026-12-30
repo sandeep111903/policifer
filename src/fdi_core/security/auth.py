@@ -160,6 +160,8 @@ def _machine_principal_from_claims(
             title="Forbidden",
             detail="Bank-system client has no allowed portfolios.",
         )
+    raw_scopes = claims.get("fdi_scopes") or []
+    fdi_scopes = frozenset(str(s) for s in raw_scopes) if isinstance(raw_scopes, (list, tuple, set, frozenset)) else frozenset()
     return ActorPrincipal(
         sub=f"client:{azp}",
         tenant_slug=tenant_slug,
@@ -167,6 +169,7 @@ def _machine_principal_from_claims(
         acr="client_credentials",
         auth_age_seconds=999999,
         allowed_portfolios=portfolios,
+        fdi_scopes=fdi_scopes,
     )
 
 
@@ -184,6 +187,15 @@ def require_step_up_mfa(actor: ActorPrincipal) -> None:
         )
 
 
+INTEGRATION_ACTION_TO_SCOPES: dict[str, frozenset[str]] = {
+    "case:create": frozenset({"cases:write"}),
+    "case:read": frozenset({"cases:read"}),
+    "document:upload": frozenset({"documents:upload"}),
+    "snapshot:read": frozenset({"snapshots:read"}),
+    "job:read": frozenset({"cases:read", "jobs:read"}),
+}
+
+
 def evaluate_policy_local(
     *,
     plane: str,
@@ -193,6 +205,7 @@ def evaluate_policy_local(
     resource_portfolio_id: str | None = None,
     request_type: str | None = None,
     maker_actor_id: str | None = None,
+    bundle_override_actors: list[str] | tuple[str, ...] | None = None,
     correlation_id: str | None = None,
 ) -> bool:
     """Mirror of infra/local/opa/policy.rego for deterministic unit testing and defense-in-depth."""
@@ -219,33 +232,39 @@ def evaluate_policy_local(
         "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
         "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
         "ai_endpoint:warmup", "security:read", "kpi:read",
-        "webhook:manage", "machine_client:manage", "materiality:configure",
+        "webhook:read", "machine_client:read", "materiality:read",
     }:
         return True
+
+    # Balanced step-up MFA (H7 Option B): credential/egress mutations require fresh MFA
+    if "ADMIN" in actor.roles and action in {"webhook:manage", "machine_client:manage"}:
+        return mfa_ok
 
     if "FINANCIAL_SPECIALIST" in actor.roles and action in {
         "case:read", "case:create", "document:upload", "document:read",
         "spread:read", "job:read", "job:manage", "row:remap",
         "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
         "missing_doc:manage", "snapshot:read", "approval:read", "audit:read",
+        "materiality:read",
     }:
         return True
 
     if "FINANCIAL_SPECIALIST" in actor.roles and action == "snapshot:freeze":
         return mfa_ok
 
-    if "CREDIT_RISK_OFFICER" in actor.roles and action in {"approval:read", "materiality:configure"}:
+    if "CREDIT_RISK_OFFICER" in actor.roles and action in {"approval:read", "materiality:read"}:
         return True
 
-    if "INTEGRATION_CLIENT" in actor.roles and action in {
-        "case:create", "case:read", "document:upload", "snapshot:read", "job:read",
-    }:
-        return True
+    if "INTEGRATION_CLIENT" in actor.roles and (actor.roles & FDI_TENANT_ROLES) == {"INTEGRATION_CLIENT"}:
+        needed_scopes = INTEGRATION_ACTION_TO_SCOPES.get(action)
+        return bool(needed_scopes is not None and bool(actor.fdi_scopes & needed_scopes))
 
+    bundle_actors = set(bundle_override_actors or ())
     if "FINANCIAL_SPECIALIST" in actor.roles and action == "approval:decide":
         return (
             request_type in {"MATERIAL_OVERRIDE", "TIER1_WAIVER"}
             and actor.sub != maker_actor_id
+            and actor.sub not in bundle_actors
             and mfa_ok
         )
 
@@ -272,6 +291,7 @@ def evaluate_policy_local(
             "audit:export",
             "security:read",
             "config:read_redacted",
+            "materiality:read",
         }
     )
 

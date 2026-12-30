@@ -1,9 +1,11 @@
-"""Sprint 4 FastAPI Route Registration: Analyst Trust, Overrides, Carry-Over, Snapshots, Webhooks & Machine Auth."""
+"""Sprint 4 / 4.5 Hardened FastAPI Routes: Analyst Trust, ACID UoW, Approvals, Snapshots, Webhooks & Machine Auth."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Literal
@@ -11,9 +13,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import FastAPI, Header, Query, Request, Response
 
 from src.fdi_core.adapters.webhooks import render_snapshot_xlsx
+from src.fdi_core.config import settings
 from src.fdi_core.errors import FdiProblemError
 from src.fdi_core.ports.analyst_ports import (
     BCR_SENSITIVE_FIELD_IDS,
+    PLATFORM_DEFAULT_MATERIALITY_PCT,
     TIER1_BLOCKER_CHECK_IDS,
     ApprovalRequestRecord,
     AuditLogRecord,
@@ -24,7 +28,7 @@ from src.fdi_core.ports.analyst_ports import (
     VerifiedSnapshotRecord,
     WebhookSubscriptionRecord,
 )
-from src.fdi_core.ports.case_ports import PeriodFinancialState
+from src.fdi_core.ports.case_ports import FieldProvenanceMeta, PeriodFinancialState
 from src.fdi_core.ports.interfaces import (
     ActorPrincipal,
     IntegrationClientSpec,
@@ -47,6 +51,9 @@ from src.fdi_core.schemas.analyst_trust import (
     ExtractedRowItem,
     ExtractedRowListResponse,
     MachineClientCreateRequest,
+    MachineClientDisableResponse,
+    MachineClientListItem,
+    MachineClientListResponse,
     MachineClientResponse,
     MaterialityPolicyConfig,
     MissingDocCreateRequest,
@@ -67,13 +74,15 @@ from src.fdi_core.schemas.analyst_trust import (
     Tier1WaiverRequest,
     Tier1WaiverResponse,
     WebhookCreateRequest,
+    WebhookDeleteResponse,
     WebhookListResponse,
     WebhookResponse,
     WebhookRotateSecretRequest,
+    WebhookTestPingResponse,
 )
 from src.fdi_core.security.auth import require_step_up_mfa, resolve_host_tenant
 from src.fdi_core.security.http_guards import paginate_items, require_if_match_version
-from src.fdi_core.security.validators import derive_secret_path, validate_egress_url
+from src.fdi_core.security.validators import derive_secret_path
 from src.fdi_core.validation.checks import LockedAccountingValidator
 
 if TYPE_CHECKING:
@@ -81,6 +90,14 @@ if TYPE_CHECKING:
 
 SNAPSHOT_OBJECT_LOCK_MODE: Literal["GOVERNANCE"] = "GOVERNANCE"
 SNAPSHOT_RETENTION_DAYS = 365
+_TIER1_CHECK_RE = re.compile(r"^C-(01|03|04|05|08|10|12)$")
+
+_ALLOWED_MISSING_DOC_TRANSITIONS: dict[str, frozenset[str]] = {
+    "MISSING": frozenset({"MISSING", "REQUESTED", "RECEIVED", "WAIVED"}),
+    "REQUESTED": frozenset({"REQUESTED", "RECEIVED", "WAIVED"}),
+    "RECEIVED": frozenset({"RECEIVED"}),
+    "WAIVED": frozenset({"WAIVED"}),
+}
 
 
 def _parse_decimal(val: str, *, field_label: str = "value") -> Decimal:
@@ -100,18 +117,26 @@ def _fmt_dec(val: Decimal) -> str:
     return "0" if s == "-0" else s
 
 
+def _actor_role_for(actor: ActorPrincipal, preferred: tuple[str, ...]) -> str:
+    """Return the actor's actual matching role rather than a hardcoded placeholder (§4.3 / Low)."""
+    for r in preferred:
+        if r in actor.roles:
+            return r
+    return min(actor.roles) if actor.roles else preferred[0]
+
+
 def evaluate_override_materiality(
     *,
     field_id: str,
     old_value: str | None,
     new_value: str,
     failed_tier1_affected_fields: set[str],
-    threshold_pct: float,
+    threshold_pct: float = PLATFORM_DEFAULT_MATERIALITY_PCT,
 ) -> tuple[bool, list[str]]:
-    """Determine if a manual figure override requires peer Financial Specialist 4-eyes approval."""
+    """Determine if a manual figure change requires peer Financial Specialist 4-eyes approval."""
     reasons: list[str] = []
     if field_id in failed_tier1_affected_fields:
-        reasons.append("FIELD_FEEDS_FAILED_TIER1_CHECK")
+        reasons.append("FIELD_FEEDS_TIER1_CHECK")
     if field_id in BCR_SENSITIVE_FIELD_IDS:
         reasons.append("BCR_SENSITIVE_INPUT")
     new_dec = _parse_decimal(new_value, field_label="new_value")
@@ -135,31 +160,35 @@ def _period_checks(period: PeriodFinancialState) -> list[dict[str, Any]]:
     return list(raw) if isinstance(raw, list) else []
 
 
-def _failed_tier1_fields(period: PeriodFinancialState) -> set[str]:
+def _tier1_protected_fields(period: PeriodFinancialState) -> set[str]:
+    """Return fields feeding any FAILED, PENDING_WAIVER, or WAIVED Tier-1 check (§4.7)."""
     affected: set[str] = set()
     for chk in _period_checks(period):
-        if chk.get("check_id") in TIER1_BLOCKER_CHECK_IDS and chk.get("status") in {"FAILED", "PENDING_WAIVER"}:
+        if chk.get("check_id") in TIER1_BLOCKER_CHECK_IDS and chk.get("status") in {
+            "FAILED",
+            "PENDING_WAIVER",
+            "WAIVED",
+        }:
             affected.update(str(f) for f in (chk.get("affected_fields") or []))
     return affected
 
 
-def _recalculate_case_periods(
+def _snapshot_check_inputs(period: PeriodFinancialState, chk: dict[str, Any]) -> dict[str, str | None]:
+    return {str(f): period.extracted_fields.get(str(f)) for f in sorted(set(chk.get("affected_fields") or []))}
+
+
+def _compute_recalculated_periods(
     container: AppContainer,
-    tenant_id: str,
-    case_id: str,
-    periods: list[PeriodFinancialState] | None = None,
-) -> tuple[list[PeriodFinancialState], int]:
-    """Deterministically re-run locked C-01..C-14 checks + Apache KIE DMN 1.5 across all case periods."""
-    source_periods = list(periods) if periods is not None else container.cases.get_case_financials(tenant_id, case_id)
+    source_periods: list[PeriodFinancialState],
+) -> list[PeriodFinancialState]:
+    """Run C-01..C-14 + DMN 1.5 strictly OUTSIDE DB transactions (H3), preserving valid waivers (§4.6) & provenance (B4)."""
     if not source_periods:
-        c = container.cases.get_case(tenant_id, case_id)
-        return [], (c.row_version if c is not None else 1)
+        return []
     validator = LockedAccountingValidator()
     prior_map: dict[str, str] | None = None
     updated_periods: list[PeriodFinancialState] = []
 
     for period in sorted(source_periods, key=lambda p: p.period_label):
-        # Preserve any already WAIVED / PENDING_WAIVER statuses on Tier-1 checks
         prev_waivers = {
             str(c["check_id"]): c
             for c in _period_checks(period)
@@ -171,9 +200,21 @@ def _recalculate_case_periods(
             cd = item.to_dict()
             cid = str(cd["check_id"])
             if cid in prev_waivers and cd["status"] == "FAILED":
-                cd["status"] = prev_waivers[cid]["status"]
-                cd["waiver_rationale"] = prev_waivers[cid].get("waiver_rationale")
-                cd["waived_by_actor_id"] = prev_waivers[cid].get("waived_by_actor_id")
+                prev = prev_waivers[cid]
+                # §4.6: Waiver remains valid ONLY if residual and input values are unchanged
+                prev_res = prev.get("waived_residual", prev.get("residual"))
+                prev_inputs = prev.get("waived_input_values")
+                cur_inputs = _snapshot_check_inputs(period, cd)
+                residual_same = str(prev_res) == str(cd.get("residual"))
+                inputs_same = prev_inputs is None or prev_inputs == cur_inputs
+                if residual_same and inputs_same:
+                    cd["status"] = prev["status"]
+                    cd["waiver_rationale"] = prev.get("waiver_rationale")
+                    cd["waived_by_actor_id"] = prev.get("waived_by_actor_id")
+                    cd["waiver_document_id"] = prev.get("waiver_document_id")
+                    cd["waived_at"] = prev.get("waived_at")
+                    cd["waived_residual"] = prev_res
+                    cd["waived_input_values"] = prev_inputs if prev_inputs is not None else cur_inputs
             merged_checks.append(cd)
 
         dmn_inputs: dict[str, Any] = dict(period.extracted_fields)
@@ -197,16 +238,15 @@ def _recalculate_case_periods(
             dmn_model_name=dmn_eval.model_name,
             dmn_xml_sha256=dmn_eval.xml_sha256,
             narrative_brief=period.narrative_brief,
+            field_provenance=dict(period.field_provenance),
         )
         updated_periods.append(new_state)
         prior_map = dict(period.extracted_fields)
 
-    container.cases.save_period_financials(tenant_id, case_id, updated_periods)
-    case_after = container.cases.get_case(tenant_id, case_id)
-    return updated_periods, (case_after.row_version if case_after is not None else 1)
+    return updated_periods
 
 
-def _emit_outbox_and_deliver(
+def _queue_outbox_event_in_tx(
     container: AppContainer,
     tenant: TenantContext,
     *,
@@ -214,8 +254,9 @@ def _emit_outbox_and_deliver(
     subject_id: str,
     correlation_id: str,
     data: dict[str, Any],
+    tx: Any,
 ) -> OutboxEventRecord:
-    """Append CloudEvent v1.0 to outbox and attempt immediate SSRF-safe delivery to matching subscriptions."""
+    """Insert CloudEvent v1.0 into `outbox_events` INSIDE the caller's ACID UoW transaction (H3/H6/R7)."""
     ce = container.events.build_cloudevent(
         tenant_slug=tenant.tenant_slug,
         event_type=event_type,
@@ -223,47 +264,36 @@ def _emit_outbox_and_deliver(
         correlation_id=correlation_id,
         data=data,
     )
-    outbox = container.analyst.append_outbox_event(
+    return container.analyst.append_outbox_event(
         tenant.tenant_id,
         subject_id=subject_id,
         event_type=event_type,
         correlation_id=correlation_id,
         cloudevent=ce,
+        tx=tx,
     )
-    subs = [
-        s
-        for s in container.analyst.list_webhooks(tenant.tenant_id)
-        if s.is_active and (event_type in s.event_types or "*" in s.event_types)
-    ]
+
+
+def _dispatch_outbox_after_commit(
+    container: AppContainer,
+    tenant: TenantContext,
+    events: list[OutboxEventRecord],
+) -> None:
+    """Trigger async Temporal `WebhookDeliveryWorkflow` per matching active subscription AFTER commit (H6/R2)."""
+    if not events:
+        return
+    subs = [s for s in container.analyst.list_webhooks(tenant.tenant_id) if s.is_active]
     if not subs:
-        return outbox
-    all_ok = True
-    last_err: str | None = None
-    for sub in subs:
-        secrets: list[str] = []
-        active_sec = container.secrets.get_secret(sub.active_secret_ref)
-        if active_sec:
-            secrets.append(active_sec)
-        if sub.previous_secret_ref:
-            prev_sec = container.secrets.get_secret(sub.previous_secret_ref)
-            if prev_sec:
-                secrets.append(prev_sec)
-        ok, _status, err = container.events.deliver(
-            target_url=sub.target_url,
-            webhook_id=outbox.event_id,
-            cloudevent=ce,
-            secrets=secrets,
-        )
-        if not ok:
-            all_ok = False
-            last_err = err
-    return container.analyst.update_outbox_delivery(
-        tenant.tenant_id,
-        outbox.event_id,
-        delivery_status="DELIVERED" if all_ok else "DEAD_LETTER",
-        attempts=outbox.attempts + 1,
-        last_error=last_err,
-    )
+        return
+    for ev in events:
+        for sub in subs:
+            if ev.event_type in sub.event_types or "*" in sub.event_types:
+                container.webhook_workflow.dispatch_webhook_delivery(
+                    tenant_id=tenant.tenant_id,
+                    temporal_namespace=tenant.temporal_namespace,
+                    event_id=ev.event_id,
+                    subscription_id=sub.subscription_id,
+                )
 
 
 def _to_conflict_dto(c: ConflictCardRecord) -> ConflictCardResponse:
@@ -345,6 +375,7 @@ def _to_snapshot_dto(s: VerifiedSnapshotRecord) -> SnapshotResponse:
         periods_covered=s.periods_covered,
         neutral_dmn_sha256=s.neutral_dmn_sha256,
         payload_sha256=s.payload_sha256,
+        prev_snapshot_sha256=s.prev_snapshot_sha256,
         s3_anchor_uri=s.s3_anchor_uri,
         object_lock_mode=SNAPSHOT_OBJECT_LOCK_MODE,
         retention_until=s.retention_until,
@@ -369,6 +400,7 @@ def _to_outbox_dto(o: OutboxEventRecord) -> OutboxEventResponse:
         event_id=o.event_id,
         event_type=o.event_type,
         subject_id=o.subject_id,
+        subject_seq=o.subject_seq,
         correlation_id=o.correlation_id,
         delivery_status=o.delivery_status,  # type: ignore[arg-type]
         attempts=o.attempts,
@@ -387,18 +419,40 @@ def _authorize(
     portfolio_id: str | None = None,
     request_type: str | None = None,
     maker_actor_id: str | None = None,
+    bundle_override_actors: list[str] | tuple[str, ...] | None = None,
     correlation_id: str | None = None,
 ) -> None:
-    allowed = container.policy_authorizer(
-        plane=plane,
-        action=action,
-        actor=actor,
-        resource_tenant_slug=tenant_slug,
-        resource_portfolio_id=portfolio_id,
-        request_type=request_type,
-        maker_actor_id=maker_actor_id,
-        correlation_id=correlation_id,
-    )
+    """Enforce OPA + uniform 404 on object-level denies vs 403 on role/SoD denies (Q6)."""
+    # Object-level tenant or portfolio wall mismatch -> uniform 404 (prevents BOLA/IDOR existence leaks)
+    if tenant_slug is not None and actor.tenant_slug != tenant_slug:
+        raise FdiProblemError(
+            status=404,
+            error_code="RESOURCE_NOT_FOUND",
+            title="Not Found",
+            detail="Requested resource was not found.",
+        )
+    if portfolio_id is not None and "AUDITOR" not in actor.roles and portfolio_id not in actor.allowed_portfolios:
+        raise FdiProblemError(
+            status=404,
+            error_code="RESOURCE_NOT_FOUND",
+            title="Not Found",
+            detail="Requested resource was not found.",
+        )
+
+    authz_kwargs: dict[str, Any] = {
+        "plane": plane,
+        "action": action,
+        "actor": actor,
+        "resource_tenant_slug": tenant_slug,
+        "resource_portfolio_id": portfolio_id,
+        "request_type": request_type,
+        "maker_actor_id": maker_actor_id,
+        "correlation_id": correlation_id,
+    }
+    if bundle_override_actors is not None:
+        authz_kwargs["bundle_override_actors"] = list(bundle_override_actors)
+
+    allowed = container.policy_authorizer(**authz_kwargs)
     if not allowed:
         raise FdiProblemError(
             status=403,
@@ -408,17 +462,104 @@ def _authorize(
         )
 
 
+def _require_active_user(container: AppContainer, tenant: TenantContext, actor: ActorPrincipal) -> None:
+    """Verify human actor is still active in Keycloak on binding transitions (§4.1)."""
+    if not container.idp.is_user_active(tenant.keycloak_realm, actor.sub):
+        raise FdiProblemError(
+            status=401,
+            error_code="USER_INACTIVE",
+            title="Unauthorized",
+            detail="Actor account is disabled or no longer active in the identity provider.",
+        )
+
+
+def _set_replay_etag(response: Response, cached_body: dict[str, Any]) -> None:
+    ver = cached_body.get("case_row_version") or cached_body.get("row_version")
+    if isinstance(ver, int):
+        response.headers["ETag"] = f'"{ver}"'
+
+
+def _assert_no_duplicate_pending_cell(
+    container: AppContainer,
+    tenant_id: str,
+    case_id: str,
+    period_label: str,
+    field_ids: list[str],
+    *,
+    tx: Any = None,
+) -> None:
+    """Enforce max 1 PENDING approval per (case, period, field) (§4.5)."""
+    want = set(field_ids)
+    for appr in container.analyst.list_approvals(tenant_id, status="PENDING", tx=tx):
+        if appr.case_id != case_id or appr.request_type != "MATERIAL_OVERRIDE":
+            continue
+        diff = appr.diff_summary
+        if diff.get("period_label") != period_label:
+            continue
+        existing_fields: set[str] = set()
+        if diff.get("field_id"):
+            existing_fields.add(str(diff["field_id"]))
+        for chg in diff.get("field_changes") or []:
+            if chg.get("field_id"):
+                existing_fields.add(str(chg["field_id"]))
+        overlap = sorted(want & existing_fields)
+        if overlap:
+            raise FdiProblemError(
+                status=409,
+                error_code="PENDING_APPROVAL_EXISTS",
+                title="Conflict",
+                detail=f"A pending peer approval already exists for {period_label}:{','.join(overlap)}.",
+            )
+
+
+def _assert_case_mutable(case: Any) -> None:
+    if case.status == "FROZEN":
+        raise FdiProblemError(
+            status=409,
+            error_code="CASE_ALREADY_FROZEN",
+            title="Conflict",
+            detail="Case is frozen and cannot be modified.",
+        )
+
+
+def _updated_provenance(
+    period: PeriodFinancialState,
+    field_id: str,
+    *,
+    status: str,
+    field_type: str,
+    provenance_type: str,
+    is_override_locked: bool,
+    override_lock_tier: str,
+    pending_approval_id: str | None = None,
+    conflict_state: str | None = None,
+    carried_from_snapshot_id: str | None = None,
+) -> FieldProvenanceMeta:
+    prev = period.field_provenance.get(field_id)
+    return FieldProvenanceMeta(
+        financial_state_id=prev.financial_state_id if prev is not None else None,
+        status=status,
+        field_type=field_type,
+        provenance_type=provenance_type,
+        carried_from_snapshot_id=carried_from_snapshot_id or (prev.carried_from_snapshot_id if prev else None),
+        source_document_id=prev.source_document_id if prev is not None else None,
+        is_override_locked=is_override_locked,
+        override_lock_tier=override_lock_tier,
+        pending_approval_id=pending_approval_id,
+        conflict_state=conflict_state if conflict_state is not None else (prev.conflict_state if prev else "NONE"),
+    )
+
+
 def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
-    """Mount all Sprint 4 Analyst Trust, Carry-Over, Snapshot, Machine Auth & Webhook routes."""
+    """Mount all Sprint 4/4.5 Analyst Trust, Carry-Over, Snapshot, Machine Auth & Webhook routes."""
     from src.fdi_core.main import _hash_payload as _canonical_hash
     from src.fdi_core.main import _validate_uuid as _require_idempotency_key
 
     def _resolve_actor(request: Request) -> ActorPrincipal:
-        # Humans and bank systems both present Keycloak-issued JWTs verified by the same resolver.
         return container.actor_resolver(request)
 
-    def _load_case_or_404(tenant_id: str, case_id: str) -> Any:
-        rec = container.cases.get_case(tenant_id, case_id)
+    def _load_case_or_404(tenant_id: str, case_id: str, *, tx: Any = None) -> Any:
+        rec = container.cases.get_case(tenant_id, case_id, tx=tx)
         if rec is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
         return rec
@@ -427,9 +568,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     # GROUP 5A: ROW VIEWER & ROW REMAP / SPLIT / COMBINE / EXCLUDE
     # =========================================================================
 
-    @app.get("/fdi-core/v1/cases/{case_id}/rows", response_model=ExtractedRowListResponse, tags=["Analyst Trust"])
-    def list_case_rows(
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/documents/{doc_id}/rows",
+        response_model=ExtractedRowListResponse,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "spread:read"},
+    )
+    def list_document_rows(
         case_id: str,
+        doc_id: str,
         request: Request,
         limit: int = Query(default=50, ge=1, le=200),
         cursor: str | None = Query(default=None),
@@ -437,7 +584,18 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="spread:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="spread:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        doc = container.cases.get_document(tenant.tenant_id, case_id, doc_id)
+        if doc is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Document not found.")
 
         mappings = container.analyst.list_row_mappings(tenant.tenant_id, case_id)
         by_row: dict[str, list[dict[str, Any]]] = {}
@@ -450,28 +608,41 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             })
 
         items: list[ExtractedRowItem] = []
-        for doc in container.cases.list_documents(tenant.tenant_id, case_id):
-            for tbl in container.cases.get_parsed_tables(tenant.tenant_id, doc.document_id):
-                for row in tbl.rows:
-                    row_key = f"{doc.document_id}:{tbl.table_ref}:{row.row_ref}"
-                    bbox_dict = None
-                    if row.bbox is not None:
-                        bbox_dict = {"page_no": row.bbox.page_no, "x0": row.bbox.x0, "y0": row.bbox.y0, "x1": row.bbox.x1, "y1": row.bbox.y1}
-                    items.append(
-                        ExtractedRowItem(
-                            table_row_id=row_key,
-                            table_ref=tbl.table_ref,
-                            row_ref=row.row_ref,
-                            label_orig=row.label_orig,
-                            period_values=dict(row.period_values),
-                            bbox=bbox_dict,
-                            mapped_fields=by_row.get(row_key, by_row.get(row.row_ref, [])),
-                        )
+        for tbl in container.cases.get_parsed_tables(tenant.tenant_id, doc.document_id):
+            for row in tbl.rows:
+                # H8/R6: expose real fin_table_rows.id UUID
+                row_uuid = row.table_row_id or str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant.tenant_id}:{doc.document_id}:{tbl.table_ref}:{row.row_ref}")
+                )
+                bbox_dict = None
+                if row.bbox is not None:
+                    bbox_dict = {
+                        "page_no": row.bbox.page_no,
+                        "x0": row.bbox.x0,
+                        "y0": row.bbox.y0,
+                        "x1": row.bbox.x1,
+                        "y1": row.bbox.y1,
+                    }
+                items.append(
+                    ExtractedRowItem(
+                        table_row_id=row_uuid,
+                        table_ref=tbl.table_ref,
+                        row_ref=row.row_ref,
+                        label_orig=row.label_orig,
+                        period_values=dict(row.period_values),
+                        bbox=bbox_dict,
+                        mapped_fields=by_row.get(row_uuid, by_row.get(row.row_ref, [])),
                     )
+                )
         page, next_cur = paginate_items(items, limit=limit, cursor=cursor)
-        return ExtractedRowListResponse(case_id=case_id, rows=page, next_cursor=next_cur)
+        return ExtractedRowListResponse(case_id=case_id, document_id=doc_id, rows=page, next_cursor=next_cur)
 
-    @app.post("/fdi-core/v1/cases/{case_id}/rows/remap", response_model=RowRemapResponse, tags=["Analyst Trust"])
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/rows/remap",
+        response_model=RowRemapResponse,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "row:remap"},
+    )
     def remap_case_rows(
         case_id: str,
         payload: RowRemapRequest,
@@ -483,83 +654,119 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="row:remap", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        require_if_match_version(if_match, case.row_version)
+        _authorize(
+            container,
+            plane="tenant",
+            action="row:remap",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        # Sec M1: Check Idempotency-Key replay BEFORE If-Match so retries of succeeded mutations never 412
         idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/rows/remap"
         req_hash = _canonical_hash({"case_id": case_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/cases/{case_id}/rows/remap",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
         if state == "REPLAY" and cached_body is not None and cached_status is not None:
             response.status_code = cached_status
+            _set_replay_etag(response, cached_body)
             return RowRemapResponse(**cached_body)
 
         try:
-            # Strict SPLIT sum == 100% validation
-            if payload.action == "SPLIT":
-                if len(payload.allocations) < 2:
-                    raise FdiProblemError(status=422, error_code="INVALID_SPLIT_ALLOCATION", title="Validation Error", detail="SPLIT action requires at least 2 target allocations.")
-                total_pct = sum(Decimal(str(a.weight_pct)) for a in payload.allocations)
-                if abs(total_pct - Decimal(100)) > Decimal("0.001"):
-                    raise FdiProblemError(status=422, error_code="SPLIT_WEIGHTS_MUST_SUM_100", title="Validation Error", detail=f"SPLIT allocation weights must sum to 100%, got {total_pct}%.")
-            elif payload.action in {"MAP", "COMBINE"} and len(payload.allocations) != 1:
-                raise FdiProblemError(status=422, error_code="INVALID_REMAP_ALLOCATION", title="Validation Error", detail=f"{payload.action} action requires exactly 1 target field allocation.")
+            _assert_case_mutable(case)
+            require_if_match_version(if_match, case.row_version)
 
-            # Resolve row values for the target period from parsed tables
+            # Resolve row values & real UUIDs from parsed tables
             row_values: dict[str, Decimal] = {}
             row_labels: dict[str, str] = {}
+            canonical_row_ids: dict[str, str] = {}
             for doc in container.cases.list_documents(tenant.tenant_id, case_id):
                 for tbl in container.cases.get_parsed_tables(tenant.tenant_id, doc.document_id):
                     for r in tbl.rows:
-                        rk = f"{doc.document_id}:{tbl.table_ref}:{r.row_ref}"
+                        row_uuid = r.table_row_id or str(
+                            uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant.tenant_id}:{doc.document_id}:{tbl.table_ref}:{r.row_ref}")
+                        )
+                        legacy_rk = f"{doc.document_id}:{tbl.table_ref}:{r.row_ref}"
                         raw_v = r.period_values.get(payload.period_label)
-                        if raw_v is not None:
-                            dec_v = _parse_decimal(raw_v, field_label=r.row_ref)
-                            row_values[rk] = dec_v
-                            row_values[r.row_ref] = dec_v
-                        row_labels[rk] = r.label_orig
-                        row_labels[r.row_ref] = r.label_orig
+                        for alias in (row_uuid, legacy_rk, r.row_ref):
+                            canonical_row_ids[alias] = row_uuid
+                            row_labels[alias] = r.label_orig
+                            if raw_v is not None:
+                                row_values[alias] = _parse_decimal(raw_v, field_label=r.row_ref)
 
+            resolved_row_ids = [canonical_row_ids.get(rid, rid) for rid in payload.table_row_ids]
             periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
             target_period = next((p for p in periods if p.period_label == payload.period_label), None)
             if target_period is None:
-                raise FdiProblemError(status=404, error_code="PERIOD_NOT_FOUND", title="Not Found", detail=f"Period '{payload.period_label}' not found in case.")
+                raise FdiProblemError(
+                    status=404,
+                    error_code="PERIOD_NOT_FOUND",
+                    title="Not Found",
+                    detail=f"Period '{payload.period_label}' not found in case.",
+                )
 
-            combined_source = sum((row_values.get(rid, Decimal(0)) for rid in payload.table_row_ids), Decimal(0))
             affected_fields: list[str] = []
             mapping_recs: list[RowMappingRecord] = []
             proposed_changes: list[dict[str, Any]] = []
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
             if payload.action == "EXCLUDE":
-                for rid in payload.table_row_ids:
-                    mapping_recs.append(
-                        RowMappingRecord(
-                            mapping_id="",
-                            tenant_id=tenant.tenant_id,
-                            case_id=case_id,
-                            period_label=payload.period_label,
-                            table_row_id=rid,
-                            field_id="__EXCLUDED__",
-                            action="EXCLUDE",
-                            weight_pct=100.0,
-                            contributed_value="0",
-                            mapped_by_actor_id=actor.sub,
+                # H8: Deduct prior contributed_value from mapped financial_state_id; audit unmapped exclusions cleanly
+                existing_maps = container.analyst.list_row_mappings(tenant.tenant_id, case_id)
+                deductions_by_field: dict[str, Decimal] = {}
+                excluded_rows_by_field: dict[str, list[tuple[str, Decimal]]] = {}
+                for rid in resolved_row_ids:
+                    prior_for_row = [
+                        m
+                        for m in existing_maps
+                        if m.period_label == payload.period_label
+                        and m.action != "EXCLUDE"
+                        and m.table_row_id == rid
+                        and m.contributed_value is not None
+                    ]
+                    if prior_for_row:
+                        latest_m = prior_for_row[-1]
+                        c_dec = _parse_decimal(str(latest_m.contributed_value), field_label="contributed_value")
+                        deductions_by_field[latest_m.field_id] = deductions_by_field.get(latest_m.field_id, Decimal(0)) + c_dec
+                        excluded_rows_by_field.setdefault(latest_m.field_id, []).append((rid, c_dec))
+
+                for fid, ded in deductions_by_field.items():
+                    old_val_str = target_period.extracted_fields.get(fid)
+                    old_dec = _parse_decimal(old_val_str, field_label=fid) if old_val_str is not None else Decimal(0)
+                    new_val_str = _fmt_dec(old_dec - ded)
+                    proposed_changes.append({"field_id": fid, "old_value": old_val_str, "new_value": new_val_str})
+                    affected_fields.append(fid)
+                    for rid, c_dec in excluded_rows_by_field.get(fid, []):
+                        mapping_recs.append(
+                            RowMappingRecord(
+                                mapping_id="",
+                                tenant_id=tenant.tenant_id,
+                                case_id=case_id,
+                                period_label=payload.period_label,
+                                table_row_id=rid,
+                                field_id=fid,
+                                action="EXCLUDE",
+                                weight_pct=100.0,
+                                contributed_value=_fmt_dec(-c_dec),
+                                mapped_by_actor_id=actor.sub,
+                            )
                         )
-                    )
             else:
+                combined_source = sum((row_values.get(rid, Decimal(0)) for rid in payload.table_row_ids), Decimal(0))
                 for alloc in payload.allocations:
                     contrib = (combined_source * Decimal(str(alloc.weight_pct)) / Decimal(100)).quantize(Decimal("0.01"))
                     new_val_str = _fmt_dec(contrib)
                     old_val_str = target_period.extracted_fields.get(alloc.field_id)
-                    proposed_changes.append(
-                        {"field_id": alloc.field_id, "old_value": old_val_str, "new_value": new_val_str}
-                    )
+                    proposed_changes.append({"field_id": alloc.field_id, "old_value": old_val_str, "new_value": new_val_str})
                     affected_fields.append(alloc.field_id)
-                    for rid in payload.table_row_ids:
+                    for rid in resolved_row_ids:
                         mapping_recs.append(
                             RowMappingRecord(
                                 mapping_id="",
@@ -575,17 +782,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                             )
                         )
 
-            # Enforce locked peer-FS 4-eyes materiality / BCR / Tier-1 approval rule on remap mutations (B3)
-            failed_t1_fields = _failed_tier1_fields(target_period)
-            threshold_pct = container.analyst.get_materiality_threshold_pct(tenant.tenant_id)
+            protected_t1 = _tier1_protected_fields(target_period)
             all_reasons: list[str] = []
             for chg in proposed_changes:
                 is_mat, f_reasons = evaluate_override_materiality(
                     field_id=str(chg["field_id"]),
                     old_value=chg["old_value"],
                     new_value=str(chg["new_value"]),
-                    failed_tier1_affected_fields=failed_t1_fields,
-                    threshold_pct=threshold_pct,
+                    failed_tier1_affected_fields=protected_t1,
+                    threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
                 )
                 if is_mat:
                     for rsn in f_reasons:
@@ -596,85 +801,142 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 row_labels.get(payload.table_row_ids[0], payload.table_row_ids[0]) if payload.table_row_ids else None
             )
 
-            if all_reasons:
-                appr = container.analyst.create_approval_request(
-                    tenant.tenant_id,
-                    case_id=case_id,
-                    portfolio_id=case.portfolio_id,
-                    request_type="MATERIAL_OVERRIDE",
-                    required_checker_role="FINANCIAL_SPECIALIST",
-                    target_entity_type="ROW_REMAP",
-                    target_entity_id=f"{case_id}:{payload.period_label}:{','.join(affected_fields)}",
-                    diff_summary={
-                        "source_action": "ROW_REMAP",
-                        "period_label": payload.period_label,
-                        "remap_action": payload.action,
-                        "table_row_ids": list(payload.table_row_ids),
-                        "field_changes": proposed_changes,
-                        "mappings": [
-                            {
-                                "period_label": m.period_label,
-                                "table_row_id": m.table_row_id,
-                                "field_id": m.field_id,
-                                "action": m.action,
-                                "weight_pct": m.weight_pct,
-                                "contributed_value": m.contributed_value,
-                                "mapped_by_actor_id": m.mapped_by_actor_id,
-                            }
-                            for m in mapping_recs
-                        ],
-                        "why_rationale": payload.rationale,
-                        "materiality_reasons": all_reasons,
-                        "propose_synonym": payload.propose_synonym,
-                        "synonym_label": syn_lbl,
-                        "old_value": json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}),
-                        "new_value": json.dumps({c["field_id"]: c["new_value"] for c in proposed_changes}),
-                    },
-                    maker_actor_id=actor.sub,
-                    maker_role="FINANCIAL_SPECIALIST",
-                    bundle_override_actors=(actor.sub,),
-                )
-                container.analyst.append_audit_entry(
-                    tenant.tenant_id,
-                    case_id=case_id,
-                    entity_type="ROW_REMAP",
-                    entity_id=appr.approval_id,
-                    who_actor_id=actor.sub,
-                    who_role="FINANCIAL_SPECIALIST",
-                    old_value=json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}),
-                    new_value=json.dumps({c["field_id"]: c["new_value"] for c in proposed_changes}),
-                    why_rationale=payload.rationale,
-                    where_provenance={
-                        "period_label": payload.period_label,
-                        "table_row_ids": payload.table_row_ids,
-                        "status": "PENDING_PEER_APPROVAL",
-                        "reasons": all_reasons,
-                    },
-                    materiality_flag=True,
-                )
-                out = RowRemapResponse(
-                    case_id=case_id,
-                    period_label=payload.period_label,
-                    action=payload.action,
-                    affected_fields=affected_fields,
-                    case_row_version=case.row_version,
-                    synonym_approval_id=None,
-                    recalculated=False,
-                    status="PENDING_PEER_APPROVAL",
-                    materiality_flag=True,
-                    materiality_reasons=all_reasons,
-                    approval_id=appr.approval_id,
-                )
-                http_code = 202
-                new_ver = case.row_version
-            else:
+            # Pre-compute recalculated periods OUTSIDE DB transaction for non-material direct apply (H3)
+            recalc_periods: list[PeriodFinancialState] | None = None
+            if not all_reasons and proposed_changes:
                 for chg in proposed_changes:
-                    target_period.extracted_fields[str(chg["field_id"])] = str(chg["new_value"])
-                _, new_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
-                container.analyst.save_row_mappings(tenant.tenant_id, mapping_recs)
+                    fid = str(chg["field_id"])
+                    target_period.extracted_fields[fid] = str(chg["new_value"])
+                    target_period.field_provenance[fid] = _updated_provenance(
+                        target_period,
+                        fid,
+                        status="OVERRIDDEN",
+                        field_type="MANUAL",
+                        provenance_type="SPECIALIST_OVERRIDE",
+                        is_override_locked=True,
+                        override_lock_tier="SPECIALIST",
+                        pending_approval_id=None,
+                    )
+                recalc_periods = _compute_recalculated_periods(container, periods)
+
+            def _uow_remap(tx: Any) -> tuple[RowRemapResponse, int, int, list[OutboxEventRecord]]:
+                outbox_batch: list[OutboxEventRecord] = []
+                if affected_fields:
+                    _assert_no_duplicate_pending_cell(container, tenant.tenant_id, case_id, payload.period_label, affected_fields, tx=tx)
+
+                if all_reasons:
+                    first_fs_id = (
+                        target_period.field_provenance[affected_fields[0]].financial_state_id
+                        if affected_fields and affected_fields[0] in target_period.field_provenance
+                        else None
+                    )
+                    appr = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=case_id,
+                        portfolio_id=case.portfolio_id,
+                        request_type="MATERIAL_OVERRIDE",
+                        required_checker_role="FINANCIAL_SPECIALIST",
+                        target_entity_type="ROW_REMAP",
+                        target_entity_id=first_fs_id or case_id,
+                        diff_summary={
+                            "source_action": "ROW_REMAP",
+                            "period_label": payload.period_label,
+                            "remap_action": payload.action,
+                            "table_row_ids": resolved_row_ids,
+                            "field_changes": proposed_changes,
+                            "mappings": [
+                                {
+                                    "period_label": m.period_label,
+                                    "table_row_id": m.table_row_id,
+                                    "field_id": m.field_id,
+                                    "action": m.action,
+                                    "weight_pct": m.weight_pct,
+                                    "contributed_value": m.contributed_value,
+                                    "mapped_by_actor_id": m.mapped_by_actor_id,
+                                }
+                                for m in mapping_recs
+                            ],
+                            "why_rationale": payload.rationale,
+                            "materiality_reasons": all_reasons,
+                            "propose_synonym": payload.propose_synonym,
+                            "synonym_label": syn_lbl,
+                            "old_value": json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}),
+                            "new_value": json.dumps({c["field_id"]: c["new_value"] for c in proposed_changes}),
+                        },
+                        maker_actor_id=actor.sub,
+                        maker_role=who_role,
+                        bundle_override_actors=(actor.sub,),
+                        tx=tx,
+                    )
+                    for fid in affected_fields:
+                        container.cases.set_field_pending_approval(
+                            tenant.tenant_id, case_id, payload.period_label, fid, appr.approval_id, tx=tx
+                        )
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=case_id,
+                        entity_type="ROW_REMAP",
+                        entity_id=appr.approval_id,
+                        who_actor_id=actor.sub,
+                        who_role=who_role,
+                        old_value=json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}),
+                        new_value=json.dumps({c["field_id"]: c["new_value"] for c in proposed_changes}),
+                        why_rationale=payload.rationale,
+                        where_provenance={
+                            "period_label": payload.period_label,
+                            "table_row_ids": resolved_row_ids,
+                            "status": "PENDING_PEER_APPROVAL",
+                            "reasons": all_reasons,
+                        },
+                        materiality_flag=True,
+                        tx=tx,
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.requested",
+                            subject_id=case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": appr.approval_id, "request_type": "MATERIAL_OVERRIDE", "source_action": "ROW_REMAP"},
+                            tx=tx,
+                        )
+                    )
+                    dto = RowRemapResponse(
+                        case_id=case_id,
+                        period_label=payload.period_label,
+                        action=payload.action,
+                        affected_fields=affected_fields,
+                        case_row_version=case.row_version,
+                        synonym_approval_id=None,
+                        recalculated=False,
+                        status="PENDING_PEER_APPROVAL",
+                        materiality_flag=True,
+                        materiality_reasons=all_reasons,
+                        approval_id=appr.approval_id,
+                    )
+                    return dto, 202, case.row_version, outbox_batch
+
+                if recalc_periods is not None:
+                    container.cases.save_period_financials(tenant.tenant_id, case_id, recalc_periods, tx=tx)
+                    case_after = container.cases.get_case(tenant.tenant_id, case_id, tx=tx)
+                    new_ver = case_after.row_version if case_after is not None else case.row_version + 1
+                else:
+                    new_ver = container.cases.bump_case_row_version(tenant.tenant_id, case_id, tx=tx)
+
+                if mapping_recs:
+                    container.analyst.save_row_mappings(tenant.tenant_id, mapping_recs, tx=tx)
 
                 syn_approval_id: str | None = None
                 if payload.propose_synonym and affected_fields:
+                    draft_id = container.cases.insert_canonical_field_draft(
+                        tenant.tenant_id,
+                        base_field_id=affected_fields[0],
+                        proposed_synonym=str(syn_lbl or affected_fields[0]),
+                        rationale=payload.rationale,
+                        actor_id=actor.sub,
+                        tx=tx,
+                    )
                     syn_req = container.analyst.create_approval_request(
                         tenant.tenant_id,
                         case_id=case_id,
@@ -682,59 +944,89 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                         request_type="SYNONYM_PROMOTE",
                         required_checker_role="CREDIT_RISK_OFFICER",
                         target_entity_type="CANONICAL_SYNONYM",
-                        target_entity_id=affected_fields[0],
-                        diff_summary={"field_id": affected_fields[0], "proposed_synonym": syn_lbl, "rationale": payload.rationale},
+                        target_entity_id=draft_id,
+                        diff_summary={
+                            "canonical_field_draft_id": draft_id,
+                            "field_id": affected_fields[0],
+                            "proposed_synonym": syn_lbl,
+                            "rationale": payload.rationale,
+                        },
                         maker_actor_id=actor.sub,
-                        maker_role="FINANCIAL_SPECIALIST",
+                        maker_role=who_role,
+                        tx=tx,
                     )
                     syn_approval_id = syn_req.approval_id
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.requested",
+                            subject_id=case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": syn_req.approval_id, "request_type": "SYNONYM_PROMOTE"},
+                            tx=tx,
+                        )
+                    )
 
+                entity_t = "ROW_EXCLUSION" if payload.action == "EXCLUDE" and not affected_fields else "ROW_REMAP"
                 container.analyst.append_audit_entry(
                     tenant.tenant_id,
                     case_id=case_id,
-                    entity_type="ROW_REMAP",
+                    entity_type=entity_t,
                     entity_id=case_id,
                     who_actor_id=actor.sub,
-                    who_role="FINANCIAL_SPECIALIST",
-                    old_value=None,
-                    new_value=json.dumps({"action": payload.action, "fields": affected_fields}),
+                    who_role=who_role,
+                    old_value=json.dumps({c["field_id"]: c["old_value"] for c in proposed_changes}) if proposed_changes else None,
+                    new_value=json.dumps({"action": payload.action, "fields": affected_fields, "rows": resolved_row_ids}),
                     why_rationale=payload.rationale,
-                    where_provenance={"period_label": payload.period_label, "table_row_ids": payload.table_row_ids},
+                    where_provenance={"period_label": payload.period_label, "table_row_ids": resolved_row_ids},
+                    tx=tx,
                 )
-
-                out = RowRemapResponse(
+                if proposed_changes:
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.override.applied",
+                            subject_id=case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"source_action": "ROW_REMAP", "period_label": payload.period_label, "affected_fields": affected_fields},
+                            tx=tx,
+                        )
+                    )
+                dto = RowRemapResponse(
                     case_id=case_id,
                     period_label=payload.period_label,
                     action=payload.action,
                     affected_fields=affected_fields,
                     case_row_version=new_ver,
                     synonym_approval_id=syn_approval_id,
-                    recalculated=True,
+                    recalculated=bool(recalc_periods is not None),
                     status="APPLIED",
                     materiality_flag=False,
                 )
-                http_code = 200
+                return dto, 200, new_ver, outbox_batch
 
-            body = out.model_dump()
+            out, http_code, new_ver, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_remap)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
+
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/rows/remap",
+                endpoint=endpoint,
                 key=idem,
                 status_code=http_code,
-                body=body,
+                body=out.model_dump(),
             )
             response.status_code = http_code
             response.headers["ETag"] = f'"{new_ver}"'
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/rows/remap",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
@@ -742,7 +1034,12 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     # GROUP 5B: CONFLICT CARDS
     # =========================================================================
 
-    @app.get("/fdi-core/v1/cases/{case_id}/conflicts", response_model=ConflictCardListResponse, tags=["Analyst Trust"])
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/conflicts",
+        response_model=ConflictCardListResponse,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "spread:read"},
+    )
     def list_case_conflicts(
         case_id: str,
         request: Request,
@@ -752,12 +1049,25 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="spread:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="spread:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         cards = [_to_conflict_dto(c) for c in container.analyst.list_conflict_cards(tenant.tenant_id, case_id)]
         page, next_cur = paginate_items(cards, limit=limit, cursor=cursor)
         return ConflictCardListResponse(case_id=case_id, conflicts=page, next_cursor=next_cur)
 
-    @app.post("/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve", response_model=ConflictCardResponse, tags=["Analyst Trust"])
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve",
+        response_model=ConflictCardResponse,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "conflict:resolve"},
+    )
     def resolve_case_conflict(
         case_id: str,
         conflict_id: str,
@@ -770,25 +1080,36 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="conflict:resolve", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        card = container.analyst.get_conflict_card(tenant.tenant_id, conflict_id)
-        if card is None or card.case_id != case_id:
-            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Conflict card not found.")
-        require_if_match_version(if_match, card.row_version)
+        _authorize(
+            container,
+            plane="tenant",
+            action="conflict:resolve",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve"
         req_hash = _canonical_hash({"conflict_id": conflict_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
         if state == "REPLAY" and cached_body is not None and cached_status is not None:
             response.status_code = cached_status
+            _set_replay_etag(response, cached_body)
             return ConflictCardResponse(**cached_body)
 
         try:
+            _assert_case_mutable(case)
+            card = container.analyst.get_conflict_card(tenant.tenant_id, conflict_id)
+            if card is None or card.case_id != case_id:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Conflict card not found.")
+            require_if_match_version(if_match, card.row_version)
             if card.status != "OPEN":
                 raise FdiProblemError(status=409, error_code="CONFLICT_ALREADY_RESOLVED", title="Conflict", detail="Conflict card has already been resolved.")
             if payload.chosen_candidate_idx >= len(card.candidates):
@@ -799,155 +1120,196 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
             target_p = next((p for p in periods if p.period_label == card.period_label), None)
             old_val = target_p.extracted_fields.get(card.field_id) if target_p is not None else None
-            failed_t1_fields = _failed_tier1_fields(target_p) if target_p is not None else set()
-            threshold_pct = container.analyst.get_materiality_threshold_pct(tenant.tenant_id)
+            protected_t1 = _tier1_protected_fields(target_p) if target_p is not None else set()
             is_material, reasons = evaluate_override_materiality(
                 field_id=card.field_id,
                 old_value=old_val,
                 new_value=new_val,
-                failed_tier1_affected_fields=failed_t1_fields,
-                threshold_pct=threshold_pct,
+                failed_tier1_affected_fields=protected_t1,
+                threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
             )
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
-            if is_material:
-                appr = container.analyst.create_approval_request(
-                    tenant.tenant_id,
-                    case_id=case_id,
-                    portfolio_id=case.portfolio_id,
-                    request_type="MATERIAL_OVERRIDE",
-                    required_checker_role="FINANCIAL_SPECIALIST",
-                    target_entity_type="CONFLICT_CARD",
-                    target_entity_id=conflict_id,
-                    diff_summary={
-                        "source_action": "CONFLICT_RESOLUTION",
-                        "conflict_id": conflict_id,
-                        "chosen_candidate_idx": payload.chosen_candidate_idx,
-                        "period_label": card.period_label,
-                        "field_id": card.field_id,
-                        "old_value": old_val,
-                        "new_value": new_val,
-                        "why_rationale": payload.rationale,
-                        "materiality_reasons": reasons,
-                    },
-                    maker_actor_id=actor.sub,
-                    maker_role="FINANCIAL_SPECIALIST",
-                    bundle_override_actors=(actor.sub,),
+            recalc_periods: list[PeriodFinancialState] | None = None
+            if not is_material and target_p is not None:
+                target_p.extracted_fields[card.field_id] = new_val
+                target_p.field_provenance[card.field_id] = _updated_provenance(
+                    target_p,
+                    card.field_id,
+                    status="OVERRIDDEN",
+                    field_type="MANUAL",
+                    provenance_type="SPECIALIST_OVERRIDE",
+                    is_override_locked=True,
+                    override_lock_tier="SPECIALIST",
+                    pending_approval_id=None,
+                    conflict_state="RESOLVED",
                 )
-                container.analyst.append_audit_entry(
-                    tenant.tenant_id,
-                    case_id=case_id,
-                    entity_type="CONFLICT_RESOLUTION",
-                    entity_id=conflict_id,
-                    who_actor_id=actor.sub,
-                    who_role="FINANCIAL_SPECIALIST",
-                    old_value=old_val,
-                    new_value=new_val,
-                    why_rationale=payload.rationale,
-                    where_provenance={
-                        "period_label": card.period_label,
-                        "field_id": card.field_id,
-                        "chosen_candidate_idx": payload.chosen_candidate_idx,
-                        "status": "PENDING_PEER_APPROVAL",
-                        "reasons": reasons,
-                    },
-                    materiality_flag=True,
-                )
-                dto = _to_conflict_dto(card)
-                out = dto.model_copy(
-                    update={
-                        "materiality_flag": True,
-                        "materiality_reasons": reasons,
-                        "approval_id": appr.approval_id,
-                    }
-                )
-                http_code = 202
-                new_case_ver = case.row_version
-            else:
+                recalc_periods = _compute_recalculated_periods(container, periods)
+
+            def _uow_resolve(tx: Any) -> tuple[ConflictCardResponse, int, int, list[OutboxEventRecord]]:
+                outbox_batch: list[OutboxEventRecord] = []
+                _assert_no_duplicate_pending_cell(container, tenant.tenant_id, case_id, card.period_label, [card.field_id], tx=tx)
+                if is_material:
+                    appr = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=case_id,
+                        portfolio_id=case.portfolio_id,
+                        request_type="MATERIAL_OVERRIDE",
+                        required_checker_role="FINANCIAL_SPECIALIST",
+                        target_entity_type="CONFLICT_CARD",
+                        target_entity_id=conflict_id,
+                        diff_summary={
+                            "source_action": "CONFLICT_RESOLUTION",
+                            "conflict_id": conflict_id,
+                            "chosen_candidate_idx": payload.chosen_candidate_idx,
+                            "period_label": card.period_label,
+                            "field_id": card.field_id,
+                            "old_value": old_val,
+                            "new_value": new_val,
+                            "why_rationale": payload.rationale,
+                            "materiality_reasons": reasons,
+                        },
+                        maker_actor_id=actor.sub,
+                        maker_role=who_role,
+                        bundle_override_actors=(actor.sub,),
+                        tx=tx,
+                    )
+                    container.cases.set_field_pending_approval(
+                        tenant.tenant_id, case_id, card.period_label, card.field_id, appr.approval_id, tx=tx
+                    )
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=case_id,
+                        entity_type="CONFLICT_RESOLUTION",
+                        entity_id=conflict_id,
+                        who_actor_id=actor.sub,
+                        who_role=who_role,
+                        old_value=old_val,
+                        new_value=new_val,
+                        why_rationale=payload.rationale,
+                        where_provenance={
+                            "period_label": card.period_label,
+                            "field_id": card.field_id,
+                            "chosen_candidate_idx": payload.chosen_candidate_idx,
+                            "status": "PENDING_PEER_APPROVAL",
+                            "reasons": reasons,
+                        },
+                        materiality_flag=True,
+                        tx=tx,
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.requested",
+                            subject_id=case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": appr.approval_id, "request_type": "MATERIAL_OVERRIDE", "conflict_id": conflict_id},
+                            tx=tx,
+                        )
+                    )
+                    dto = _to_conflict_dto(card).model_copy(
+                        update={"materiality_flag": True, "materiality_reasons": reasons, "approval_id": appr.approval_id}
+                    )
+                    return dto, 202, card.row_version, outbox_batch
+
                 resolved = container.analyst.resolve_conflict_card(
                     tenant.tenant_id,
                     conflict_id,
                     chosen_candidate_idx=payload.chosen_candidate_idx,
                     rationale=payload.rationale,
                     actor_id=actor.sub,
+                    expected_row_version=card.row_version,
+                    tx=tx,
                 )
-                if target_p is not None:
-                    target_p.extracted_fields[resolved.field_id] = new_val
-                    _, new_case_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
+                if recalc_periods is not None:
+                    container.cases.save_period_financials(tenant.tenant_id, case_id, recalc_periods, tx=tx)
                 else:
-                    new_case_ver = container.cases.bump_case_row_version(tenant.tenant_id, case_id)
+                    container.cases.bump_case_row_version(tenant.tenant_id, case_id, tx=tx)
                 container.analyst.append_audit_entry(
                     tenant.tenant_id,
                     case_id=case_id,
                     entity_type="CONFLICT_RESOLUTION",
                     entity_id=conflict_id,
                     who_actor_id=actor.sub,
-                    who_role="FINANCIAL_SPECIALIST",
+                    who_role=who_role,
                     old_value=old_val,
                     new_value=new_val,
                     why_rationale=payload.rationale,
                     where_provenance={"period_label": resolved.period_label, "field_id": resolved.field_id, "chosen_candidate_idx": payload.chosen_candidate_idx},
+                    tx=tx,
                 )
-                out = _to_conflict_dto(resolved)
-                http_code = 200
+                outbox_batch.append(
+                    _queue_outbox_event_in_tx(
+                        container,
+                        tenant,
+                        event_type="fdi.override.applied",
+                        subject_id=case_id,
+                        correlation_id=request.state.correlation_id,
+                        data={"source_action": "CONFLICT_RESOLUTION", "conflict_id": conflict_id, "field_id": resolved.field_id},
+                        tx=tx,
+                    )
+                )
+                return _to_conflict_dto(resolved), 200, resolved.row_version, outbox_batch
+
+            out, http_code, etag_ver, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_resolve)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
 
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve",
+                endpoint=endpoint,
                 key=idem,
                 status_code=http_code,
                 body=out.model_dump(),
             )
             response.status_code = http_code
-            response.headers["ETag"] = f'"{new_case_ver}"'
+            response.headers["ETag"] = f'"{etag_ver}"'
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
     # =========================================================================
-    # GROUP 5C: CONFIGURABLE MATERIALITY, 5-W OVERRIDES, TIER-1 WAIVERS & AUDIT
+    # GROUP 5C: READ-ONLY MATERIALITY POLICY, 5-W OVERRIDES, TIER-1 WAIVERS & AUDIT TRAIL
+    # (H4/A1: standalone PUT /admin/materiality-policy removed; Sprint 5 Policy Overlay DMN owns config)
     # =========================================================================
 
-    @app.get("/fdi-core/v1/admin/materiality-policy", response_model=MaterialityPolicyConfig, tags=["Governance"])
+    @app.get(
+        "/fdi-core/v1/admin/materiality-policy",
+        response_model=MaterialityPolicyConfig,
+        tags=["Governance"],
+        openapi_extra={"x-fdi-permission": "materiality:read"},
+    )
     def get_materiality_policy(request: Request) -> MaterialityPolicyConfig:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="materiality:configure", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
-        return MaterialityPolicyConfig(materiality_threshold_pct=container.analyst.get_materiality_threshold_pct(tenant.tenant_id))
-
-    @app.put("/fdi-core/v1/admin/materiality-policy", response_model=MaterialityPolicyConfig, tags=["Governance"])
-    def update_materiality_policy(payload: MaterialityPolicyConfig, request: Request) -> MaterialityPolicyConfig:
-        tenant = resolve_host_tenant(request, container.tenants)
-        actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="materiality:configure", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
-        pct = container.analyst.set_materiality_threshold_pct(tenant.tenant_id, payload.materiality_threshold_pct)
-        container.analyst.append_audit_entry(
-            tenant.tenant_id,
-            case_id=None,
-            entity_type="MATERIALITY_POLICY",
-            entity_id=tenant.tenant_id,
-            who_actor_id=actor.sub,
-            who_role=min(actor.roles) if actor.roles else "ADMIN",
-            old_value=None,
-            new_value=str(pct),
-            why_rationale="Updated configurable peer-FS override materiality threshold.",
-            where_provenance={"materiality_threshold_pct": pct},
+        _authorize(
+            container,
+            plane="tenant",
+            action="materiality:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
         )
         return MaterialityPolicyConfig(
-            materiality_threshold_pct=pct,
-            require_peer_for_tier1_fields=payload.require_peer_for_tier1_fields,
-            require_peer_for_bcr_inputs=payload.require_peer_for_bcr_inputs,
+            materiality_threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
+            require_peer_for_tier1_fields=True,
+            require_peer_for_bcr_inputs=True,
+            source="PLATFORM_DEFAULT_MVP",
         )
 
-    @app.post("/fdi-core/v1/cases/{case_id}/overrides", response_model=OverrideResponse, tags=["Analyst Trust"])
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/overrides",
+        response_model=OverrideResponse,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "override:submit"},
+    )
     def submit_case_override(
         case_id: str,
         payload: OverrideCreateRequest,
@@ -959,22 +1321,33 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="override:submit", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        require_if_match_version(if_match, case.row_version)
+        _authorize(
+            container,
+            plane="tenant",
+            action="override:submit",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/overrides"
         req_hash = _canonical_hash({"case_id": case_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/cases/{case_id}/overrides",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
         if state == "REPLAY" and cached_body is not None and cached_status is not None:
             response.status_code = cached_status
+            _set_replay_etag(response, cached_body)
             return OverrideResponse(**cached_body)
 
         try:
+            _assert_case_mutable(case)
+            require_if_match_version(if_match, case.row_version)
             _parse_decimal(payload.new_value, field_label="new_value")
             periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
             target_p = next((p for p in periods if p.period_label == payload.period_label), None)
@@ -982,88 +1355,141 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 raise FdiProblemError(status=404, error_code="PERIOD_NOT_FOUND", title="Not Found", detail=f"Period '{payload.period_label}' not found.")
 
             old_val = target_p.extracted_fields.get(payload.field_id)
-            failed_t1_fields = _failed_tier1_fields(target_p)
-
-            threshold_pct = container.analyst.get_materiality_threshold_pct(tenant.tenant_id)
+            protected_t1 = _tier1_protected_fields(target_p)
             is_material, reasons = evaluate_override_materiality(
                 field_id=payload.field_id,
                 old_value=old_val,
                 new_value=payload.new_value,
-                failed_tier1_affected_fields=failed_t1_fields,
-                threshold_pct=threshold_pct,
+                failed_tier1_affected_fields=protected_t1,
+                threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
             )
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
-            approval_id: str | None = None
-            status_out: Literal["APPLIED", "PENDING_PEER_APPROVAL"]
-            lock_tier: Literal["SPECIALIST", "PEER_DUAL_CONTROL"]
+            recalc_periods: list[PeriodFinancialState] | None = None
+            if not is_material:
+                target_p.extracted_fields[payload.field_id] = payload.new_value
+                target_p.field_provenance[payload.field_id] = _updated_provenance(
+                    target_p,
+                    payload.field_id,
+                    status="OVERRIDDEN",
+                    field_type="MANUAL",
+                    provenance_type="SPECIALIST_OVERRIDE",
+                    is_override_locked=True,
+                    override_lock_tier="SPECIALIST",
+                    pending_approval_id=None,
+                )
+                recalc_periods = _compute_recalculated_periods(container, periods)
 
-            if is_material:
-                appr = container.analyst.create_approval_request(
+            def _uow_override(tx: Any) -> tuple[OverrideResponse, int, int, list[OutboxEventRecord]]:
+                outbox_batch: list[OutboxEventRecord] = []
+                _assert_no_duplicate_pending_cell(container, tenant.tenant_id, case_id, payload.period_label, [payload.field_id], tx=tx)
+                existing_meta = target_p.field_provenance.get(payload.field_id)
+                real_fs_id = existing_meta.financial_state_id if existing_meta else None
+
+                approval_id: str | None = None
+                status_out: Literal["APPLIED", "PENDING_PEER_APPROVAL"]
+                lock_tier: Literal["SPECIALIST", "PEER_DUAL_CONTROL"]
+
+                if is_material:
+                    appr = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=case_id,
+                        portfolio_id=case.portfolio_id,
+                        request_type="MATERIAL_OVERRIDE",
+                        required_checker_role="FINANCIAL_SPECIALIST",
+                        target_entity_type="FINANCIAL_STATE",
+                        target_entity_id=real_fs_id or f"{case_id}:{payload.period_label}:{payload.field_id}",
+                        diff_summary={
+                            "period_label": payload.period_label,
+                            "field_id": payload.field_id,
+                            "old_value": old_val,
+                            "new_value": payload.new_value,
+                            "why_rationale": payload.why_rationale,
+                            "materiality_reasons": reasons,
+                            "where_provenance": payload.where_provenance,
+                        },
+                        maker_actor_id=actor.sub,
+                        maker_role=who_role,
+                        bundle_override_actors=(actor.sub,),
+                        tx=tx,
+                    )
+                    approval_id = appr.approval_id
+                    container.cases.set_field_pending_approval(
+                        tenant.tenant_id, case_id, payload.period_label, payload.field_id, approval_id, tx=tx
+                    )
+                    status_out = "PENDING_PEER_APPROVAL"
+                    lock_tier = "PEER_DUAL_CONTROL"
+                    new_case_ver = case.row_version
+                    http_code = 202
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.requested",
+                            subject_id=case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": approval_id, "request_type": "MATERIAL_OVERRIDE", "field_id": payload.field_id},
+                            tx=tx,
+                        )
+                    )
+                else:
+                    assert recalc_periods is not None
+                    container.cases.save_period_financials(tenant.tenant_id, case_id, recalc_periods, tx=tx)
+                    case_after = container.cases.get_case(tenant.tenant_id, case_id, tx=tx)
+                    new_case_ver = case_after.row_version if case_after is not None else case.row_version + 1
+                    status_out = "APPLIED"
+                    lock_tier = "SPECIALIST"
+                    http_code = 200
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.override.applied",
+                            subject_id=case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"period_label": payload.period_label, "field_id": payload.field_id, "new_value": payload.new_value},
+                            tx=tx,
+                        )
+                    )
+
+                audit = container.analyst.append_audit_entry(
                     tenant.tenant_id,
                     case_id=case_id,
-                    portfolio_id=case.portfolio_id,
-                    request_type="MATERIAL_OVERRIDE",
-                    required_checker_role="FINANCIAL_SPECIALIST",
-                    target_entity_type="FINANCIAL_STATE",
-                    target_entity_id=f"{case_id}:{payload.period_label}:{payload.field_id}",
-                    diff_summary={
-                        "period_label": payload.period_label,
-                        "field_id": payload.field_id,
-                        "old_value": old_val,
-                        "new_value": payload.new_value,
-                        "why_rationale": payload.why_rationale,
-                        "materiality_reasons": reasons,
-                        "where_provenance": payload.where_provenance,
-                    },
-                    maker_actor_id=actor.sub,
-                    maker_role="FINANCIAL_SPECIALIST",
-                    bundle_override_actors=(actor.sub,),
+                    entity_type="FIELD_OVERRIDE",
+                    entity_id=approval_id or real_fs_id or case_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value=old_val,
+                    new_value=payload.new_value,
+                    why_rationale=payload.why_rationale,
+                    where_provenance={"period_label": payload.period_label, "field_id": payload.field_id, "reasons": reasons, **payload.where_provenance},
+                    materiality_flag=is_material,
+                    tx=tx,
                 )
-                approval_id = appr.approval_id
-                status_out = "PENDING_PEER_APPROVAL"
-                lock_tier = "PEER_DUAL_CONTROL"
-                new_case_ver = case.row_version
-                http_code = 202
-            else:
-                target_p.extracted_fields[payload.field_id] = payload.new_value
-                _, new_case_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=periods)
-                status_out = "APPLIED"
-                lock_tier = "SPECIALIST"
-                http_code = 200
+                dto = OverrideResponse(
+                    case_id=case_id,
+                    period_label=payload.period_label,
+                    field_id=payload.field_id,
+                    old_value=old_val,
+                    new_value=payload.new_value,
+                    status=status_out,
+                    materiality_flag=is_material,
+                    materiality_reasons=reasons,
+                    override_lock_tier=lock_tier,
+                    approval_id=approval_id,
+                    audit_chain_seq=audit.chain_seq,
+                    audit_entry_hash=audit.entry_hash,
+                    case_row_version=new_case_ver,
+                )
+                return dto, http_code, new_case_ver, outbox_batch
 
-            audit = container.analyst.append_audit_entry(
-                tenant.tenant_id,
-                case_id=case_id,
-                entity_type="FIELD_OVERRIDE",
-                entity_id=approval_id or case_id,
-                who_actor_id=actor.sub,
-                who_role="FINANCIAL_SPECIALIST",
-                old_value=old_val,
-                new_value=payload.new_value,
-                why_rationale=payload.why_rationale,
-                where_provenance={"period_label": payload.period_label, "field_id": payload.field_id, "reasons": reasons, **payload.where_provenance},
-                materiality_flag=is_material,
-            )
+            out, http_code, new_case_ver, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_override)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
 
-            out = OverrideResponse(
-                case_id=case_id,
-                period_label=payload.period_label,
-                field_id=payload.field_id,
-                old_value=old_val,
-                new_value=payload.new_value,
-                status=status_out,
-                materiality_flag=is_material,
-                materiality_reasons=reasons,
-                override_lock_tier=lock_tier,
-                approval_id=approval_id,
-                audit_chain_seq=audit.chain_seq,
-                audit_entry_hash=audit.entry_hash,
-                case_row_version=new_case_ver,
-            )
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/overrides",
+                endpoint=endpoint,
                 key=idem,
                 status_code=http_code,
                 body=out.model_dump(),
@@ -1072,36 +1498,65 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             response.headers["ETag"] = f'"{new_case_ver}"'
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/overrides",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
-    @app.post("/fdi-core/v1/cases/{case_id}/waivers", response_model=Tier1WaiverResponse, status_code=202, tags=["Analyst Trust"])
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/exceptions/{check_id}/waive",
+        response_model=Tier1WaiverResponse,
+        status_code=202,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "override:submit"},
+    )
     def submit_tier1_waiver(
         case_id: str,
+        check_id: str,
         payload: Tier1WaiverRequest,
         request: Request,
         response: Response,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         if_match: str | None = Header(default=None, alias="If-Match"),
     ) -> Tier1WaiverResponse:
+        # Balanced H7 Option B: Maker waiver submission runs on normal session; Peer Checker uses MFA on /decide
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="override:submit", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        require_if_match_version(if_match, case.row_version)
+        _authorize(
+            container,
+            plane="tenant",
+            action="override:submit",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        if not _TIER1_CHECK_RE.fullmatch(check_id):
+            raise FdiProblemError(
+                status=422,
+                error_code="INVALID_TIER1_CHECK_ID",
+                title="Validation Error",
+                detail=f"Check '{check_id}' is not a waivable Tier-1 blocker check.",
+            )
+        if payload.check_id is not None and payload.check_id != check_id:
+            raise FdiProblemError(
+                status=422,
+                error_code="CHECK_ID_MISMATCH",
+                title="Validation Error",
+                detail="Body check_id must match path check_id.",
+            )
+
         idem = _require_idempotency_key(idempotency_key)
-        req_hash = _canonical_hash({"case_id": case_id, **payload.model_dump()})
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/exceptions/{check_id}/waive"
+        req_hash = _canonical_hash({"case_id": case_id, "check_id": check_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/cases/{case_id}/waivers",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
@@ -1110,82 +1565,116 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return Tier1WaiverResponse(**cached_body)
 
         try:
+            _assert_case_mutable(case)
+            require_if_match_version(if_match, case.row_version)
             periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
             target_p = next((p for p in periods if p.period_label == payload.period_label), None)
             if target_p is None:
                 raise FdiProblemError(status=404, error_code="PERIOD_NOT_FOUND", title="Not Found", detail=f"Period '{payload.period_label}' not found.")
             checks_list = _period_checks(target_p)
-            target_chk = next((c for c in checks_list if c.get("check_id") == payload.check_id), None)
+            target_chk = next((c for c in checks_list if c.get("check_id") == check_id), None)
             if target_chk is None or target_chk.get("status") != "FAILED":
-                raise FdiProblemError(status=409, error_code="CHECK_NOT_FAILED", title="Conflict", detail=f"Tier-1 check {payload.check_id} is not currently FAILED.")
+                raise FdiProblemError(status=409, error_code="CHECK_NOT_FAILED", title="Conflict", detail=f"Tier-1 check {check_id} is not currently FAILED.")
 
+            waiver_residual = target_chk.get("residual")
+            waiver_inputs = _snapshot_check_inputs(target_p, target_chk)
             target_chk["status"] = "PENDING_WAIVER"
+            target_chk["waiver_document_id"] = payload.waiver_document_id
+            target_chk["waiver_rationale"] = payload.why_rationale
+            target_chk["waived_residual"] = waiver_residual
+            target_chk["waived_input_values"] = waiver_inputs
             target_p.validation_report["checks"] = checks_list
-            container.cases.save_period_financials(tenant.tenant_id, case_id, periods)
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
-            appr = container.analyst.create_approval_request(
-                tenant.tenant_id,
-                case_id=case_id,
-                portfolio_id=case.portfolio_id,
-                request_type="TIER1_WAIVER",
-                required_checker_role="FINANCIAL_SPECIALIST",
-                target_entity_type="VALIDATION_CHECK",
-                target_entity_id=f"{case_id}:{payload.period_label}:{payload.check_id}",
-                diff_summary={
-                    "period_label": payload.period_label,
-                    "check_id": payload.check_id,
-                    "why_rationale": payload.why_rationale,
-                    "waiver_document_id": payload.waiver_document_id,
-                    "where_provenance": payload.where_provenance,
-                },
-                maker_actor_id=actor.sub,
-                maker_role="FINANCIAL_SPECIALIST",
-                bundle_override_actors=(actor.sub,),
-            )
-            audit = container.analyst.append_audit_entry(
-                tenant.tenant_id,
-                case_id=case_id,
-                entity_type="TIER1_WAIVER_REQUEST",
-                entity_id=appr.approval_id,
-                who_actor_id=actor.sub,
-                who_role="FINANCIAL_SPECIALIST",
-                old_value="FAILED",
-                new_value="PENDING_WAIVER",
-                why_rationale=payload.why_rationale,
-                where_provenance={"period_label": payload.period_label, "check_id": payload.check_id, **payload.where_provenance},
-                materiality_flag=True,
-            )
-            out = Tier1WaiverResponse(
-                case_id=case_id,
-                period_label=payload.period_label,
-                check_id=payload.check_id,
-                status="PENDING_WAIVER",
-                approval_id=appr.approval_id,
-                audit_chain_seq=audit.chain_seq,
-                audit_entry_hash=audit.entry_hash,
-            )
+            def _uow_waive(tx: Any) -> tuple[Tier1WaiverResponse, list[OutboxEventRecord]]:
+                vr_id = container.cases.find_validation_result_id(
+                    tenant.tenant_id, case_id, payload.period_label, check_id, tx=tx
+                )
+                container.cases.save_period_financials(tenant.tenant_id, case_id, periods, tx=tx)
+                appr = container.analyst.create_approval_request(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    portfolio_id=case.portfolio_id,
+                    request_type="TIER1_WAIVER",
+                    required_checker_role="FINANCIAL_SPECIALIST",
+                    target_entity_type="VALIDATION_CHECK",
+                    target_entity_id=vr_id or f"{case_id}:{payload.period_label}:{check_id}",
+                    diff_summary={
+                        "period_label": payload.period_label,
+                        "check_id": check_id,
+                        "expected_residual": str(waiver_residual),
+                        "expected_input_values": waiver_inputs,
+                        "why_rationale": payload.why_rationale,
+                        "waiver_document_id": payload.waiver_document_id,
+                        "where_provenance": payload.where_provenance,
+                    },
+                    maker_actor_id=actor.sub,
+                    maker_role=who_role,
+                    bundle_override_actors=(actor.sub,),
+                    tx=tx,
+                )
+                audit = container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="TIER1_WAIVER_REQUEST",
+                    entity_id=appr.approval_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value="FAILED",
+                    new_value="PENDING_WAIVER",
+                    why_rationale=payload.why_rationale,
+                    where_provenance={"period_label": payload.period_label, "check_id": check_id, **payload.where_provenance},
+                    materiality_flag=True,
+                    tx=tx,
+                )
+                ev = _queue_outbox_event_in_tx(
+                    container,
+                    tenant,
+                    event_type="fdi.approval.requested",
+                    subject_id=case_id,
+                    correlation_id=request.state.correlation_id,
+                    data={"approval_id": appr.approval_id, "request_type": "TIER1_WAIVER", "check_id": check_id},
+                    tx=tx,
+                )
+                dto = Tier1WaiverResponse(
+                    case_id=case_id,
+                    period_label=payload.period_label,
+                    check_id=check_id,
+                    status="PENDING_WAIVER",
+                    approval_id=appr.approval_id,
+                    audit_chain_seq=audit.chain_seq,
+                    audit_entry_hash=audit.entry_hash,
+                )
+                return dto, [ev]
+
+            out, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_waive)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
+
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/waivers",
+                endpoint=endpoint,
                 key=idem,
                 status_code=202,
                 body=out.model_dump(),
             )
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/waivers",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
-    @app.get("/fdi-core/v1/cases/{case_id}/audit-log", response_model=AuditLogListResponse, tags=["Analyst Trust"])
-    def list_case_audit_log(
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/audit-trail",
+        response_model=AuditLogListResponse,
+        tags=["Analyst Trust"],
+        openapi_extra={"x-fdi-permission": "audit:read"},
+    )
+    def list_case_audit_trail(
         case_id: str,
         request: Request,
         limit: int = Query(default=50, ge=1, le=200),
@@ -1194,17 +1683,30 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="audit:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="audit:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         entries = [_to_audit_dto(e) for e in container.analyst.list_audit_entries(tenant.tenant_id, case_id=case_id)]
-        valid, _cnt = container.analyst.verify_audit_chain(tenant.tenant_id)
+        valid, _cnt, head_hash = container.analyst.verify_audit_chain(tenant.tenant_id)
         page, next_cur = paginate_items(entries, limit=limit, cursor=cursor)
-        return AuditLogListResponse(entries=page, chain_valid=valid, next_cursor=next_cur)
+        return AuditLogListResponse(entries=page, chain_valid=valid, chain_head_hash=head_hash, next_cursor=next_cur)
 
     # =========================================================================
     # GROUP 8: UNIFIED 4-EYES APPROVAL INBOX (PEER-FS & CRO)
     # =========================================================================
 
-    @app.get("/fdi-core/v1/approvals/pending", response_model=ApprovalListResponse, tags=["Approvals"])
+    @app.get(
+        "/fdi-core/v1/approvals/pending",
+        response_model=ApprovalListResponse,
+        tags=["Approvals"],
+        openapi_extra={"x-fdi-permission": "approval:read"},
+    )
     def list_pending_approvals(
         request: Request,
         limit: int = Query(default=50, ge=1, le=200),
@@ -1212,7 +1714,14 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     ) -> ApprovalListResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="approval:read", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="approval:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
         role_filter: str | None = None
         portfolios_filter: frozenset[str] | None = None
         if "FINANCIAL_SPECIALIST" in actor.roles and "AUDITOR" not in actor.roles:
@@ -1232,7 +1741,35 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         page, next_cur = paginate_items(items, limit=limit, cursor=cursor)
         return ApprovalListResponse(approvals=page, next_cursor=next_cur)
 
-    @app.post("/fdi-core/v1/approvals/{approval_id}/decide", response_model=ApprovalRequestResponse, tags=["Approvals"])
+    @app.get(
+        "/fdi-core/v1/approvals/{approval_id}",
+        response_model=ApprovalRequestResponse,
+        tags=["Approvals"],
+        openapi_extra={"x-fdi-permission": "approval:read"},
+    )
+    def get_approval_detail(approval_id: str, request: Request) -> ApprovalRequestResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        appr = container.analyst.get_approval(tenant.tenant_id, approval_id)
+        if appr is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
+        _authorize(
+            container,
+            plane="tenant",
+            action="approval:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=appr.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        return _to_approval_dto(appr)
+
+    @app.post(
+        "/fdi-core/v1/approvals/{approval_id}/decide",
+        response_model=ApprovalRequestResponse,
+        tags=["Approvals"],
+        openapi_extra={"x-fdi-permission": "approval:decide"},
+    )
     def decide_approval_request(
         approval_id: str,
         payload: ApprovalDecisionRequest,
@@ -1243,6 +1780,8 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         require_step_up_mfa(actor)
+        _require_active_user(container, tenant, actor)
+
         appr = container.analyst.get_approval(tenant.tenant_id, approval_id)
         if appr is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
@@ -1255,14 +1794,16 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             portfolio_id=appr.portfolio_id,
             request_type=appr.request_type,
             maker_actor_id=appr.maker_actor_id,
+            bundle_override_actors=appr.bundle_override_actors,
             correlation_id=request.state.correlation_id,
         )
         idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/approvals/{approval_id}/decide"
         req_hash = _canonical_hash({"approval_id": approval_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/approvals/{approval_id}/decide",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
@@ -1271,164 +1812,533 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return ApprovalRequestResponse(**cached_body)
 
         try:
-            checker_role = appr.required_checker_role
-            decided = container.analyst.decide_approval(
-                tenant.tenant_id,
-                approval_id,
-                decision=payload.decision,
-                checker_actor_id=actor.sub,
-                checker_role=checker_role,
-                rationale=payload.rationale,
-            )
+            # A2/Q3: Reject SYNONYM_PROMOTE decide cleanly until Sprint 5 Governance Inbox lands
+            if appr.request_type == "SYNONYM_PROMOTE":
+                raise FdiProblemError(
+                    status=409,
+                    error_code="SYNONYM_GOVERNANCE_INBOX_PENDING",
+                    title="Conflict",
+                    detail="Synonym promotion DRAFT is recorded; CRO promotion approval activates in Sprint 5 Governance Inbox.",
+                )
 
-            # Apply approved mutation atomically & emit CloudEvent
-            if decided.status == "APPROVED" and decided.case_id is not None:
-                diff = decided.diff_summary
-                periods = container.cases.get_case_financials(tenant.tenant_id, decided.case_id)
-                target_p = next((p for p in periods if p.period_label == diff.get("period_label")), None)
-                if decided.request_type == "MATERIAL_OVERRIDE" and target_p is not None:
+            checker_role = _actor_role_for(actor, (appr.required_checker_role, "FINANCIAL_SPECIALIST", "CREDIT_RISK_OFFICER"))
+
+            # Pre-load case state & check H1/R1 staleness BEFORE DB mutation (DMN calc runs outside tx — H3)
+            diff = appr.diff_summary
+            stale_info: dict[str, Any] | None = None
+            recalc_periods: list[PeriodFinancialState] | None = None
+            case_obj = container.cases.get_case(tenant.tenant_id, appr.case_id) if appr.case_id else None
+            periods = container.cases.get_case_financials(tenant.tenant_id, appr.case_id) if appr.case_id else []
+            target_p = next((p for p in periods if p.period_label == diff.get("period_label")), None)
+
+            if payload.decision == "APPROVE" and appr.case_id is not None:
+                if case_obj is None or case_obj.status == "FROZEN":
+                    stale_info = {
+                        "reason": "CASE_FROZEN",
+                        "current_value": None,
+                        "expected_old_value": diff.get("old_value"),
+                        "current_case_row_version": case_obj.row_version if case_obj else 0,
+                        "refresh_required": True,
+                    }
+                elif appr.request_type == "MATERIAL_OVERRIDE" and target_p is not None:
                     src_act = diff.get("source_action")
                     if src_act == "ROW_REMAP":
                         for chg in diff.get("field_changes") or []:
-                            target_p.extracted_fields[str(chg["field_id"])] = str(chg["new_value"])
-                        _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
-                        recs = [
-                            RowMappingRecord(
-                                mapping_id="",
-                                tenant_id=tenant.tenant_id,
-                                case_id=decided.case_id,
-                                period_label=str(m["period_label"]),
-                                table_row_id=str(m["table_row_id"]),
-                                field_id=str(m["field_id"]),
-                                action=str(m["action"]),
-                                weight_pct=float(m["weight_pct"]),
-                                contributed_value=str(m["contributed_value"]),
-                                mapped_by_actor_id=str(m["mapped_by_actor_id"]),
-                            )
-                            for m in (diff.get("mappings") or [])
-                        ]
-                        if recs:
-                            container.analyst.save_row_mappings(tenant.tenant_id, recs)
-                        if diff.get("propose_synonym") and (diff.get("field_changes") or []):
-                            first_fid = str(diff["field_changes"][0]["field_id"])
-                            container.analyst.create_approval_request(
-                                tenant.tenant_id,
-                                case_id=decided.case_id,
-                                portfolio_id=decided.portfolio_id,
-                                request_type="SYNONYM_PROMOTE",
-                                required_checker_role="CREDIT_RISK_OFFICER",
-                                target_entity_type="CANONICAL_SYNONYM",
-                                target_entity_id=first_fid,
-                                diff_summary={
-                                    "field_id": first_fid,
-                                    "proposed_synonym": diff.get("synonym_label"),
-                                    "rationale": diff.get("why_rationale"),
-                                },
-                                maker_actor_id=decided.maker_actor_id,
-                                maker_role=decided.maker_role,
-                            )
+                            fid = str(chg["field_id"])
+                            live_v = target_p.extracted_fields.get(fid)
+                            if live_v != chg.get("old_value"):
+                                stale_info = {
+                                    "reason": "FIELD_CHANGED_SINCE_REQUEST",
+                                    "field_id": fid,
+                                    "current_value": live_v,
+                                    "expected_old_value": chg.get("old_value"),
+                                    "current_case_row_version": case_obj.row_version,
+                                    "refresh_required": True,
+                                }
+                                break
+                        if stale_info is None:
+                            for chg in diff.get("field_changes") or []:
+                                fid = str(chg["field_id"])
+                                target_p.extracted_fields[fid] = str(chg["new_value"])
+                                target_p.field_provenance[fid] = _updated_provenance(
+                                    target_p,
+                                    fid,
+                                    status="OVERRIDDEN",
+                                    field_type="MANUAL",
+                                    provenance_type="SPECIALIST_OVERRIDE",
+                                    is_override_locked=True,
+                                    override_lock_tier="PEER_DUAL_CONTROL",
+                                    pending_approval_id=None,
+                                )
+                            recalc_periods = _compute_recalculated_periods(container, periods)
                     elif src_act == "CONFLICT_RESOLUTION":
-                        container.analyst.resolve_conflict_card(
-                            tenant.tenant_id,
-                            str(diff["conflict_id"]),
-                            chosen_candidate_idx=int(diff["chosen_candidate_idx"]),
-                            rationale=str(diff.get("why_rationale") or payload.rationale),
-                            actor_id=decided.maker_actor_id,
-                        )
+                        cid_str = str(diff["conflict_id"])
+                        c_card = container.analyst.get_conflict_card(tenant.tenant_id, cid_str)
                         fid = str(diff["field_id"])
-                        target_p.extracted_fields[fid] = str(diff["new_value"])
-                        _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
+                        live_v = target_p.extracted_fields.get(fid)
+                        if c_card is None or c_card.status != "OPEN" or live_v != diff.get("old_value"):
+                            stale_info = {
+                                "reason": "CONFLICT_OR_FIELD_CHANGED_SINCE_REQUEST",
+                                "field_id": fid,
+                                "current_value": live_v,
+                                "expected_old_value": diff.get("old_value"),
+                                "current_case_row_version": case_obj.row_version,
+                                "refresh_required": True,
+                            }
+                        else:
+                            target_p.extracted_fields[fid] = str(diff["new_value"])
+                            target_p.field_provenance[fid] = _updated_provenance(
+                                target_p,
+                                fid,
+                                status="OVERRIDDEN",
+                                field_type="MANUAL",
+                                provenance_type="SPECIALIST_OVERRIDE",
+                                is_override_locked=True,
+                                override_lock_tier="PEER_DUAL_CONTROL",
+                                pending_approval_id=None,
+                                conflict_state="RESOLVED",
+                            )
+                            recalc_periods = _compute_recalculated_periods(container, periods)
                     else:
                         fid = str(diff["field_id"])
-                        target_p.extracted_fields[fid] = str(diff["new_value"])
-                        _recalculate_case_periods(container, tenant.tenant_id, decided.case_id, periods=periods)
-                elif decided.request_type == "TIER1_WAIVER" and target_p is not None:
+                        live_v = target_p.extracted_fields.get(fid)
+                        if live_v != diff.get("old_value"):
+                            stale_info = {
+                                "reason": "FIELD_CHANGED_SINCE_REQUEST",
+                                "field_id": fid,
+                                "current_value": live_v,
+                                "expected_old_value": diff.get("old_value"),
+                                "current_case_row_version": case_obj.row_version,
+                                "refresh_required": True,
+                            }
+                        else:
+                            target_p.extracted_fields[fid] = str(diff["new_value"])
+                            target_p.field_provenance[fid] = _updated_provenance(
+                                target_p,
+                                fid,
+                                status="OVERRIDDEN",
+                                field_type="MANUAL",
+                                provenance_type="SPECIALIST_OVERRIDE",
+                                is_override_locked=True,
+                                override_lock_tier="PEER_DUAL_CONTROL",
+                                pending_approval_id=None,
+                            )
+                            recalc_periods = _compute_recalculated_periods(container, periods)
+                elif appr.request_type == "TIER1_WAIVER" and target_p is not None:
                     checks_list = _period_checks(target_p)
-                    for chk in checks_list:
-                        if chk.get("check_id") == diff.get("check_id"):
-                            chk["status"] = "WAIVED"
-                            chk["waived_by_actor_id"] = actor.sub
-                            chk["waiver_rationale"] = payload.rationale
-                    target_p.validation_report["checks"] = checks_list
-                    container.cases.save_period_financials(tenant.tenant_id, decided.case_id, periods)
+                    chk = next((c for c in checks_list if c.get("check_id") == diff.get("check_id")), None)
+                    exp_res = diff.get("expected_residual")
+                    exp_inputs = diff.get("expected_input_values")
+                    cur_inputs = _snapshot_check_inputs(target_p, chk) if chk is not None else {}
+                    if (
+                        chk is None
+                        or chk.get("status") not in {"FAILED", "PENDING_WAIVER"}
+                        or (exp_res is not None and str(chk.get("residual")) != str(exp_res))
+                        or (exp_inputs is not None and cur_inputs != exp_inputs)
+                    ):
+                        stale_info = {
+                            "reason": "WAIVER_CHECK_CHANGED_SINCE_REQUEST",
+                            "check_id": diff.get("check_id"),
+                            "current_value": str(chk.get("residual")) if chk is not None else None,
+                            "expected_old_value": exp_res,
+                            "current_case_row_version": case_obj.row_version,
+                            "refresh_required": True,
+                        }
+                    else:
+                        chk["status"] = "WAIVED"
+                        chk["waived_by_actor_id"] = actor.sub
+                        chk["waiver_rationale"] = payload.rationale
+                        chk["waiver_document_id"] = diff.get("waiver_document_id")
+                        chk["waived_at"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                        chk["waived_residual"] = chk.get("residual")
+                        chk["waived_input_values"] = cur_inputs
+                        target_p.validation_report["checks"] = checks_list
 
-                container.analyst.append_audit_entry(
+            # H1/R1: On staleness, atomically EXPIRE approval & clear pending_approval_id so freeze is never wedged!
+            if stale_info is not None:
+                def _uow_expire(tx: Any) -> list[OutboxEventRecord]:
+                    container.analyst.expire_approval(
+                        tenant.tenant_id,
+                        approval_id,
+                        rationale=f"Auto-expired on stale decide: {stale_info['reason']}",
+                        tx=tx,
+                    )
+                    if appr.case_id is not None and diff.get("period_label"):
+                        plabel = str(diff["period_label"])
+                        fids_to_clear: list[str] = []
+                        if diff.get("field_id"):
+                            fids_to_clear.append(str(diff["field_id"]))
+                        for chg in diff.get("field_changes") or []:
+                            if chg.get("field_id"):
+                                fids_to_clear.append(str(chg["field_id"]))
+                        for fid in fids_to_clear:
+                            container.cases.set_field_pending_approval(tenant.tenant_id, appr.case_id, plabel, fid, None, tx=tx)
+                        if appr.request_type == "TIER1_WAIVER" and target_p is not None:
+                            for chk in _period_checks(target_p):
+                                if chk.get("check_id") == diff.get("check_id") and chk.get("status") == "PENDING_WAIVER":
+                                    chk["status"] = "FAILED"
+                            container.cases.save_period_financials(tenant.tenant_id, appr.case_id, periods, tx=tx)
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=appr.case_id,
+                        entity_type="APPROVAL_EXPIRED_STALE",
+                        entity_id=approval_id,
+                        who_actor_id=actor.sub,
+                        who_role=checker_role,
+                        old_value=str(stale_info.get("expected_old_value")),
+                        new_value=str(stale_info.get("current_value")),
+                        why_rationale="Approval request auto-expired because underlying case data changed since submission.",
+                        where_provenance=dict(stale_info),
+                        materiality_flag=True,
+                        tx=tx,
+                    )
+                    return [
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.decided",
+                            subject_id=appr.case_id or approval_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": approval_id, "status": "EXPIRED", "reason": stale_info["reason"]},
+                            tx=tx,
+                        )
+                    ]
+
+                exp_events = container.analyst.run_in_uow(tenant.tenant_id, _uow_expire)
+                _dispatch_outbox_after_commit(container, tenant, exp_events)
+                raise FdiProblemError(
+                    status=409,
+                    error_code="STALE_APPROVAL",
+                    title="Stale Approval Request",
+                    detail="Underlying case values changed after this request was created; approval has been marked EXPIRED. Refresh the case and re-submit if still needed.",
+                    extensions=stale_info,
+                )
+
+            def _uow_decide(tx: Any) -> tuple[ApprovalRequestRecord, list[OutboxEventRecord]]:
+                outbox_batch: list[OutboxEventRecord] = []
+                decided = container.analyst.decide_approval(
                     tenant.tenant_id,
-                    case_id=decided.case_id,
-                    entity_type=f"{decided.request_type}_APPROVED",
-                    entity_id=decided.approval_id,
-                    who_actor_id=decided.maker_actor_id,
-                    who_role=decided.maker_role,
-                    old_value=str(diff.get("old_value")) if diff.get("old_value") is not None else None,
-                    new_value=str(diff.get("new_value") or "WAIVED"),
-                    why_rationale=payload.rationale,
-                    where_provenance={"approval_id": decided.approval_id, "request_type": decided.request_type},
-                    materiality_flag=True,
-                    dual_control_approver_actor_id=actor.sub,
+                    approval_id,
+                    decision=payload.decision,
+                    checker_actor_id=actor.sub,
+                    checker_role=checker_role,
+                    rationale=payload.rationale,
+                    tx=tx,
                 )
-                _emit_outbox_and_deliver(
-                    container,
-                    tenant,
-                    event_type="fdi.override.approved" if decided.request_type == "MATERIAL_OVERRIDE" else "fdi.waiver.approved",
-                    subject_id=decided.case_id,
-                    correlation_id=request.state.correlation_id,
-                    data={"approval_id": decided.approval_id, "request_type": decided.request_type, "checker": actor.sub},
-                )
-            elif decided.status == "REJECTED" and decided.case_id is not None and decided.request_type == "TIER1_WAIVER":
-                diff = decided.diff_summary
-                periods = container.cases.get_case_financials(tenant.tenant_id, decided.case_id)
-                target_p = next((p for p in periods if p.period_label == diff.get("period_label")), None)
-                if target_p is not None:
-                    checks_list = _period_checks(target_p)
-                    for chk in checks_list:
-                        if chk.get("check_id") == diff.get("check_id") and chk.get("status") == "PENDING_WAIVER":
-                            chk["status"] = "FAILED"
-                    target_p.validation_report["checks"] = checks_list
-                    container.cases.save_period_financials(tenant.tenant_id, decided.case_id, periods)
+
+                if decided.status == "APPROVED" and decided.case_id is not None:
+                    if decided.request_type == "MATERIAL_OVERRIDE" and target_p is not None:
+                        src_act = diff.get("source_action")
+                        if src_act == "ROW_REMAP":
+                            assert recalc_periods is not None
+                            container.cases.save_period_financials(tenant.tenant_id, decided.case_id, recalc_periods, tx=tx)
+                            recs = [
+                                RowMappingRecord(
+                                    mapping_id="",
+                                    tenant_id=tenant.tenant_id,
+                                    case_id=decided.case_id,
+                                    period_label=str(m["period_label"]),
+                                    table_row_id=str(m["table_row_id"]),
+                                    field_id=str(m["field_id"]),
+                                    action=str(m["action"]),
+                                    weight_pct=float(m["weight_pct"]),
+                                    contributed_value=str(m["contributed_value"]),
+                                    mapped_by_actor_id=str(m["mapped_by_actor_id"]),
+                                )
+                                for m in (diff.get("mappings") or [])
+                            ]
+                            if recs:
+                                container.analyst.save_row_mappings(tenant.tenant_id, recs, tx=tx)
+                            if diff.get("propose_synonym") and (diff.get("field_changes") or []):
+                                first_fid = str(diff["field_changes"][0]["field_id"])
+                                draft_id = container.cases.insert_canonical_field_draft(
+                                    tenant.tenant_id,
+                                    base_field_id=first_fid,
+                                    proposed_synonym=str(diff.get("synonym_label") or first_fid),
+                                    rationale=str(diff.get("why_rationale") or payload.rationale),
+                                    actor_id=decided.maker_actor_id,
+                                    tx=tx,
+                                )
+                                container.analyst.create_approval_request(
+                                    tenant.tenant_id,
+                                    case_id=decided.case_id,
+                                    portfolio_id=decided.portfolio_id,
+                                    request_type="SYNONYM_PROMOTE",
+                                    required_checker_role="CREDIT_RISK_OFFICER",
+                                    target_entity_type="CANONICAL_SYNONYM",
+                                    target_entity_id=draft_id,
+                                    diff_summary={
+                                        "canonical_field_draft_id": draft_id,
+                                        "field_id": first_fid,
+                                        "proposed_synonym": diff.get("synonym_label"),
+                                        "rationale": diff.get("why_rationale"),
+                                    },
+                                    maker_actor_id=decided.maker_actor_id,
+                                    maker_role=decided.maker_role,
+                                    tx=tx,
+                                )
+                        elif src_act == "CONFLICT_RESOLUTION":
+                            container.analyst.resolve_conflict_card(
+                                tenant.tenant_id,
+                                str(diff["conflict_id"]),
+                                chosen_candidate_idx=int(diff["chosen_candidate_idx"]),
+                                rationale=str(diff.get("why_rationale") or payload.rationale),
+                                actor_id=decided.maker_actor_id,
+                                tx=tx,
+                            )
+                            assert recalc_periods is not None
+                            container.cases.save_period_financials(tenant.tenant_id, decided.case_id, recalc_periods, tx=tx)
+                        else:
+                            assert recalc_periods is not None
+                            container.cases.save_period_financials(tenant.tenant_id, decided.case_id, recalc_periods, tx=tx)
+                    elif decided.request_type == "TIER1_WAIVER" and target_p is not None:
+                        container.cases.save_period_financials(tenant.tenant_id, decided.case_id, periods, tx=tx)
+
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=decided.case_id,
+                        entity_type=f"{decided.request_type}_APPROVED",
+                        entity_id=decided.approval_id,
+                        who_actor_id=decided.maker_actor_id,
+                        who_role=decided.maker_role,
+                        old_value=str(diff.get("old_value")) if diff.get("old_value") is not None else None,
+                        new_value=str(diff.get("new_value") or "WAIVED"),
+                        why_rationale=payload.rationale,
+                        where_provenance={"approval_id": decided.approval_id, "request_type": decided.request_type},
+                        materiality_flag=True,
+                        dual_control_approver_actor_id=actor.sub,
+                        tx=tx,
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.decided",
+                            subject_id=decided.case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": decided.approval_id, "decision": "APPROVED", "checker": actor.sub},
+                            tx=tx,
+                        )
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.override.applied" if decided.request_type == "MATERIAL_OVERRIDE" else "fdi.waiver.decided",
+                            subject_id=decided.case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": decided.approval_id, "request_type": decided.request_type, "decision": "APPROVED", "checker": actor.sub},
+                            tx=tx,
+                        )
+                    )
+                elif decided.status == "REJECTED" and decided.case_id is not None:
+                    plabel = str(diff.get("period_label") or "")
+                    if plabel:
+                        for fid in ([str(diff["field_id"])] if diff.get("field_id") else []) + [
+                            str(c["field_id"]) for c in (diff.get("field_changes") or []) if c.get("field_id")
+                        ]:
+                            container.cases.set_field_pending_approval(tenant.tenant_id, decided.case_id, plabel, fid, None, tx=tx)
+                    if decided.request_type == "TIER1_WAIVER" and target_p is not None:
+                        for chk in _period_checks(target_p):
+                            if chk.get("check_id") == diff.get("check_id") and chk.get("status") == "PENDING_WAIVER":
+                                chk["status"] = "FAILED"
+                        container.cases.save_period_financials(tenant.tenant_id, decided.case_id, periods, tx=tx)
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=decided.case_id,
+                        entity_type=f"{decided.request_type}_REJECTED",
+                        entity_id=decided.approval_id,
+                        who_actor_id=actor.sub,
+                        who_role=checker_role,
+                        old_value=str(diff.get("old_value")) if diff.get("old_value") is not None else None,
+                        new_value="REJECTED",
+                        why_rationale=payload.rationale,
+                        where_provenance={"approval_id": decided.approval_id, "request_type": decided.request_type},
+                        materiality_flag=True,
+                        dual_control_approver_actor_id=actor.sub,
+                        tx=tx,
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.decided",
+                            subject_id=decided.case_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": decided.approval_id, "decision": "REJECTED", "checker": actor.sub},
+                            tx=tx,
+                        )
+                    )
+                    if decided.request_type == "TIER1_WAIVER":
+                        outbox_batch.append(
+                            _queue_outbox_event_in_tx(
+                                container,
+                                tenant,
+                                event_type="fdi.waiver.decided",
+                                subject_id=decided.case_id,
+                                correlation_id=request.state.correlation_id,
+                                data={"approval_id": decided.approval_id, "decision": "REJECTED", "checker": actor.sub},
+                                tx=tx,
+                            )
+                        )
+                return decided, outbox_batch
+
+            decided, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_decide)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
 
             out = _to_approval_dto(decided)
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/approvals/{approval_id}/decide",
+                endpoint=endpoint,
                 key=idem,
                 status_code=200,
                 body=out.model_dump(),
             )
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/approvals/{approval_id}/decide",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
-    @app.post("/fdi-core/v1/approvals/{approval_id}/cancel", response_model=ApprovalRequestResponse, tags=["Approvals"])
-    def cancel_approval_request(approval_id: str, request: Request) -> ApprovalRequestResponse:
+    @app.post(
+        "/fdi-core/v1/approvals/{approval_id}/cancel",
+        response_model=ApprovalRequestResponse,
+        tags=["Approvals"],
+        openapi_extra={"x-fdi-permission": "approval:read"},
+    )
+    def cancel_approval_request(
+        approval_id: str,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> ApprovalRequestResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         appr = container.analyst.get_approval(tenant.tenant_id, approval_id)
         if appr is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
-        _authorize(container, plane="tenant", action="approval:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=appr.portfolio_id, correlation_id=request.state.correlation_id)
-        cancelled = container.analyst.cancel_approval(tenant.tenant_id, approval_id, maker_actor_id=actor.sub)
-        return _to_approval_dto(cancelled)
+        _authorize(
+            container,
+            plane="tenant",
+            action="approval:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=appr.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/approvals/{approval_id}/cancel"
+        req_hash = _canonical_hash({"approval_id": approval_id, "action": "cancel"})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return ApprovalRequestResponse(**cached_body)
+
+        try:
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST", "ADMIN"))
+
+            def _uow_cancel(tx: Any) -> ApprovalRequestRecord:
+                cancelled = container.analyst.cancel_approval(tenant.tenant_id, approval_id, maker_actor_id=actor.sub, tx=tx)
+                diff = cancelled.diff_summary
+                if cancelled.case_id is not None and diff.get("period_label"):
+                    plabel = str(diff["period_label"])
+                    for fid in ([str(diff["field_id"])] if diff.get("field_id") else []) + [
+                        str(c["field_id"]) for c in (diff.get("field_changes") or []) if c.get("field_id")
+                    ]:
+                        container.cases.set_field_pending_approval(tenant.tenant_id, cancelled.case_id, plabel, fid, None, tx=tx)
+                    if cancelled.request_type == "TIER1_WAIVER":
+                        ps = container.cases.get_case_financials(tenant.tenant_id, cancelled.case_id, tx=tx)
+                        tp = next((p for p in ps if p.period_label == plabel), None)
+                        if tp is not None:
+                            for chk in _period_checks(tp):
+                                if chk.get("check_id") == diff.get("check_id") and chk.get("status") == "PENDING_WAIVER":
+                                    chk["status"] = "FAILED"
+                            container.cases.save_period_financials(tenant.tenant_id, cancelled.case_id, ps, tx=tx)
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=cancelled.case_id,
+                    entity_type="APPROVAL_CANCELLED",
+                    entity_id=cancelled.approval_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value="PENDING",
+                    new_value="CANCELLED",
+                    why_rationale="Maker cancelled pending approval request.",
+                    where_provenance={"approval_id": cancelled.approval_id},
+                    tx=tx,
+                )
+                return cancelled
+
+            cancelled = container.analyst.run_in_uow(tenant.tenant_id, _uow_cancel)
+            out = _to_approval_dto(cancelled)
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=200,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
 
     # =========================================================================
-    # GROUP 2B & 3B: COUNTERPARTY CARRY-OVER, MISSING DOCS & PDF VIEWER URL
+    # GROUP 2B & 3B: COUNTERPARTY CARRY-OVER & MISSING-DOC CHASER
     # =========================================================================
 
-    @app.get("/fdi-core/v1/cases/{case_id}/carry-over/preview", response_model=CarryOverPreviewResponse, tags=["Carry-Over"])
+    def _get_authorized_latest_snapshot(
+        tenant_id: str,
+        case: Any,
+        actor: ActorPrincipal,
+    ) -> VerifiedSnapshotRecord | None:
+        """M2: Enforce portfolio wall on carry-over source snapshot."""
+        latest = container.analyst.get_latest_counterparty_snapshot(tenant_id, case.counterparty_id)
+        if latest is None:
+            return None
+        if latest.portfolio_id != case.portfolio_id:
+            return None
+        if "AUDITOR" not in actor.roles and latest.portfolio_id not in actor.allowed_portfolios:
+            return None
+        return latest
+
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/carry-over/preview",
+        response_model=CarryOverPreviewResponse,
+        tags=["Carry-Over"],
+        openapi_extra={"x-fdi-permission": "case:read"},
+    )
     def preview_carry_over(case_id: str, request: Request) -> CarryOverPreviewResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="case:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        latest = container.analyst.get_latest_counterparty_snapshot(tenant.tenant_id, case.counterparty_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="case:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        latest = _get_authorized_latest_snapshot(tenant.tenant_id, case, actor)
         if latest is None:
             return CarryOverPreviewResponse(case_id=case_id, counterparty_id=case.counterparty_id)
         existing_labels = {p.period_label for p in container.cases.get_case_financials(tenant.tenant_id, case_id)}
@@ -1452,7 +2362,12 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             available_periods=candidates,
         )
 
-    @app.post("/fdi-core/v1/cases/{case_id}/carry-over/apply", response_model=CarryOverApplyResponse, tags=["Carry-Over"])
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/carry-over/apply",
+        response_model=CarryOverApplyResponse,
+        tags=["Carry-Over"],
+        openapi_extra={"x-fdi-permission": "carry_over:apply"},
+    )
     def apply_carry_over(
         case_id: str,
         payload: CarryOverApplyRequest,
@@ -1464,25 +2379,36 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="carry_over:apply", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        require_if_match_version(if_match, case.row_version)
+        _authorize(
+            container,
+            plane="tenant",
+            action="carry_over:apply",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/carry-over/apply"
         req_hash = _canonical_hash({"case_id": case_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/cases/{case_id}/carry-over/apply",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
         if state == "REPLAY" and cached_body is not None and cached_status is not None:
             response.status_code = cached_status
+            _set_replay_etag(response, cached_body)
             return CarryOverApplyResponse(**cached_body)
 
         try:
-            latest = container.analyst.get_latest_counterparty_snapshot(tenant.tenant_id, case.counterparty_id)
+            _assert_case_mutable(case)
+            require_if_match_version(if_match, case.row_version)
+            latest = _get_authorized_latest_snapshot(tenant.tenant_id, case, actor)
             if latest is None:
-                raise FdiProblemError(status=404, error_code="NO_VERIFIED_SNAPSHOT", title="Not Found", detail="No prior Verified Snapshot exists for this counterparty.")
+                raise FdiProblemError(status=404, error_code="NO_VERIFIED_SNAPSHOT", title="Not Found", detail="No prior Verified Snapshot exists for this counterparty in your portfolio.")
 
             existing_periods = {p.period_label: p for p in container.cases.get_case_financials(tenant.tenant_id, case_id)}
             snap_periods = {str(p["period_label"]): p for p in latest.payload.get("periods", [])}
@@ -1497,6 +2423,18 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 sp = snap_periods[plabel]
                 ext = dict(sp.get("extracted_fields") or {})
                 fields_copied += len(ext)
+                # B4: Explicit CARRIED_OVER / CARRIED_SNAPSHOT / carried_from_snapshot_id lineage!
+                carried_prov = {
+                    fid: FieldProvenanceMeta(
+                        status="POPULATED",
+                        field_type="CARRIED_OVER",
+                        provenance_type="CARRIED_SNAPSHOT",
+                        carried_from_snapshot_id=latest.snapshot_id,
+                        is_override_locked=False,
+                        override_lock_tier="NONE",
+                    )
+                    for fid in ext
+                }
                 existing_periods[plabel] = PeriodFinancialState(
                     period_label=plabel,
                     scenario=str(sp.get("scenario", "ACTUAL")),
@@ -1510,44 +2448,58 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                     dmn_model_name=str(sp.get("dmn_model_name") or "neutral-health-ifrs"),
                     dmn_xml_sha256=str(sp.get("dmn_xml_sha256") or latest.neutral_dmn_sha256),
                     narrative_brief=sp.get("narrative_brief"),
+                    field_provenance=carried_prov,
                 )
                 carried.append(plabel)
 
-            if carried:
-                _, new_ver = _recalculate_case_periods(container, tenant.tenant_id, case_id, periods=list(existing_periods.values()))
-            else:
-                new_ver = container.cases.bump_case_row_version(tenant.tenant_id, case_id)
-            container.analyst.append_audit_entry(
-                tenant.tenant_id,
-                case_id=case_id,
-                entity_type="CARRY_OVER",
-                entity_id=latest.snapshot_id,
-                who_actor_id=actor.sub,
-                who_role="FINANCIAL_SPECIALIST",
-                old_value=None,
-                new_value=json.dumps({"periods": carried, "fields_copied": fields_copied}),
-                why_rationale=f"Carried over verified historical periods {carried} from snapshot v{latest.snapshot_version}.",
-                where_provenance={"source_snapshot_id": latest.snapshot_id, "periods": carried},
-            )
-            _emit_outbox_and_deliver(
-                container,
-                tenant,
-                event_type="fdi.case.carry_over_applied",
-                subject_id=case_id,
-                correlation_id=request.state.correlation_id,
-                data={"case_id": case_id, "source_snapshot_id": latest.snapshot_id, "periods": carried},
-            )
-            out = CarryOverApplyResponse(
-                case_id=case_id,
-                source_snapshot_id=latest.snapshot_id,
-                carried_periods=carried,
-                fields_copied=fields_copied,
-                case_row_version=new_ver,
-            )
+            recalc_periods = _compute_recalculated_periods(container, list(existing_periods.values())) if carried else None
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
+
+            def _uow_carry(tx: Any) -> tuple[CarryOverApplyResponse, int, list[OutboxEventRecord]]:
+                if recalc_periods is not None:
+                    container.cases.save_period_financials(tenant.tenant_id, case_id, recalc_periods, tx=tx)
+                    case_after = container.cases.get_case(tenant.tenant_id, case_id, tx=tx)
+                    new_ver = case_after.row_version if case_after is not None else case.row_version + 1
+                else:
+                    new_ver = container.cases.bump_case_row_version(tenant.tenant_id, case_id, tx=tx)
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="CARRY_OVER",
+                    entity_id=latest.snapshot_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value=None,
+                    new_value=json.dumps({"periods": carried, "fields_copied": fields_copied}),
+                    why_rationale=f"Carried over verified historical periods {carried} from snapshot v{latest.snapshot_version}.",
+                    where_provenance={"source_snapshot_id": latest.snapshot_id, "periods": carried},
+                    tx=tx,
+                )
+                ev = _queue_outbox_event_in_tx(
+                    container,
+                    tenant,
+                    event_type="fdi.case.carry_over_applied",
+                    subject_id=case_id,
+                    correlation_id=request.state.correlation_id,
+                    data={"case_id": case_id, "source_snapshot_id": latest.snapshot_id, "periods": carried},
+                    tx=tx,
+                )
+                dto = CarryOverApplyResponse(
+                    case_id=case_id,
+                    source_snapshot_id=latest.snapshot_id,
+                    carried_periods=carried,
+                    fields_copied=fields_copied,
+                    case_row_version=new_ver,
+                )
+                return dto, new_ver, [ev]
+
+            out, new_ver, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_carry)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
+
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/carry-over/apply",
+                endpoint=endpoint,
                 key=idem,
                 status_code=200,
                 body=out.model_dump(),
@@ -1555,17 +2507,20 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             response.headers["ETag"] = f'"{new_ver}"'
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/carry-over/apply",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
-    @app.get("/fdi-core/v1/cases/{case_id}/missing-documents", response_model=MissingDocListResponse, tags=["Documents"])
+    @app.get(
+        "/fdi-core/v1/cases/{case_id}/missing-documents",
+        response_model=MissingDocListResponse,
+        tags=["Documents"],
+        openapi_extra={"x-fdi-permission": "case:read"},
+    )
     def list_missing_documents(
         case_id: str,
         request: Request,
@@ -1575,51 +2530,225 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="case:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="case:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         items = [_to_missing_dto(m) for m in container.analyst.list_missing_docs(tenant.tenant_id, case_id)]
         page, next_cur = paginate_items(items, limit=limit, cursor=cursor)
         return MissingDocListResponse(case_id=case_id, missing_documents=page, next_cursor=next_cur)
 
-    @app.post("/fdi-core/v1/cases/{case_id}/missing-documents", response_model=MissingDocResponse, status_code=201, tags=["Documents"])
-    def create_missing_document(case_id: str, payload: MissingDocCreateRequest, request: Request) -> MissingDocResponse:
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/missing-documents",
+        response_model=MissingDocResponse,
+        status_code=201,
+        tags=["Documents"],
+        openapi_extra={"x-fdi-permission": "missing_doc:manage"},
+    )
+    def create_missing_document(
+        case_id: str,
+        payload: MissingDocCreateRequest,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> MissingDocResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="missing_doc:manage", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        rec = container.analyst.create_missing_doc(
-            tenant.tenant_id,
-            case_id=case_id,
-            period_label=payload.period_label,
-            required_doc_category=payload.required_doc_category,
-            reason=payload.reason,
+        _authorize(
+            container,
+            plane="tenant",
+            action="missing_doc:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
         )
-        return _to_missing_dto(rec)
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/missing-documents"
+        req_hash = _canonical_hash({"case_id": case_id, **payload.model_dump()})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return MissingDocResponse(**cached_body)
 
-    @app.patch("/fdi-core/v1/cases/{case_id}/missing-documents/{missing_doc_id}", response_model=MissingDocResponse, tags=["Documents"])
+        try:
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
+
+            def _uow_md_create(tx: Any) -> MissingDocRecord:
+                rec = container.analyst.create_missing_doc(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    period_label=payload.period_label,
+                    required_doc_category=payload.required_doc_category,
+                    reason=payload.reason,
+                    tx=tx,
+                )
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="MISSING_DOCUMENT_LOGGED",
+                    entity_id=rec.missing_doc_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value=None,
+                    new_value=payload.required_doc_category,
+                    why_rationale=payload.reason,
+                    where_provenance={"period_label": payload.period_label, "status": "MISSING"},
+                    tx=tx,
+                )
+                return rec
+
+            rec = container.analyst.run_in_uow(tenant.tenant_id, _uow_md_create)
+            out = _to_missing_dto(rec)
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=201,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+    @app.patch(
+        "/fdi-core/v1/cases/{case_id}/missing-documents/{missing_doc_id}",
+        response_model=MissingDocResponse,
+        tags=["Documents"],
+        openapi_extra={"x-fdi-permission": "missing_doc:manage"},
+    )
     def patch_missing_document(
         case_id: str,
         missing_doc_id: str,
         payload: MissingDocPatchRequest,
         request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> MissingDocResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="missing_doc:manage", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
-        rec = container.analyst.patch_missing_doc(
-            tenant.tenant_id,
-            missing_doc_id,
-            status=payload.status,
-            resolved_document_id=payload.resolved_document_id,
-            reason=payload.reason,
+        _authorize(
+            container,
+            plane="tenant",
+            action="missing_doc:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
         )
-        return _to_missing_dto(rec)
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"PATCH:/fdi-core/v1/cases/{case_id}/missing-documents/{missing_doc_id}"
+        req_hash = _canonical_hash({"case_id": case_id, "missing_doc_id": missing_doc_id, **payload.model_dump()})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return MissingDocResponse(**cached_body)
+
+        try:
+            existing = container.analyst.get_missing_doc(tenant.tenant_id, missing_doc_id)
+            if existing is None or existing.case_id != case_id:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Missing document record not found.")
+            allowed_next = _ALLOWED_MISSING_DOC_TRANSITIONS.get(existing.status, frozenset())
+            if payload.status not in allowed_next:
+                raise FdiProblemError(
+                    status=409,
+                    error_code="INVALID_STATUS_TRANSITION",
+                    title="Conflict",
+                    detail=f"Cannot transition missing document from {existing.status} to {payload.status}.",
+                )
+            if payload.resolved_document_id is not None:
+                doc = container.cases.get_document(tenant.tenant_id, case_id, payload.resolved_document_id)
+                if doc is None:
+                    raise FdiProblemError(
+                        status=422,
+                        error_code="INVALID_DOCUMENT_REFERENCE",
+                        title="Validation Error",
+                        detail="resolved_document_id does not belong to this case.",
+                    )
+
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
+
+            def _uow_md_patch(tx: Any) -> MissingDocRecord:
+                rec = container.analyst.patch_missing_doc(
+                    tenant.tenant_id,
+                    missing_doc_id,
+                    status=payload.status,
+                    resolved_document_id=payload.resolved_document_id,
+                    reason=payload.reason,
+                    tx=tx,
+                )
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="MISSING_DOCUMENT_UPDATED",
+                    entity_id=rec.missing_doc_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value=existing.status,
+                    new_value=payload.status,
+                    why_rationale=payload.reason or f"Updated missing document status to {payload.status}.",
+                    where_provenance={"resolved_document_id": payload.resolved_document_id},
+                    tx=tx,
+                )
+                return rec
+
+            rec = container.analyst.run_in_uow(tenant.tenant_id, _uow_md_patch)
+            out = _to_missing_dto(rec)
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=200,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
 
     # =========================================================================
     # GROUP 6: VERIFIED SNAPSHOT FREEZE (S3 OBJECT LOCK GOVERNANCE 1Y) & EXPORT
     # =========================================================================
 
-    @app.post("/fdi-core/v1/cases/{case_id}/snapshots/freeze", response_model=SnapshotResponse, status_code=201, tags=["Snapshots"])
+    @app.post(
+        "/fdi-core/v1/cases/{case_id}/snapshots/freeze",
+        response_model=SnapshotResponse,
+        status_code=201,
+        tags=["Snapshots"],
+        openapi_extra={"x-fdi-permission": "snapshot:freeze"},
+    )
     def freeze_verified_snapshot(
         case_id: str,
         payload: SnapshotFreezeRequest,
@@ -1631,15 +2760,24 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
         case = _load_case_or_404(tenant.tenant_id, case_id)
-        _authorize(container, plane="tenant", action="snapshot:freeze", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=case.portfolio_id, correlation_id=request.state.correlation_id)
         require_step_up_mfa(actor)
-        require_if_match_version(if_match, case.row_version)
+        _require_active_user(container, tenant, actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="snapshot:freeze",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=case.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
         idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/cases/{case_id}/snapshots/freeze"
         req_hash = _canonical_hash({"case_id": case_id, **payload.model_dump()})
         state, cached_status, cached_body = container.idempotency.acquire(
             tenant_id=tenant.tenant_id,
             principal=actor.sub,
-            endpoint=f"POST:/fdi-core/v1/cases/{case_id}/snapshots/freeze",
+            endpoint=endpoint,
             key=idem,
             request_hash=req_hash,
         )
@@ -1648,11 +2786,13 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return SnapshotResponse(**cached_body)
 
         try:
+            _assert_case_mutable(case)
+            require_if_match_version(if_match, case.row_version)
             periods = container.cases.get_case_financials(tenant.tenant_id, case_id)
             if not periods:
                 raise FdiProblemError(status=409, error_code="NO_FINANCIAL_PERIODS", title="Conflict", detail="Cannot freeze a Verified Snapshot without calculated financial periods.")
 
-            # Enforce Verified Snapshot Exit Rule: 0 unwaived Tier-1 blockers, 0 OPEN conflicts, 0 PENDING approvals
+            # Verified Snapshot Exit Rule: 0 unwaived Tier-1 blockers, 0 OPEN conflicts, 0 PENDING approvals
             open_blockers: list[str] = []
             for p in periods:
                 for chk in _period_checks(p):
@@ -1677,6 +2817,8 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             if pending_approvals:
                 raise FdiProblemError(status=409, error_code="PENDING_APPROVALS_REMAIN", title="Conflict", detail="Pending peer Financial Specialist approvals block snapshot freeze.")
 
+            prev_snap = container.analyst.get_latest_counterparty_snapshot(tenant.tenant_id, case.counterparty_id)
+            prev_snap_sha = prev_snap.payload_sha256 if prev_snap is not None else None
             dmn_sha = str(periods[-1].dmn_xml_sha256 or container.dmn_models.get_active_neutral_baseline(tenant.tenant_id).xml_sha256)
             snap_payload: dict[str, Any] = {
                 "case_id": case_id,
@@ -1684,6 +2826,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 "portfolio_id": case.portfolio_id,
                 "pinned_case_row_version": case.row_version,
                 "neutral_dmn_sha256": dmn_sha,
+                "prev_snapshot_sha256": prev_snap_sha,
                 "sealed_by_actor_id": actor.sub,
                 "signoff_note": payload.signoff_note,
                 "periods": [
@@ -1698,6 +2841,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                         "validation_report": p.validation_report,
                         "ratios": p.ratios,
                         "field_bboxes": p.field_bboxes,
+                        "field_provenance": {k: v.__dict__ for k, v in p.field_provenance.items()},
                         "dmn_model_name": p.dmn_model_name,
                         "dmn_xml_sha256": p.dmn_xml_sha256,
                         "narrative_brief": p.narrative_brief,
@@ -1709,7 +2853,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             payload_sha = hashlib.sha256(payload_bytes).hexdigest()
             retention_until = (datetime.now(UTC) + timedelta(days=SNAPSHOT_RETENTION_DAYS)).date().isoformat()
 
-            # Write S3 Object Lock anchor FIRST (GOVERNANCE mode, 1-year retention for MVP)
+            # Write S3 Object Lock anchor FIRST, strictly OUTSIDE Postgres transaction (H3)
             cfg = container.tenants.get_storage_config(tenant.tenant_id)
             bucket = str(cfg.get("repository_name")) if cfg and cfg.get("repository_name") else container.default_bucket
             anchor_key = f"{tenant.tenant_slug}/snapshots/{case.counterparty_id}/{case_id}/{payload_sha[:16]}.json"
@@ -1720,65 +2864,131 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 mode=SNAPSHOT_OBJECT_LOCK_MODE,
                 retain_days=SNAPSHOT_RETENTION_DAYS,
             )
+            who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
-            snap = container.analyst.save_verified_snapshot(
-                tenant.tenant_id,
-                counterparty_id=case.counterparty_id,
-                case_id=case_id,
-                portfolio_id=case.portfolio_id,
-                pinned_case_row_version=case.row_version,
-                periods_covered=[p.period_label for p in periods],
-                neutral_dmn_sha256=dmn_sha,
-                payload=snap_payload,
-                payload_sha256=payload_sha,
-                s3_anchor_uri=anchor_uri,
-                retention_until=retention_until,
-                sealed_by_actor_id=actor.sub,
-                signoff_note=payload.signoff_note,
-            )
-            container.cases.bump_case_row_version(tenant.tenant_id, case_id)
-            container.analyst.append_audit_entry(
-                tenant.tenant_id,
-                case_id=case_id,
-                entity_type="VERIFIED_SNAPSHOT_FROZEN",
-                entity_id=snap.snapshot_id,
-                who_actor_id=actor.sub,
-                who_role="FINANCIAL_SPECIALIST",
-                old_value=None,
-                new_value=payload_sha,
-                why_rationale=payload.signoff_note,
-                where_provenance={"s3_anchor_uri": anchor_uri, "object_lock_mode": SNAPSHOT_OBJECT_LOCK_MODE, "retention_until": retention_until},
-            )
-            _emit_outbox_and_deliver(
-                container,
-                tenant,
-                event_type="fdi.snapshot.frozen",
-                subject_id=snap.snapshot_id,
-                correlation_id=request.state.correlation_id,
-                data={"snapshot_id": snap.snapshot_id, "case_id": case_id, "counterparty_id": case.counterparty_id, "payload_sha256": payload_sha},
-            )
+            def _uow_freeze(tx: Any) -> tuple[VerifiedSnapshotRecord, list[OutboxEventRecord]]:
+                # M6: Lock case row FOR UPDATE and re-verify row_version + FROZEN state inside UoW
+                locked_case = container.cases.lock_case_for_update(tenant.tenant_id, case_id, tx=tx)
+                if locked_case is None:
+                    raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
+                _assert_case_mutable(locked_case)
+                require_if_match_version(if_match, locked_case.row_version)
+
+                snap = container.analyst.save_verified_snapshot(
+                    tenant.tenant_id,
+                    counterparty_id=locked_case.counterparty_id,
+                    case_id=case_id,
+                    portfolio_id=locked_case.portfolio_id,
+                    pinned_case_row_version=locked_case.row_version,
+                    periods_covered=[p.period_label for p in periods],
+                    neutral_dmn_sha256=dmn_sha,
+                    payload=snap_payload,
+                    payload_sha256=payload_sha,
+                    s3_anchor_uri=anchor_uri,
+                    retention_until=retention_until,
+                    sealed_by_actor_id=actor.sub,
+                    signoff_note=payload.signoff_note,
+                    prev_snapshot_sha256=prev_snap_sha,
+                    tx=tx,
+                )
+                container.cases.set_case_status(tenant.tenant_id, case_id, "FROZEN", tx=tx)
+                audit = container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="VERIFIED_SNAPSHOT_FROZEN",
+                    entity_id=snap.snapshot_id,
+                    who_actor_id=actor.sub,
+                    who_role=who_role,
+                    old_value=prev_snap_sha,
+                    new_value=payload_sha,
+                    why_rationale=payload.signoff_note,
+                    where_provenance={"s3_anchor_uri": anchor_uri, "object_lock_mode": SNAPSHOT_OBJECT_LOCK_MODE, "retention_until": retention_until},
+                    tx=tx,
+                )
+                # Q7: Anchor WORM audit chain head atomically at every snapshot freeze
+                container.analyst.save_audit_anchor(
+                    tenant.tenant_id,
+                    upto_chain_seq=audit.chain_seq,
+                    head_hash=audit.entry_hash,
+                    s3_anchor_uri=anchor_uri,
+                    tx=tx,
+                )
+                ev = _queue_outbox_event_in_tx(
+                    container,
+                    tenant,
+                    event_type="fdi.snapshot.frozen",
+                    subject_id=snap.snapshot_id,
+                    correlation_id=request.state.correlation_id,
+                    data={
+                        "snapshot_id": snap.snapshot_id,
+                        "case_id": case_id,
+                        "counterparty_id": locked_case.counterparty_id,
+                        "payload_sha256": payload_sha,
+                        "prev_snapshot_sha256": prev_snap_sha,
+                    },
+                    tx=tx,
+                )
+                return snap, [ev]
+
+            snap, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_freeze)
+            _dispatch_outbox_after_commit(container, tenant, outbox_batch)
+
             out = _to_snapshot_dto(snap)
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/snapshots/freeze",
+                endpoint=endpoint,
                 key=idem,
                 status_code=201,
                 body=out.model_dump(),
             )
             return out
         except Exception:
-            container.idempotency.complete(
+            container.idempotency.release_on_server_error(
                 tenant_id=tenant.tenant_id,
                 principal=actor.sub,
-                endpoint=f"POST:/fdi-core/v1/cases/{case_id}/snapshots/freeze",
+                endpoint=endpoint,
                 key=idem,
-                status_code=500,
-                body={},
             )
             raise
 
-    @app.get("/fdi-core/v1/snapshots", response_model=SnapshotListResponse, tags=["Snapshots"])
+    @app.get(
+        "/fdi-core/v1/counterparties/{counterparty_id}/snapshots",
+        response_model=SnapshotListResponse,
+        tags=["Snapshots"],
+        openapi_extra={"x-fdi-permission": "snapshot:read"},
+    )
+    def list_counterparty_snapshots(
+        counterparty_id: str,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+    ) -> SnapshotListResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        cp = container.cases.get_counterparty(tenant.tenant_id, counterparty_id)
+        if cp is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Counterparty not found.")
+        _authorize(
+            container,
+            plane="tenant",
+            action="snapshot:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=cp.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        snaps = container.analyst.list_snapshots(tenant.tenant_id, counterparty_id=counterparty_id)
+        dtos = [_to_snapshot_dto(s) for s in snaps]
+        page, next_cur = paginate_items(dtos, limit=limit, cursor=cursor)
+        return SnapshotListResponse(snapshots=page, next_cursor=next_cur)
+
+    @app.get(
+        "/fdi-core/v1/snapshots",
+        response_model=SnapshotListResponse,
+        tags=["Snapshots"],
+        openapi_extra={"x-fdi-permission": "snapshot:read"},
+    )
     def list_snapshots(
         request: Request,
         counterparty_id: str | None = Query(default=None),
@@ -1788,7 +2998,14 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     ) -> SnapshotListResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="snapshot:read", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="snapshot:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
         snaps = container.analyst.list_snapshots(tenant.tenant_id, counterparty_id=counterparty_id, case_id=case_id)
         if "AUDITOR" not in actor.roles:
             snaps = [s for s in snaps if s.portfolio_id in actor.allowed_portfolios]
@@ -1796,7 +3013,35 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         page, next_cur = paginate_items(dtos, limit=limit, cursor=cursor)
         return SnapshotListResponse(snapshots=page, next_cursor=next_cur)
 
-    @app.get("/fdi-core/v1/snapshots/{snapshot_id}/export", response_model=SnapshotExportResponse, tags=["Snapshots"])
+    @app.get(
+        "/fdi-core/v1/snapshots/{snapshot_id}",
+        response_model=SnapshotResponse,
+        tags=["Snapshots"],
+        openapi_extra={"x-fdi-permission": "snapshot:read"},
+    )
+    def get_snapshot_detail(snapshot_id: str, request: Request) -> SnapshotResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        snap = container.analyst.get_snapshot(tenant.tenant_id, snapshot_id)
+        if snap is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Snapshot not found.")
+        _authorize(
+            container,
+            plane="tenant",
+            action="snapshot:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=snap.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
+        return _to_snapshot_dto(snap)
+
+    @app.get(
+        "/fdi-core/v1/snapshots/{snapshot_id}/export",
+        response_model=SnapshotExportResponse,
+        tags=["Snapshots"],
+        openapi_extra={"x-fdi-permission": "snapshot:read"},
+    )
     def export_snapshot(
         snapshot_id: str,
         request: Request,
@@ -1807,7 +3052,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         snap = container.analyst.get_snapshot(tenant.tenant_id, snapshot_id)
         if snap is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Verified Snapshot not found.")
-        _authorize(container, plane="tenant", action="snapshot:read", actor=actor, tenant_slug=tenant.tenant_slug, portfolio_id=snap.portfolio_id, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="snapshot:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            portfolio_id=snap.portfolio_id,
+            correlation_id=request.state.correlation_id,
+        )
 
         if export_format == "XLSX":
             data_bytes = render_snapshot_xlsx(snap.payload)
@@ -1825,13 +3078,14 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         container.presigned_storage.put_export_object(bucket=bucket, object_key=obj_key, payload_bytes=data_bytes, content_type=content_type)
         url = container.presigned_storage.create_presigned_download_url(bucket=bucket, object_key=obj_key, filename=filename, expires_in_s=300)
 
+        who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST", "INTEGRATION_CLIENT", "AUDITOR"))
         container.analyst.append_audit_entry(
             tenant.tenant_id,
             case_id=snap.case_id,
             entity_type="SNAPSHOT_EXPORTED",
             entity_id=snap.snapshot_id,
             who_actor_id=actor.sub,
-            who_role=min(actor.roles) if actor.roles else "FINANCIAL_SPECIALIST",
+            who_role=who_role,
             old_value=None,
             new_value=sha,
             why_rationale=f"Exported Verified Snapshot in {export_format} format.",
@@ -1847,10 +3101,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
         )
 
     # =========================================================================
-    # GROUP 1B: SSRF-SAFE STANDARD WEBHOOKS & OUTBOX DLQ REDELIVER
+    # GROUP 1B: SSRF-SAFE IP-PINNED STANDARD WEBHOOKS, TEMPORAL RELAY & DLQ
     # =========================================================================
 
-    @app.get("/fdi-core/v1/admin/webhooks", response_model=WebhookListResponse, tags=["Webhooks"])
+    @app.get(
+        "/fdi-core/v1/admin/webhooks",
+        response_model=WebhookListResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:read"},
+    )
     def list_webhooks(
         request: Request,
         limit: int = Query(default=50, ge=1, le=200),
@@ -1858,46 +3117,356 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     ) -> WebhookListResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="webhook:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
         items = [_to_webhook_dto(w) for w in container.analyst.list_webhooks(tenant.tenant_id)]
         page, next_cur = paginate_items(items, limit=limit, cursor=cursor)
         return WebhookListResponse(subscriptions=page, next_cursor=next_cur)
 
-    @app.post("/fdi-core/v1/admin/webhooks", response_model=WebhookResponse, status_code=201, tags=["Webhooks"])
-    def create_webhook(payload: WebhookCreateRequest, request: Request) -> WebhookResponse:
+    @app.post(
+        "/fdi-core/v1/admin/webhooks",
+        response_model=WebhookResponse,
+        status_code=201,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:manage"},
+    )
+    def create_webhook(
+        payload: WebhookCreateRequest,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> WebhookResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="webhook:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
-        container.events.validate_target_url(payload.target_url)
-        secret_ref = container.secrets.put_secret(
-            derive_secret_path(tenant.tenant_id, "webhooks", f"sub_{hashlib.sha256(payload.target_url.encode()).hexdigest()[:12]}_v1"),
-            payload.signing_secret,
+        require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
         )
-        sub = container.analyst.create_webhook(
-            tenant.tenant_id,
-            target_url=payload.target_url,
-            event_types=payload.event_types,
-            active_secret_ref=secret_ref,
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = "POST:/fdi-core/v1/admin/webhooks"
+        req_hash = _canonical_hash({"target_url": payload.target_url, "event_types": payload.event_types})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
         )
-        return _to_webhook_dto(sub)
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return WebhookResponse(**cached_body)
 
-    @app.post("/fdi-core/v1/admin/webhooks/{subscription_id}/rotate-secret", response_model=WebhookResponse, tags=["Webhooks"])
+        try:
+            container.events.validate_target_url(payload.target_url)
+            # M4: Key secret path strictly by subscription_id UUID (zero URL-hash collisions)
+            sub_id = str(uuid.uuid4())
+            secret_ref = container.secrets.put_secret(
+                derive_secret_path(tenant.tenant_id, "webhooks", f"sub_{sub_id}_v1"),
+                payload.signing_secret,
+            )
+
+            def _uow_wh_create(tx: Any) -> WebhookSubscriptionRecord:
+                sub = container.analyst.create_webhook(
+                    tenant.tenant_id,
+                    target_url=payload.target_url,
+                    event_types=payload.event_types,
+                    active_secret_ref=secret_ref,
+                    subscription_id=sub_id,
+                    tx=tx,
+                )
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=None,
+                    entity_type="WEBHOOK_CREATED",
+                    entity_id=sub.subscription_id,
+                    who_actor_id=actor.sub,
+                    who_role="ADMIN",
+                    old_value=None,
+                    new_value=payload.target_url,
+                    why_rationale="Created SSRF-validated outbound webhook subscription.",
+                    where_provenance={"event_types": payload.event_types},
+                    tx=tx,
+                )
+                return sub
+
+            sub = container.analyst.run_in_uow(tenant.tenant_id, _uow_wh_create)
+            out = _to_webhook_dto(sub)
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=201,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+    @app.delete(
+        "/fdi-core/v1/admin/webhooks/{subscription_id}",
+        response_model=WebhookDeleteResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:manage"},
+    )
+    def delete_webhook(
+        subscription_id: str,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> WebhookDeleteResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"DELETE:/fdi-core/v1/admin/webhooks/{subscription_id}"
+        req_hash = _canonical_hash({"subscription_id": subscription_id, "action": "delete"})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return WebhookDeleteResponse(**cached_body)
+
+        try:
+            def _uow_wh_del(tx: Any) -> tuple[WebhookSubscriptionRecord, AuditLogRecord]:
+                sub = container.analyst.deactivate_webhook(tenant.tenant_id, subscription_id, tx=tx)
+                audit = container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=None,
+                    entity_type="WEBHOOK_DEACTIVATED",
+                    entity_id=sub.subscription_id,
+                    who_actor_id=actor.sub,
+                    who_role="ADMIN",
+                    old_value="ACTIVE",
+                    new_value="INACTIVE",
+                    why_rationale="Deactivated outbound webhook subscription.",
+                    where_provenance={"target_url": sub.target_url},
+                    tx=tx,
+                )
+                return sub, audit
+
+            sub, audit = container.analyst.run_in_uow(tenant.tenant_id, _uow_wh_del)
+            out = WebhookDeleteResponse(subscription_id=sub.subscription_id, is_active=False, audit_chain_seq=audit.chain_seq)
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=200,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+    @app.post(
+        "/fdi-core/v1/admin/webhooks/{subscription_id}/rotate-secret",
+        response_model=WebhookResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:manage"},
+    )
     def rotate_webhook_secret(
         subscription_id: str,
         payload: WebhookRotateSecretRequest,
         request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> WebhookResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="webhook:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
-        new_ref = container.secrets.put_secret(
-            derive_secret_path(tenant.tenant_id, "webhooks", f"sub_{subscription_id[:12]}_rot_{int(datetime.now(UTC).timestamp())}"),
-            payload.new_signing_secret,
+        require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
         )
-        sub = container.analyst.rotate_webhook_secret(tenant.tenant_id, subscription_id, new_secret_ref=new_ref)
-        return _to_webhook_dto(sub)
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/admin/webhooks/{subscription_id}/rotate-secret"
+        req_hash = _canonical_hash({"subscription_id": subscription_id, "secret_sha": hashlib.sha256(payload.new_signing_secret.encode()).hexdigest()})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return WebhookResponse(**cached_body)
 
-    @app.get("/fdi-core/v1/admin/outbox", response_model=OutboxListResponse, tags=["Webhooks"])
+        try:
+            nonce = uuid.uuid4().hex[:8]
+            new_ref = container.secrets.put_secret(
+                derive_secret_path(tenant.tenant_id, "webhooks", f"sub_{subscription_id}_rot_{nonce}"),
+                payload.new_signing_secret,
+            )
+
+            def _uow_wh_rot(tx: Any) -> WebhookSubscriptionRecord:
+                sub = container.analyst.rotate_webhook_secret(tenant.tenant_id, subscription_id, new_secret_ref=new_ref, tx=tx)
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=None,
+                    entity_type="WEBHOOK_SECRET_ROTATED",
+                    entity_id=sub.subscription_id,
+                    who_actor_id=actor.sub,
+                    who_role="ADMIN",
+                    old_value=sub.previous_secret_ref,
+                    new_value=sub.active_secret_ref,
+                    why_rationale="Rotated webhook HMAC signing secret with 24h dual-secret grace window.",
+                    where_provenance={"grace_hours": settings.webhook_secret_grace_hours},
+                    tx=tx,
+                )
+                return sub
+
+            sub = container.analyst.run_in_uow(tenant.tenant_id, _uow_wh_rot)
+            # R3/M4: Schedule 24h durable Temporal timer to clear previous_secret_ref (zero DDL)
+            if sub.previous_secret_ref:
+                container.webhook_workflow.schedule_secret_expiry(
+                    tenant_id=tenant.tenant_id,
+                    temporal_namespace=tenant.temporal_namespace,
+                    subscription_id=sub.subscription_id,
+                    previous_secret_ref=sub.previous_secret_ref,
+                    grace_hours=settings.webhook_secret_grace_hours,
+                )
+            out = _to_webhook_dto(sub)
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=200,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+    @app.post(
+        "/fdi-core/v1/admin/webhooks/{subscription_id}/test-ping",
+        response_model=WebhookTestPingResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:manage"},
+    )
+    def test_ping_webhook(subscription_id: str, request: Request) -> WebhookTestPingResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
+        sub = container.analyst.get_webhook(tenant.tenant_id, subscription_id)
+        if sub is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Webhook subscription not found.")
+        ce = container.events.build_cloudevent(
+            tenant_slug=tenant.tenant_slug,
+            event_type="fdi.webhook.ping",
+            subject=sub.subscription_id,
+            correlation_id=request.state.correlation_id,
+            data={"subscription_id": sub.subscription_id, "ping": True},
+        )
+        secrets = [
+            s
+            for s in (
+                container.secrets.get_secret(sub.active_secret_ref),
+                container.secrets.get_secret(sub.previous_secret_ref) if sub.previous_secret_ref else None,
+            )
+            if s
+        ]
+        ok, code, err = container.events.deliver(
+            target_url=sub.target_url,
+            webhook_id=str(ce["id"]),
+            cloudevent=ce,
+            secrets=secrets,
+        )
+        return WebhookTestPingResponse(subscription_id=sub.subscription_id, delivered=ok, http_status=code, error=err)
+
+    @app.get(
+        "/fdi-core/v1/admin/webhooks/{subscription_id}/deliveries",
+        response_model=OutboxListResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:read"},
+    )
+    def list_webhook_deliveries(
+        subscription_id: str,
+        request: Request,
+        status: Literal["PENDING", "DELIVERED", "DEAD_LETTER"] | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+    ) -> OutboxListResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
+        sub = container.analyst.get_webhook(tenant.tenant_id, subscription_id)
+        if sub is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Webhook subscription not found.")
+        all_ev = container.analyst.list_outbox_events(tenant.tenant_id, status=status)
+        matched = [_to_outbox_dto(e) for e in all_ev if e.event_type in sub.event_types or "*" in sub.event_types]
+        page, next_cur = paginate_items(matched, limit=limit, cursor=cursor)
+        return OutboxListResponse(events=page, next_cursor=next_cur)
+
+    @app.get(
+        "/fdi-core/v1/admin/outbox",
+        response_model=OutboxListResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:read"},
+    )
     def list_outbox_events(
         request: Request,
         status: Literal["PENDING", "DELIVERED", "DEAD_LETTER"] | None = Query(default=None),
@@ -1906,59 +3475,147 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     ) -> OutboxListResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="webhook:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
         items = [_to_outbox_dto(e) for e in container.analyst.list_outbox_events(tenant.tenant_id, status=status)]
         page, next_cur = paginate_items(items, limit=limit, cursor=cursor)
         return OutboxListResponse(events=page, next_cursor=next_cur)
 
-    @app.post("/fdi-core/v1/admin/outbox/{event_id}/redeliver", response_model=OutboxRedeliverResponse, tags=["Webhooks"])
-    def redeliver_outbox_event(event_id: str, request: Request) -> OutboxRedeliverResponse:
+    @app.post(
+        "/fdi-core/v1/admin/webhooks/dlq/{event_id}/redeliver",
+        response_model=OutboxRedeliverResponse,
+        tags=["Webhooks"],
+        openapi_extra={"x-fdi-permission": "webhook:manage"},
+    )
+    def redeliver_outbox_event(
+        event_id: str,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> OutboxRedeliverResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="webhook:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
-        ev = container.analyst.get_outbox_event(tenant.tenant_id, event_id)
-        if ev is None:
-            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Outbox event not found.")
-        subs = [
-            s
-            for s in container.analyst.list_webhooks(tenant.tenant_id)
-            if s.is_active and (ev.event_type in s.event_types or "*" in s.event_types)
+        require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="webhook:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/admin/webhooks/dlq/{event_id}/redeliver"
+        req_hash = _canonical_hash({"event_id": event_id, "action": "redeliver"})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return OutboxRedeliverResponse(**cached_body)
+
+        try:
+            ev = container.analyst.get_outbox_event(tenant.tenant_id, event_id)
+            if ev is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Outbox event not found.")
+            subs = [
+                s
+                for s in container.analyst.list_webhooks(tenant.tenant_id)
+                if s.is_active and (ev.event_type in s.event_types or "*" in s.event_types)
+            ]
+            if not subs:
+                raise FdiProblemError(status=409, error_code="NO_ACTIVE_WEBHOOK", title="Conflict", detail="No active webhook subscription matches this event type.")
+
+            updated = container.analyst.update_outbox_delivery(
+                tenant.tenant_id,
+                ev.event_id,
+                delivery_status="PENDING",
+                attempts=ev.attempts,
+                last_error=None,
+            )
+            _dispatch_outbox_after_commit(container, tenant, [updated])
+
+            out = OutboxRedeliverResponse(
+                event_id=updated.event_id,
+                delivery_status=updated.delivery_status,  # type: ignore[arg-type]
+                attempts=updated.attempts,
+                http_status=None,
+                last_error=updated.last_error,
+            )
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=200,
+                body=out.model_dump(),
+            )
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+    # =========================================================================
+    # P1-3: INTEGRATION_CLIENT BANK SYSTEMS — PER-TENANT KEYCLOAK (PEM-ONLY MVP)
+    # =========================================================================
+
+    @app.get(
+        "/fdi-core/v1/admin/machine-clients",
+        response_model=MachineClientListResponse,
+        tags=["Machine Auth"],
+        openapi_extra={"x-fdi-permission": "machine_client:read"},
+    )
+    def list_machine_clients(
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+    ) -> MachineClientListResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        _authorize(
+            container,
+            plane="tenant",
+            action="machine_client:read",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
+        raw = container.idp.list_integration_clients(tenant.keycloak_realm)
+        items = [
+            MachineClientListItem(
+                client_id=c.client_id,
+                enabled=c.enabled,
+                signing_alg=c.signing_alg,
+                allowed_portfolios=list(c.allowed_portfolios),
+                scopes=list(c.scopes),
+            )
+            for c in raw
         ]
-        if not subs:
-            raise FdiProblemError(status=409, error_code="NO_ACTIVE_WEBHOOK", title="Conflict", detail="No active webhook subscription matches this event type.")
-        ok_all = True
-        last_code: int | None = None
-        last_err: str | None = None
-        for sub in subs:
-            secrets = [s for s in (container.secrets.get_secret(sub.active_secret_ref), container.secrets.get_secret(sub.previous_secret_ref) if sub.previous_secret_ref else None) if s]
-            ok, code, err = container.events.deliver(target_url=sub.target_url, webhook_id=ev.event_id, cloudevent=ev.cloudevent, secrets=secrets)
-            last_code = code
-            if not ok:
-                ok_all = False
-                last_err = err
-        updated = container.analyst.update_outbox_delivery(
-            tenant.tenant_id,
-            ev.event_id,
-            delivery_status="DELIVERED" if ok_all else "DEAD_LETTER",
-            attempts=ev.attempts + 1,
-            last_error=last_err,
-        )
-        return OutboxRedeliverResponse(
-            event_id=updated.event_id,
-            delivery_status=updated.delivery_status,  # type: ignore[arg-type]
-            attempts=updated.attempts,
-            http_status=last_code,
-            last_error=updated.last_error,
-        )
+        page, next_cur = paginate_items(items, limit=limit, cursor=cursor)
+        return MachineClientListResponse(realm=tenant.keycloak_realm, clients=page, next_cursor=next_cur)
 
-    # =========================================================================
-    # P1-3: INTEGRATION_CLIENT BANK SYSTEMS — PER-TENANT KEYCLOAK (`private_key_jwt`)
-    # Bank systems obtain short-lived tokens directly from the tenant Keycloak realm
-    # (client_credentials + Signed JWT client authentication). Keycloak enforces
-    # assertion `jti` single-use; this API only verifies the resulting access token.
-    # =========================================================================
-
-    @app.post("/fdi-core/v1/admin/machine-clients", response_model=MachineClientResponse, status_code=201, tags=["Machine Auth"])
+    @app.post(
+        "/fdi-core/v1/admin/machine-clients",
+        response_model=MachineClientResponse,
+        status_code=201,
+        tags=["Machine Auth"],
+        openapi_extra={"x-fdi-permission": "machine_client:manage"},
+    )
     def register_machine_client(
         payload: MachineClientCreateRequest,
         request: Request,
@@ -1967,8 +3624,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
     ) -> MachineClientResponse:
         tenant = resolve_host_tenant(request, container.tenants)
         actor = _resolve_actor(request)
-        _authorize(container, plane="tenant", action="machine_client:manage", actor=actor, tenant_slug=tenant.tenant_slug, correlation_id=request.state.correlation_id)
         require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="machine_client:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
         idem = _require_idempotency_key(idempotency_key)
         endpoint = "POST:/fdi-core/v1/admin/machine-clients"
         req_hash = _canonical_hash(payload.model_dump())
@@ -1984,10 +3648,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return MachineClientResponse(**cached_body)
 
         try:
-            spki_b64: str | None = None
-            if payload.public_key_pem is not None:
-                spki_b64 = _validate_bank_public_key(payload.public_key_pem, payload.signing_alg)
-            jwks_url = validate_egress_url(payload.jwks_url) if payload.jwks_url is not None else None
+            spki_b64 = _validate_bank_public_key(payload.public_key_pem, payload.signing_alg)
             spec = IntegrationClientSpec(
                 realm=tenant.keycloak_realm,
                 tenant_slug=tenant.tenant_slug,
@@ -1996,10 +3657,9 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 allowed_portfolios=tuple(sorted(set(payload.allowed_portfolios))),
                 scopes=tuple(payload.scopes),
                 public_key_spki_b64=spki_b64,
-                jwks_url=jwks_url,
             )
             result = container.idp.upsert_integration_client(spec, replace_existing=payload.replace_existing_key)
-            key_fp = hashlib.sha256((spki_b64 or jwks_url or "").encode("utf-8")).hexdigest()
+            key_fp = hashlib.sha256(spki_b64.encode("utf-8")).hexdigest()
             audit = container.analyst.append_audit_entry(
                 tenant.tenant_id,
                 case_id=None,
@@ -2011,13 +3671,14 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 new_value=json.dumps({
                     "client_id": payload.client_id,
                     "signing_alg": payload.signing_alg,
-                    "key_source": "JWKS_URL" if jwks_url else "PUBLIC_KEY",
+                    "key_source": "PUBLIC_KEY",
                     "key_sha256": key_fp,
                     "allowed_portfolios": list(spec.allowed_portfolios),
+                    "scopes": list(spec.scopes),
                 }),
                 why_rationale="Registered bank-system INTEGRATION_CLIENT in tenant Keycloak realm (private_key_jwt)."
                 if result.created
-                else "Rotated bank-system INTEGRATION_CLIENT signing key in tenant Keycloak realm.",
+                else "Rotated bank-system INTEGRATION_CLIENT signing key & claim mappers in tenant Keycloak realm.",
                 where_provenance={"realm": result.realm, "client_id": payload.client_id},
             )
             out = MachineClientResponse(
@@ -2025,7 +3686,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 tenant_slug=tenant.tenant_slug,
                 realm=result.realm,
                 signing_alg=payload.signing_alg,
-                key_source="JWKS_URL" if jwks_url else "PUBLIC_KEY",
+                key_source="PUBLIC_KEY",
                 allowed_portfolios=list(spec.allowed_portfolios),
                 scopes=list(spec.scopes),
                 token_endpoint=result.token_endpoint,
@@ -2043,6 +3704,81 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 body=out.model_dump(),
             )
             response.status_code = http_code
+            return out
+        except Exception:
+            container.idempotency.release_on_server_error(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+            )
+            raise
+
+    @app.post(
+        "/fdi-core/v1/admin/machine-clients/{client_id}/disable",
+        response_model=MachineClientDisableResponse,
+        tags=["Machine Auth"],
+        openapi_extra={"x-fdi-permission": "machine_client:manage"},
+    )
+    def disable_machine_client(
+        client_id: str,
+        request: Request,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> MachineClientDisableResponse:
+        tenant = resolve_host_tenant(request, container.tenants)
+        actor = _resolve_actor(request)
+        require_step_up_mfa(actor)
+        _authorize(
+            container,
+            plane="tenant",
+            action="machine_client:manage",
+            actor=actor,
+            tenant_slug=tenant.tenant_slug,
+            correlation_id=request.state.correlation_id,
+        )
+        idem = _require_idempotency_key(idempotency_key)
+        endpoint = f"POST:/fdi-core/v1/admin/machine-clients/{client_id}/disable"
+        req_hash = _canonical_hash({"client_id": client_id, "action": "disable"})
+        state, cached_status, cached_body = container.idempotency.acquire(
+            tenant_id=tenant.tenant_id,
+            principal=actor.sub,
+            endpoint=endpoint,
+            key=idem,
+            request_hash=req_hash,
+        )
+        if state == "REPLAY" and cached_body is not None and cached_status is not None:
+            response.status_code = cached_status
+            return MachineClientDisableResponse(**cached_body)
+
+        try:
+            container.idp.disable_integration_client(tenant.keycloak_realm, client_id)
+            audit = container.analyst.append_audit_entry(
+                tenant.tenant_id,
+                case_id=None,
+                entity_type="MACHINE_CLIENT_DISABLED",
+                entity_id=client_id,
+                who_actor_id=actor.sub,
+                who_role="ADMIN",
+                old_value="ENABLED",
+                new_value="DISABLED",
+                why_rationale="Disabled bank-system INTEGRATION_CLIENT in tenant Keycloak realm (DORA revocation).",
+                where_provenance={"realm": tenant.keycloak_realm, "client_id": client_id},
+            )
+            out = MachineClientDisableResponse(
+                client_id=client_id,
+                realm=tenant.keycloak_realm,
+                enabled=False,
+                audit_chain_seq=audit.chain_seq,
+            )
+            container.idempotency.complete(
+                tenant_id=tenant.tenant_id,
+                principal=actor.sub,
+                endpoint=endpoint,
+                key=idem,
+                status_code=200,
+                body=out.model_dump(),
+            )
             return out
         except Exception:
             container.idempotency.release_on_server_error(

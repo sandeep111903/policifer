@@ -1,18 +1,22 @@
-"""PostgreSQL 16 FORCE-RLS Repository for Sprint 4 Analyst Trust (WORM Snapshots/Audit, Approvals, Webhooks, Outbox)."""
+"""PostgreSQL 16 FORCE-RLS Repository for Sprint 4/4.5 Analyst Trust (ACID UoW, Atomic SoD, WORM Chain & Anchors)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypeVar
 
+import psycopg
 from psycopg.types.json import Jsonb
 
-from src.fdi_core.adapters.postgres_repos import tenant_tx
+from src.fdi_core.adapters.postgres_repos import run_in_tenant_uow, use_tenant_cursor
 from src.fdi_core.errors import FdiProblemError
 from src.fdi_core.ports.analyst_ports import (
     ApprovalRequestRecord,
+    AuditAnchorRecord,
     AuditLogRecord,
     ConflictCardRecord,
     MissingDocRecord,
@@ -22,29 +26,46 @@ from src.fdi_core.ports.analyst_ports import (
     WebhookSubscriptionRecord,
 )
 
+_T = TypeVar("_T")
+
 
 def _as_uuid(val: str) -> str:
     return str(uuid.UUID(str(val)))
 
 
+def _is_uuid(val: str | None) -> bool:
+    if not val:
+        return False
+    try:
+        uuid.UUID(str(val))
+        return True
+    except ValueError:
+        return False
+
+
 class PostgresAnalystTrustRepository:
-    """Live PostgreSQL 16 FORCE-RLS implementation of `AnalystTrustRepositoryPort`."""
+    """Live PostgreSQL 16 FORCE-RLS implementation of `AnalystTrustRepositoryPort` with ACID UoW."""
 
     def __init__(self, *, app_dsn: str) -> None:
         self.app_dsn = app_dsn
-        self._materiality_cache: dict[str, float] = {}
 
-    def get_materiality_threshold_pct(self, tenant_id: str) -> float:
-        return self._materiality_cache.get(tenant_id, 5.0)
+    def run_in_uow(self, tenant_id: str, fn: Callable[[Any], _T], *, max_retries: int = 3) -> _T:
+        return run_in_tenant_uow(self.app_dsn, tenant_id, fn, max_retries=max_retries)
 
-    def set_materiality_threshold_pct(self, tenant_id: str, pct: float) -> float:
-        self._materiality_cache[tenant_id] = float(pct)
-        return self._materiality_cache[tenant_id]
+    # ------------------------------------------------------------------
+    # Row mappings (H8: strict financial_state_id + real table_row_id UUID)
+    # ------------------------------------------------------------------
 
-    def save_row_mappings(self, tenant_id: str, records: list[RowMappingRecord]) -> None:
+    def save_row_mappings(
+        self,
+        tenant_id: str,
+        records: list[RowMappingRecord],
+        *,
+        tx: Any = None,
+    ) -> None:
         if not records:
             return
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             for rec in records:
                 cid = _as_uuid(rec.case_id)
                 cur.execute(
@@ -61,7 +82,12 @@ class PostgresAnalystTrustRepository:
                 )
                 fs_row = cur.fetchone()
                 if fs_row is None:
-                    continue
+                    raise FdiProblemError(
+                        status=422,
+                        error_code="FINANCIAL_STATE_NOT_FOUND",
+                        title="Validation Error",
+                        detail=f"Cannot record row mapping: financial state '{rec.period_label}:{rec.field_id}' does not exist.",
+                    )
                 cur.execute(
                     """
                     INSERT INTO fdi_core.row_mappings (
@@ -72,7 +98,7 @@ class PostgresAnalystTrustRepository:
                     (
                         tenant_id,
                         fs_row["fs_id"],
-                        rec.table_row_id if _is_uuid(rec.table_row_id) else None,
+                        _as_uuid(rec.table_row_id) if _is_uuid(rec.table_row_id) else None,
                         rec.action,
                         Decimal(str(rec.weight_pct)),
                         Decimal(rec.contributed_value) if rec.contributed_value is not None else None,
@@ -80,9 +106,15 @@ class PostgresAnalystTrustRepository:
                     ),
                 )
 
-    def list_row_mappings(self, tenant_id: str, case_id: str) -> list[RowMappingRecord]:
+    def list_row_mappings(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        tx: Any = None,
+    ) -> list[RowMappingRecord]:
         cid = _as_uuid(case_id)
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 SELECT rm.id, rm.table_row_id, rm.action, rm.weight_pct, rm.contributed_value,
@@ -113,6 +145,10 @@ class PostgresAnalystTrustRepository:
                 for r in cur.fetchall()
             ]
 
+    # ------------------------------------------------------------------
+    # Conflict cards (H2 atomic state + row_version guard)
+    # ------------------------------------------------------------------
+
     def create_conflict_card(
         self,
         tenant_id: str,
@@ -122,9 +158,10 @@ class PostgresAnalystTrustRepository:
         field_id: str,
         candidates: list[dict[str, Any]],
         recommended_candidate_idx: int | None = None,
+        tx: Any = None,
     ) -> ConflictCardRecord:
         cid = _as_uuid(case_id)
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 SELECT id FROM fdi_core.financial_periods
@@ -136,32 +173,54 @@ class PostgresAnalystTrustRepository:
             fp = cur.fetchone()
             if fp is None:
                 raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Financial period not found.")
-            cur.execute(
-                """
-                INSERT INTO fdi_core.conflict_cards (
-                    tenant_id, case_id, period_id, field_id, candidates, recommended_candidate_idx
-                ) VALUES (%s, %s, %s, %s, %s, %s)
-                RETURNING id, row_version
-                """,
-                (tenant_id, cid, fp["id"], field_id, Jsonb(candidates), recommended_candidate_idx),
-            )
-            row = cur.fetchone()
-            assert row is not None
-            return ConflictCardRecord(
-                conflict_id=str(row["id"]),
-                tenant_id=tenant_id,
-                case_id=cid,
-                period_label=period_label,
-                field_id=field_id,
-                candidates=list(candidates),
-                recommended_candidate_idx=recommended_candidate_idx,
-                status="OPEN",
-                row_version=int(row["row_version"]),
-            )
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.conflict_cards (
+                        tenant_id, case_id, period_id, field_id, candidates, recommended_candidate_idx
+                    ) VALUES (%s, %s, %s, %s, %s, %s)
+                    RETURNING id, row_version
+                    """,
+                    (tenant_id, cid, fp["id"], field_id, Jsonb(candidates), recommended_candidate_idx),
+                )
+                row = cur.fetchone()
+                assert row is not None
+                return ConflictCardRecord(
+                    conflict_id=str(row["id"]),
+                    tenant_id=tenant_id,
+                    case_id=cid,
+                    period_label=period_label,
+                    field_id=field_id,
+                    candidates=list(candidates),
+                    recommended_candidate_idx=recommended_candidate_idx,
+                    status="OPEN",
+                    row_version=int(row["row_version"]),
+                )
+            except psycopg.errors.UniqueViolation:
+                # An OPEN conflict card already exists for this cell — append/update candidates on it.
+                cur.execute(
+                    """
+                    UPDATE fdi_core.conflict_cards
+                    SET candidates = %s, recommended_candidate_idx = %s
+                    WHERE tenant_id = %s AND case_id = %s AND period_id = %s
+                      AND field_id = %s AND status = 'OPEN'
+                    RETURNING *, %s::text AS period_label
+                    """,
+                    (Jsonb(candidates), recommended_candidate_idx, tenant_id, cid, fp["id"], field_id, period_label),
+                )
+                upd = cur.fetchone()
+                assert upd is not None
+                return self._row_to_conflict(tenant_id, upd)
 
-    def list_conflict_cards(self, tenant_id: str, case_id: str) -> list[ConflictCardRecord]:
+    def list_conflict_cards(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        tx: Any = None,
+    ) -> list[ConflictCardRecord]:
         cid = _as_uuid(case_id)
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 SELECT cc.*, fp.period_label
@@ -175,10 +234,16 @@ class PostgresAnalystTrustRepository:
             )
             return [self._row_to_conflict(tenant_id, r) for r in cur.fetchall()]
 
-    def get_conflict_card(self, tenant_id: str, conflict_id: str) -> ConflictCardRecord | None:
+    def get_conflict_card(
+        self,
+        tenant_id: str,
+        conflict_id: str,
+        *,
+        tx: Any = None,
+    ) -> ConflictCardRecord | None:
         if not _is_uuid(conflict_id):
             return None
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 SELECT cc.*, fp.period_label
@@ -200,36 +265,64 @@ class PostgresAnalystTrustRepository:
         chosen_candidate_idx: int,
         rationale: str,
         actor_id: str,
+        expected_row_version: int | None = None,
+        tx: Any = None,
     ) -> ConflictCardRecord:
-        existing = self.get_conflict_card(tenant_id, conflict_id)
-        if existing is None:
+        if not _is_uuid(conflict_id):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Conflict card not found.")
-        if existing.status != "OPEN":
-            raise FdiProblemError(status=409, error_code="CONFLICT_ALREADY_RESOLVED", title="Conflict", detail="Conflict card is already resolved.")
-        if chosen_candidate_idx < 0 or chosen_candidate_idx >= len(existing.candidates):
-            raise FdiProblemError(status=422, error_code="INVALID_CANDIDATE_INDEX", title="Validation Error", detail="Chosen candidate index is out of range.")
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
+                SELECT cc.*, fp.period_label
+                FROM fdi_core.conflict_cards cc
+                JOIN fdi_core.financial_periods fp
+                  ON fp.tenant_id = cc.tenant_id AND fp.id = cc.period_id
+                WHERE cc.tenant_id = %s AND cc.id = %s
+                FOR UPDATE OF cc
+                """,
+                (tenant_id, conflict_id),
+            )
+            existing_row = cur.fetchone()
+            if existing_row is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Conflict card not found.")
+            existing = self._row_to_conflict(tenant_id, existing_row)
+            if existing.status != "OPEN":
+                raise FdiProblemError(status=409, error_code="CONFLICT_ALREADY_RESOLVED", title="Conflict", detail="Conflict card is already resolved.")
+            if expected_row_version is not None and existing.row_version != expected_row_version:
+                raise FdiProblemError(status=412, error_code="PRECONDITION_FAILED", title="Precondition Failed", detail="Conflict card version changed; reload and retry.")
+            if chosen_candidate_idx < 0 or chosen_candidate_idx >= len(existing.candidates):
+                raise FdiProblemError(status=422, error_code="INVALID_CANDIDATE_INDEX", title="Validation Error", detail="Chosen candidate index is out of range.")
+            params: list[Any] = [chosen_candidate_idx, rationale, actor_id, tenant_id, conflict_id]
+            ver_clause = ""
+            if expected_row_version is not None:
+                ver_clause = " AND row_version = %s"
+                params.append(expected_row_version)
+            cur.execute(
+                f"""
                 UPDATE fdi_core.conflict_cards
                 SET status = 'RESOLVED',
                     chosen_candidate_idx = %s,
                     resolution_rationale = %s,
                     resolved_by_actor_id = %s,
                     resolved_at = now()
-                WHERE tenant_id = %s AND id = %s
+                WHERE tenant_id = %s AND id = %s AND status = 'OPEN'{ver_clause}
                 RETURNING row_version
                 """,
-                (chosen_candidate_idx, rationale, actor_id, tenant_id, conflict_id),
+                tuple(params),
             )
             upd = cur.fetchone()
-            assert upd is not None
+            if upd is None:
+                raise FdiProblemError(status=409, error_code="CONFLICT_ALREADY_RESOLVED", title="Conflict", detail="Conflict card was concurrently updated.")
             existing.status = "RESOLVED"
             existing.chosen_candidate_idx = chosen_candidate_idx
             existing.resolution_rationale = rationale
             existing.resolved_by_actor_id = actor_id
             existing.row_version = int(upd["row_version"])
             return existing
+
+    # ------------------------------------------------------------------
+    # Approval requests (H2 atomic conditional UPDATE, H1/R1 expire)
+    # ------------------------------------------------------------------
 
     def create_approval_request(
         self,
@@ -245,12 +338,13 @@ class PostgresAnalystTrustRepository:
         maker_actor_id: str,
         maker_role: str,
         bundle_override_actors: tuple[str, ...] = (),
+        tx: Any = None,
     ) -> ApprovalRequestRecord:
         wf_id = f"wf-approval-{uuid.uuid4().hex[:10]}"
         target_uuid = target_entity_id if _is_uuid(target_entity_id) else str(uuid.uuid5(uuid.NAMESPACE_URL, target_entity_id))
         summary = dict(diff_summary)
         summary["bundle_override_actors"] = list(bundle_override_actors or (maker_actor_id,))
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 INSERT INTO fdi_core.approval_requests (
@@ -285,8 +379,9 @@ class PostgresAnalystTrustRepository:
         status: str | None = None,
         required_checker_role: str | None = None,
         allowed_portfolios: frozenset[str] | None = None,
+        tx: Any = None,
     ) -> list[ApprovalRequestRecord]:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             clauses = ["tenant_id = %s"]
             params: list[Any] = [tenant_id]
             if status is not None:
@@ -302,10 +397,16 @@ class PostgresAnalystTrustRepository:
             cur.execute(sql, tuple(params))
             return [self._row_to_approval(tenant_id, r) for r in cur.fetchall()]
 
-    def get_approval(self, tenant_id: str, approval_id: str) -> ApprovalRequestRecord | None:
+    def get_approval(
+        self,
+        tenant_id: str,
+        approval_id: str,
+        *,
+        tx: Any = None,
+    ) -> ApprovalRequestRecord | None:
         if not _is_uuid(approval_id):
             return None
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 "SELECT * FROM fdi_core.approval_requests WHERE tenant_id = %s AND id = %s",
                 (tenant_id, approval_id),
@@ -322,51 +423,104 @@ class PostgresAnalystTrustRepository:
         checker_actor_id: str,
         checker_role: str,
         rationale: str,
+        tx: Any = None,
     ) -> ApprovalRequestRecord:
-        existing = self.get_approval(tenant_id, approval_id)
-        if existing is None:
+        if not _is_uuid(approval_id):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
-        if existing.status != "PENDING":
-            raise FdiProblemError(status=409, error_code="APPROVAL_NOT_PENDING", title="Conflict", detail="Approval request is no longer pending.")
-        if checker_actor_id == existing.maker_actor_id or checker_actor_id in existing.bundle_override_actors:
-            raise FdiProblemError(status=403, error_code="SOD_VIOLATION", title="Forbidden", detail="Maker cannot approve own request.")
         new_status = "APPROVED" if decision == "APPROVE" else "REJECTED"
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                "SELECT * FROM fdi_core.approval_requests WHERE tenant_id = %s AND id = %s FOR UPDATE",
+                (tenant_id, approval_id),
+            )
+            locked = cur.fetchone()
+            if locked is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
+            existing = self._row_to_approval(tenant_id, locked)
+            if existing.status != "PENDING":
+                raise FdiProblemError(status=409, error_code="ALREADY_DECIDED", title="Conflict", detail="Approval request is no longer pending.")
+            if checker_actor_id == existing.maker_actor_id or checker_actor_id in existing.bundle_override_actors:
+                raise FdiProblemError(status=403, error_code="SOD_VIOLATION", title="Forbidden", detail="Maker cannot approve own request.")
             cur.execute(
                 """
                 UPDATE fdi_core.approval_requests
                 SET status = %s, checker_actor_id = %s, checker_role = %s,
                     decision_rationale = %s, decided_at = now()
-                WHERE tenant_id = %s AND id = %s
+                WHERE tenant_id = %s AND id = %s AND status = 'PENDING' AND maker_actor_id <> %s
                 RETURNING *
                 """,
-                (new_status, checker_actor_id, checker_role, rationale, tenant_id, approval_id),
+                (new_status, checker_actor_id, checker_role, rationale, tenant_id, approval_id, checker_actor_id),
             )
             row = cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise FdiProblemError(status=409, error_code="ALREADY_DECIDED", title="Conflict", detail="Approval request was already decided concurrently.")
             return self._row_to_approval(tenant_id, row)
 
-    def cancel_approval(self, tenant_id: str, approval_id: str, *, maker_actor_id: str) -> ApprovalRequestRecord:
-        existing = self.get_approval(tenant_id, approval_id)
-        if existing is None:
+    def expire_approval(
+        self,
+        tenant_id: str,
+        approval_id: str,
+        *,
+        rationale: str,
+        tx: Any = None,
+    ) -> ApprovalRequestRecord:
+        if not _is_uuid(approval_id):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
-        if existing.maker_actor_id != maker_actor_id:
-            raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Only the maker may cancel.")
-        if existing.status != "PENDING":
-            raise FdiProblemError(status=409, error_code="APPROVAL_NOT_PENDING", title="Conflict", detail="Approval request is no longer pending.")
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.approval_requests
+                SET status = 'EXPIRED', decision_rationale = %s, decided_at = now()
+                WHERE tenant_id = %s AND id = %s AND status = 'PENDING'
+                RETURNING *
+                """,
+                (rationale, tenant_id, approval_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise FdiProblemError(status=409, error_code="ALREADY_DECIDED", title="Conflict", detail="Approval request is no longer pending.")
+            return self._row_to_approval(tenant_id, row)
+
+    def cancel_approval(
+        self,
+        tenant_id: str,
+        approval_id: str,
+        *,
+        maker_actor_id: str,
+        tx: Any = None,
+    ) -> ApprovalRequestRecord:
+        if not _is_uuid(approval_id):
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                "SELECT * FROM fdi_core.approval_requests WHERE tenant_id = %s AND id = %s FOR UPDATE",
+                (tenant_id, approval_id),
+            )
+            locked = cur.fetchone()
+            if locked is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Approval request not found.")
+            existing = self._row_to_approval(tenant_id, locked)
+            if existing.maker_actor_id != maker_actor_id:
+                raise FdiProblemError(status=403, error_code="FORBIDDEN", title="Forbidden", detail="Only the maker may cancel.")
+            if existing.status != "PENDING":
+                raise FdiProblemError(status=409, error_code="ALREADY_DECIDED", title="Conflict", detail="Approval request is no longer pending.")
             cur.execute(
                 """
                 UPDATE fdi_core.approval_requests
                 SET status = 'CANCELLED', decided_at = now()
-                WHERE tenant_id = %s AND id = %s
+                WHERE tenant_id = %s AND id = %s AND status = 'PENDING' AND maker_actor_id = %s
                 RETURNING *
                 """,
-                (tenant_id, approval_id),
+                (tenant_id, approval_id, maker_actor_id),
             )
             row = cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise FdiProblemError(status=409, error_code="ALREADY_DECIDED", title="Conflict", detail="Approval request is no longer pending.")
             return self._row_to_approval(tenant_id, row)
+
+    # ------------------------------------------------------------------
+    # WORM Hash-Chained Audit Log (M8 SHA-256 recomputation) & Anchors (Q7)
+    # ------------------------------------------------------------------
 
     def append_audit_entry(
         self,
@@ -383,8 +537,9 @@ class PostgresAnalystTrustRepository:
         where_provenance: dict[str, Any],
         materiality_flag: bool = False,
         dual_control_approver_actor_id: str | None = None,
+        tx: Any = None,
     ) -> AuditLogRecord:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 INSERT INTO fdi_core.override_audit_log (
@@ -422,8 +577,14 @@ class PostgresAnalystTrustRepository:
             assert row is not None
             return self._row_to_audit(tenant_id, row)
 
-    def list_audit_entries(self, tenant_id: str, *, case_id: str | None = None) -> list[AuditLogRecord]:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+    def list_audit_entries(
+        self,
+        tenant_id: str,
+        *,
+        case_id: str | None = None,
+        tx: Any = None,
+    ) -> list[AuditLogRecord]:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             if case_id is not None:
                 cur.execute(
                     """
@@ -452,14 +613,129 @@ class PostgresAnalystTrustRepository:
                 )
             return [self._row_to_audit(tenant_id, r) for r in cur.fetchall()]
 
-    def verify_audit_chain(self, tenant_id: str) -> tuple[bool, int]:
-        entries = self.list_audit_entries(tenant_id)
+    def verify_audit_chain(
+        self,
+        tenant_id: str,
+        *,
+        tx: Any = None,
+    ) -> tuple[bool, int, str | None]:
+        """Verify continuity AND recompute exact `compute_audit_chain()` SHA-256 digest on every row (M8)."""
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                SELECT tenant_id::text AS tenant_id,
+                       chain_seq,
+                       coalesce(case_id::text, '') AS case_id_s,
+                       entity_type,
+                       coalesce(entity_id::text, '') AS entity_id_s,
+                       who_actor_id,
+                       who_role,
+                       coalesce(encode(what_old_value_enc, 'hex'), '') AS old_hex,
+                       coalesce(encode(what_new_value_enc, 'hex'), '') AS new_hex,
+                       why_rationale,
+                       where_provenance::text AS prov_text,
+                       to_char(when_utc AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS when_s,
+                       prev_hash,
+                       entry_hash
+                FROM fdi_core.override_audit_log
+                WHERE tenant_id = %s
+                ORDER BY chain_seq ASC
+                """,
+                (tenant_id,),
+            )
+            rows = cur.fetchall()
         expected_prev = f"GENESIS:{tenant_id}"
-        for idx, e in enumerate(entries, start=1):
-            if e.chain_seq != idx or e.prev_hash != expected_prev or len(e.entry_hash) != 64:
-                return False, len(entries)
-            expected_prev = e.entry_hash
-        return True, len(entries)
+        head_hash: str | None = None
+        for idx, r in enumerate(rows, start=1):
+            if int(r["chain_seq"]) != idx or str(r["prev_hash"]) != expected_prev:
+                return False, len(rows), head_hash
+            payload = "|".join([
+                str(r["tenant_id"]),
+                str(r["chain_seq"]),
+                str(r["case_id_s"]),
+                str(r["entity_type"]),
+                str(r["entity_id_s"]),
+                str(r["who_actor_id"]),
+                str(r["who_role"]),
+                str(r["old_hex"]),
+                str(r["new_hex"]),
+                str(r["why_rationale"]),
+                str(r["prov_text"]),
+                str(r["when_s"]),
+                str(r["prev_hash"]),
+            ])
+            recomputed = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            if recomputed != str(r["entry_hash"]):
+                return False, len(rows), head_hash
+            expected_prev = str(r["entry_hash"])
+            head_hash = expected_prev
+        return True, len(rows), head_hash
+
+    def save_audit_anchor(
+        self,
+        tenant_id: str,
+        *,
+        upto_chain_seq: int,
+        head_hash: str,
+        s3_anchor_uri: str,
+        tx: Any = None,
+    ) -> AuditAnchorRecord:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                INSERT INTO fdi_core.audit_anchors (
+                    tenant_id, upto_chain_seq, head_hash, s3_anchor_uri
+                ) VALUES (%s, %s, %s, %s)
+                ON CONFLICT (tenant_id, upto_chain_seq) DO NOTHING
+                RETURNING id::text AS anchor_id, upto_chain_seq, head_hash, s3_anchor_uri
+                """,
+                (tenant_id, int(upto_chain_seq), head_hash, s3_anchor_uri),
+            )
+            row = cur.fetchone()
+            if row is None:
+                cur.execute(
+                    """
+                    SELECT id::text AS anchor_id, upto_chain_seq, head_hash, s3_anchor_uri
+                    FROM fdi_core.audit_anchors
+                    WHERE tenant_id = %s AND upto_chain_seq = %s
+                    """,
+                    (tenant_id, int(upto_chain_seq)),
+                )
+                row = cur.fetchone()
+            assert row is not None
+            return AuditAnchorRecord(
+                anchor_id=str(row["anchor_id"]),
+                tenant_id=tenant_id,
+                upto_chain_seq=int(row["upto_chain_seq"]),
+                head_hash=str(row["head_hash"]),
+                s3_anchor_uri=str(row["s3_anchor_uri"]),
+            )
+
+    def list_audit_anchors(self, tenant_id: str, *, tx: Any = None) -> list[AuditAnchorRecord]:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                SELECT id::text AS anchor_id, upto_chain_seq, head_hash, s3_anchor_uri
+                FROM fdi_core.audit_anchors
+                WHERE tenant_id = %s
+                ORDER BY upto_chain_seq DESC
+                """,
+                (tenant_id,),
+            )
+            return [
+                AuditAnchorRecord(
+                    anchor_id=str(r["anchor_id"]),
+                    tenant_id=tenant_id,
+                    upto_chain_seq=int(r["upto_chain_seq"]),
+                    head_hash=str(r["head_hash"]),
+                    s3_anchor_uri=str(r["s3_anchor_uri"]),
+                )
+                for r in cur.fetchall()
+            ]
+
+    # ------------------------------------------------------------------
+    # Missing-Document Chaser
+    # ------------------------------------------------------------------
 
     def create_missing_doc(
         self,
@@ -469,9 +745,10 @@ class PostgresAnalystTrustRepository:
         period_label: str | None,
         required_doc_category: str,
         reason: str,
+        tx: Any = None,
     ) -> MissingDocRecord:
         cid = _as_uuid(case_id)
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 INSERT INTO fdi_core.case_missing_docs (
@@ -485,9 +762,32 @@ class PostgresAnalystTrustRepository:
             assert row is not None
             return self._row_to_missing_doc(tenant_id, row)
 
-    def list_missing_docs(self, tenant_id: str, case_id: str) -> list[MissingDocRecord]:
+    def get_missing_doc(
+        self,
+        tenant_id: str,
+        missing_doc_id: str,
+        *,
+        tx: Any = None,
+    ) -> MissingDocRecord | None:
+        if not _is_uuid(missing_doc_id):
+            return None
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                "SELECT * FROM fdi_core.case_missing_docs WHERE tenant_id = %s AND id = %s",
+                (tenant_id, missing_doc_id),
+            )
+            row = cur.fetchone()
+            return self._row_to_missing_doc(tenant_id, row) if row is not None else None
+
+    def list_missing_docs(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        tx: Any = None,
+    ) -> list[MissingDocRecord]:
         cid = _as_uuid(case_id)
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 "SELECT * FROM fdi_core.case_missing_docs WHERE tenant_id = %s AND case_id = %s ORDER BY created_at ASC",
                 (tenant_id, cid),
@@ -502,26 +802,44 @@ class PostgresAnalystTrustRepository:
         status: str,
         resolved_document_id: str | None = None,
         reason: str | None = None,
+        tx: Any = None,
     ) -> MissingDocRecord:
         if not _is_uuid(missing_doc_id):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Missing document record not found.")
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
-            cur.execute(
-                """
-                UPDATE fdi_core.case_missing_docs
-                SET status = %s,
-                    resolved_document_id = COALESCE(%s, resolved_document_id),
-                    reason = COALESCE(%s, reason),
-                    requested_at = CASE WHEN %s = 'REQUESTED' THEN COALESCE(requested_at, now()) ELSE requested_at END
-                WHERE tenant_id = %s AND id = %s
-                RETURNING *
-                """,
-                (status, _as_uuid(resolved_document_id) if resolved_document_id else None, reason, status, tenant_id, missing_doc_id),
-            )
-            row = cur.fetchone()
-            if row is None:
-                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Missing document record not found.")
-            return self._row_to_missing_doc(tenant_id, row)
+        res_doc_uuid: str | None = None
+        if resolved_document_id is not None:
+            if not _is_uuid(resolved_document_id):
+                raise FdiProblemError(status=422, error_code="INVALID_DOCUMENT_REFERENCE", title="Validation Error", detail="resolved_document_id must be a valid UUID.")
+            res_doc_uuid = _as_uuid(resolved_document_id)
+        try:
+            with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+                cur.execute(
+                    """
+                    UPDATE fdi_core.case_missing_docs
+                    SET status = %s,
+                        resolved_document_id = COALESCE(%s, resolved_document_id),
+                        reason = COALESCE(%s, reason),
+                        requested_at = CASE WHEN %s = 'REQUESTED' THEN COALESCE(requested_at, now()) ELSE requested_at END
+                    WHERE tenant_id = %s AND id = %s
+                    RETURNING *
+                    """,
+                    (status, res_doc_uuid, reason, status, tenant_id, missing_doc_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Missing document record not found.")
+                return self._row_to_missing_doc(tenant_id, row)
+        except psycopg.errors.ForeignKeyViolation as exc:
+            raise FdiProblemError(
+                status=422,
+                error_code="INVALID_DOCUMENT_REFERENCE",
+                title="Validation Error",
+                detail="Referenced resolved_document_id does not exist in this tenant.",
+            ) from exc
+
+    # ------------------------------------------------------------------
+    # Verified Snapshots (M6 serialized version + prev_snapshot_sha256)
+    # ------------------------------------------------------------------
 
     def save_verified_snapshot(
         self,
@@ -539,61 +857,82 @@ class PostgresAnalystTrustRepository:
         retention_until: str,
         sealed_by_actor_id: str,
         signoff_note: str | None = None,
+        prev_snapshot_sha256: str | None = None,
+        tx: Any = None,
     ) -> VerifiedSnapshotRecord:
         cp_id = _as_uuid(counterparty_id)
         cid = _as_uuid(case_id)
         payload_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
-            cur.execute(
-                "SELECT COALESCE(MAX(snapshot_version), 0) AS max_ver FROM fdi_core.verified_snapshots WHERE tenant_id = %s AND counterparty_id = %s",
-                (tenant_id, cp_id),
-            )
-            next_ver = int((cur.fetchone() or {"max_ver": 0})["max_ver"]) + 1
-            cur.execute(
-                """
-                INSERT INTO fdi_core.verified_snapshots (
-                    tenant_id, counterparty_id, case_id, portfolio_id, snapshot_version,
-                    pinned_case_row_version, periods_covered, neutral_dmn_sha256,
-                    payload_enc, payload_sha256, signoff_note, sealed_by_actor_id, retention_until
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::date)
-                RETURNING id
-                """,
-                (
-                    tenant_id, cp_id, cid, portfolio_id, next_ver,
-                    pinned_case_row_version, list(periods_covered), neutral_dmn_sha256,
-                    payload_bytes, payload_sha256, signoff_note, sealed_by_actor_id, retention_until,
-                ),
-            )
-            snap_id = str((cur.fetchone() or {})["id"])
-            cur.execute(
-                """
-                INSERT INTO fdi_core.snapshot_anchors (snapshot_id, tenant_id, s3_anchor_uri)
-                VALUES (%s, %s, %s)
-                """,
-                (snap_id, tenant_id, s3_anchor_uri),
-            )
-            return VerifiedSnapshotRecord(
-                snapshot_id=snap_id,
-                tenant_id=tenant_id,
-                counterparty_id=cp_id,
-                case_id=cid,
-                portfolio_id=portfolio_id,
-                snapshot_version=next_ver,
-                pinned_case_row_version=pinned_case_row_version,
-                periods_covered=list(periods_covered),
-                neutral_dmn_sha256=neutral_dmn_sha256,
-                payload=payload,
-                payload_sha256=payload_sha256,
-                s3_anchor_uri=s3_anchor_uri,
-                retention_until=retention_until,
-                sealed_by_actor_id=sealed_by_actor_id,
-                signoff_note=signoff_note,
-            )
+        try:
+            with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+                cur.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('snap:' || %s || ':' || %s, 0))",
+                    (tenant_id, cp_id),
+                )
+                cur.execute(
+                    "SELECT COALESCE(MAX(snapshot_version), 0) AS max_ver FROM fdi_core.verified_snapshots WHERE tenant_id = %s AND counterparty_id = %s",
+                    (tenant_id, cp_id),
+                )
+                next_ver = int((cur.fetchone() or {"max_ver": 0})["max_ver"]) + 1
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.verified_snapshots (
+                        tenant_id, counterparty_id, case_id, portfolio_id, snapshot_version,
+                        pinned_case_row_version, periods_covered, neutral_dmn_sha256,
+                        payload_enc, payload_sha256, signoff_note, sealed_by_actor_id, retention_until
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::date)
+                    RETURNING id
+                    """,
+                    (
+                        tenant_id, cp_id, cid, portfolio_id, next_ver,
+                        pinned_case_row_version, list(periods_covered), neutral_dmn_sha256,
+                        payload_bytes, payload_sha256, signoff_note, sealed_by_actor_id, retention_until,
+                    ),
+                )
+                snap_id = str((cur.fetchone() or {})["id"])
+                cur.execute(
+                    """
+                    INSERT INTO fdi_core.snapshot_anchors (snapshot_id, tenant_id, s3_anchor_uri)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (snap_id, tenant_id, s3_anchor_uri),
+                )
+                return VerifiedSnapshotRecord(
+                    snapshot_id=snap_id,
+                    tenant_id=tenant_id,
+                    counterparty_id=cp_id,
+                    case_id=cid,
+                    portfolio_id=portfolio_id,
+                    snapshot_version=next_ver,
+                    pinned_case_row_version=pinned_case_row_version,
+                    periods_covered=list(periods_covered),
+                    neutral_dmn_sha256=neutral_dmn_sha256,
+                    payload=payload,
+                    payload_sha256=payload_sha256,
+                    s3_anchor_uri=s3_anchor_uri,
+                    retention_until=retention_until,
+                    sealed_by_actor_id=sealed_by_actor_id,
+                    signoff_note=signoff_note,
+                    prev_snapshot_sha256=prev_snapshot_sha256 or payload.get("prev_snapshot_sha256"),
+                )
+        except psycopg.errors.UniqueViolation as exc:
+            raise FdiProblemError(
+                status=409,
+                error_code="SNAPSHOT_VERSION_CONFLICT",
+                title="Conflict",
+                detail="Concurrent snapshot freeze conflicted on counterparty snapshot version; retry.",
+            ) from exc
 
-    def get_snapshot(self, tenant_id: str, snapshot_id: str) -> VerifiedSnapshotRecord | None:
+    def get_snapshot(
+        self,
+        tenant_id: str,
+        snapshot_id: str,
+        *,
+        tx: Any = None,
+    ) -> VerifiedSnapshotRecord | None:
         if not _is_uuid(snapshot_id):
             return None
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 SELECT vs.*, sa.s3_anchor_uri
@@ -613,8 +952,9 @@ class PostgresAnalystTrustRepository:
         *,
         counterparty_id: str | None = None,
         case_id: str | None = None,
+        tx: Any = None,
     ) -> list[VerifiedSnapshotRecord]:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             clauses = ["vs.tenant_id = %s"]
             params: list[Any] = [tenant_id]
             if counterparty_id is not None:
@@ -631,9 +971,19 @@ class PostgresAnalystTrustRepository:
             cur.execute(sql, tuple(params))
             return [self._row_to_snapshot(tenant_id, r) for r in cur.fetchall()]
 
-    def get_latest_counterparty_snapshot(self, tenant_id: str, counterparty_id: str) -> VerifiedSnapshotRecord | None:
-        snaps = self.list_snapshots(tenant_id, counterparty_id=counterparty_id)
+    def get_latest_counterparty_snapshot(
+        self,
+        tenant_id: str,
+        counterparty_id: str,
+        *,
+        tx: Any = None,
+    ) -> VerifiedSnapshotRecord | None:
+        snaps = self.list_snapshots(tenant_id, counterparty_id=counterparty_id, tx=tx)
         return snaps[0] if snaps else None
+
+    # ------------------------------------------------------------------
+    # Webhooks & Transactional Outbox (R2, R3, M4, R7 subject_seq)
+    # ------------------------------------------------------------------
 
     def create_webhook(
         self,
@@ -642,28 +992,72 @@ class PostgresAnalystTrustRepository:
         target_url: str,
         event_types: list[str],
         active_secret_ref: str,
+        subscription_id: str | None = None,
+        tx: Any = None,
     ) -> WebhookSubscriptionRecord:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        sub_uuid = _as_uuid(subscription_id) if subscription_id else str(uuid.uuid4())
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 INSERT INTO fdi_core.webhook_subscriptions (
-                    tenant_id, target_url, event_types, active_secret_ref, is_active
-                ) VALUES (%s, %s, %s, %s, TRUE)
+                    id, tenant_id, target_url, event_types, active_secret_ref, is_active
+                ) VALUES (%s, %s, %s, %s, %s, TRUE)
                 RETURNING *
                 """,
-                (tenant_id, target_url, list(event_types), active_secret_ref),
+                (sub_uuid, tenant_id, target_url, list(event_types), active_secret_ref),
             )
             row = cur.fetchone()
             assert row is not None
             return self._row_to_webhook(tenant_id, row)
 
-    def list_webhooks(self, tenant_id: str) -> list[WebhookSubscriptionRecord]:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+    def get_webhook(
+        self,
+        tenant_id: str,
+        subscription_id: str,
+        *,
+        tx: Any = None,
+    ) -> WebhookSubscriptionRecord | None:
+        if not _is_uuid(subscription_id):
+            return None
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                "SELECT * FROM fdi_core.webhook_subscriptions WHERE tenant_id = %s AND id = %s",
+                (tenant_id, subscription_id),
+            )
+            row = cur.fetchone()
+            return self._row_to_webhook(tenant_id, row) if row is not None else None
+
+    def list_webhooks(self, tenant_id: str, *, tx: Any = None) -> list[WebhookSubscriptionRecord]:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 "SELECT * FROM fdi_core.webhook_subscriptions WHERE tenant_id = %s ORDER BY created_at DESC",
                 (tenant_id,),
             )
             return [self._row_to_webhook(tenant_id, r) for r in cur.fetchall()]
+
+    def deactivate_webhook(
+        self,
+        tenant_id: str,
+        subscription_id: str,
+        *,
+        tx: Any = None,
+    ) -> WebhookSubscriptionRecord:
+        if not _is_uuid(subscription_id):
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Webhook subscription not found.")
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.webhook_subscriptions
+                SET is_active = FALSE
+                WHERE tenant_id = %s AND id = %s
+                RETURNING *
+                """,
+                (tenant_id, subscription_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Webhook subscription not found.")
+            return self._row_to_webhook(tenant_id, row)
 
     def rotate_webhook_secret(
         self,
@@ -671,10 +1065,11 @@ class PostgresAnalystTrustRepository:
         subscription_id: str,
         *,
         new_secret_ref: str,
+        tx: Any = None,
     ) -> WebhookSubscriptionRecord:
         if not _is_uuid(subscription_id):
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Webhook subscription not found.")
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 UPDATE fdi_core.webhook_subscriptions
@@ -690,6 +1085,28 @@ class PostgresAnalystTrustRepository:
                 raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Webhook subscription not found.")
             return self._row_to_webhook(tenant_id, row)
 
+    def clear_previous_webhook_secret(
+        self,
+        tenant_id: str,
+        subscription_id: str,
+        *,
+        expected_previous_ref: str,
+        tx: Any = None,
+    ) -> bool:
+        if not _is_uuid(subscription_id):
+            return False
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.webhook_subscriptions
+                SET previous_secret_ref = NULL
+                WHERE tenant_id = %s AND id = %s AND previous_secret_ref = %s
+                RETURNING id
+                """,
+                (tenant_id, subscription_id, expected_previous_ref),
+            )
+            return cur.fetchone() is not None
+
     def append_outbox_event(
         self,
         tenant_id: str,
@@ -698,23 +1115,47 @@ class PostgresAnalystTrustRepository:
         event_type: str,
         correlation_id: str,
         cloudevent: dict[str, Any],
+        tx: Any = None,
     ) -> OutboxEventRecord:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        subj_key = subject_id or "__tenant__"
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended('outbox:' || %s || ':' || %s, 0))",
+                (tenant_id, subj_key),
+            )
+            cur.execute(
+                """
+                SELECT COALESCE(MAX(subject_seq), 0) AS max_seq
+                FROM fdi_core.outbox_events
+                WHERE tenant_id = %s AND COALESCE(subject_id, '__tenant__') = %s
+                """,
+                (tenant_id, subj_key),
+            )
+            next_seq = int((cur.fetchone() or {"max_seq": 0})["max_seq"]) + 1
+            ce_with_seq = dict(cloudevent)
+            ce_with_seq["sequence"] = next_seq
             cur.execute(
                 """
                 INSERT INTO fdi_core.outbox_events (
-                    tenant_id, subject_id, event_type, correlation_id, cloudevent_json, delivery_status, attempts
-                ) VALUES (%s, %s, %s, %s, %s, 'PENDING', 0)
+                    tenant_id, subject_id, subject_seq, event_type, correlation_id,
+                    cloudevent_json, delivery_status, attempts
+                ) VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', 0)
                 RETURNING *
                 """,
-                (tenant_id, subject_id, event_type, correlation_id, Jsonb(cloudevent)),
+                (tenant_id, subject_id, next_seq, event_type, correlation_id, Jsonb(ce_with_seq)),
             )
             row = cur.fetchone()
             assert row is not None
             return self._row_to_outbox(tenant_id, row)
 
-    def list_outbox_events(self, tenant_id: str, *, status: str | None = None) -> list[OutboxEventRecord]:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+    def list_outbox_events(
+        self,
+        tenant_id: str,
+        *,
+        status: str | None = None,
+        tx: Any = None,
+    ) -> list[OutboxEventRecord]:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             if status is not None:
                 cur.execute(
                     "SELECT * FROM fdi_core.outbox_events WHERE tenant_id = %s AND delivery_status = %s ORDER BY created_at DESC",
@@ -727,10 +1168,16 @@ class PostgresAnalystTrustRepository:
                 )
             return [self._row_to_outbox(tenant_id, r) for r in cur.fetchall()]
 
-    def get_outbox_event(self, tenant_id: str, event_id: str) -> OutboxEventRecord | None:
+    def get_outbox_event(
+        self,
+        tenant_id: str,
+        event_id: str,
+        *,
+        tx: Any = None,
+    ) -> OutboxEventRecord | None:
         if not _is_uuid(event_id):
             return None
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 "SELECT * FROM fdi_core.outbox_events WHERE tenant_id = %s AND id = %s",
                 (tenant_id, event_id),
@@ -746,8 +1193,9 @@ class PostgresAnalystTrustRepository:
         delivery_status: str,
         attempts: int,
         last_error: str | None = None,
+        tx: Any = None,
     ) -> OutboxEventRecord:
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 UPDATE fdi_core.outbox_events
@@ -764,6 +1212,10 @@ class PostgresAnalystTrustRepository:
             if row is None:
                 raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Outbox event not found.")
             return self._row_to_outbox(tenant_id, row)
+
+    # ------------------------------------------------------------------
+    # Row Hydration Helpers
+    # ------------------------------------------------------------------
 
     @staticmethod
     def _row_to_conflict(tenant_id: str, row: dict[str, Any]) -> ConflictCardRecord:
@@ -810,6 +1262,8 @@ class PostgresAnalystTrustRepository:
     def _row_to_audit(tenant_id: str, row: dict[str, Any]) -> AuditLogRecord:
         old_b = row.get("what_old_value_enc")
         new_b = row.get("what_new_value_enc")
+        old_s = bytes(old_b).decode("utf-8", errors="replace") if old_b is not None else None
+        new_s = bytes(new_b).decode("utf-8", errors="replace") if new_b is not None else None
         return AuditLogRecord(
             audit_id=str(row["id"]),
             tenant_id=tenant_id,
@@ -819,15 +1273,15 @@ class PostgresAnalystTrustRepository:
             entity_id=str(row["entity_id"]) if row.get("entity_id") else None,
             who_actor_id=str(row["who_actor_id"]),
             who_role=str(row["who_role"]),
-            old_value=bytes(old_b).decode("utf-8") if old_b is not None else None,
-            new_value=bytes(new_b).decode("utf-8") if new_b is not None else None,
+            old_value=old_s,
+            new_value=new_s,
             why_rationale=str(row["why_rationale"]),
             where_provenance=dict(row.get("where_provenance") or {}),
             materiality_flag=bool(row.get("materiality_flag", False)),
             dual_control_approver_actor_id=row.get("dual_control_approver_actor_id"),
             prev_hash=str(row["prev_hash"]),
             entry_hash=str(row["entry_hash"]),
-            when_utc=str(row["when_utc"]),
+            when_utc=str(row.get("when_utc") or ""),
         )
 
     @staticmethod
@@ -845,8 +1299,9 @@ class PostgresAnalystTrustRepository:
 
     @staticmethod
     def _row_to_snapshot(tenant_id: str, row: dict[str, Any]) -> VerifiedSnapshotRecord:
-        raw_enc = row.get("payload_enc")
-        payload = json.loads(bytes(raw_enc).decode("utf-8")) if raw_enc is not None else {}
+        raw_payload = row.get("payload_enc")
+        payload_dict = json.loads(bytes(raw_payload).decode("utf-8")) if raw_payload else {}
+        ret = row.get("retention_until")
         return VerifiedSnapshotRecord(
             snapshot_id=str(row["id"]),
             tenant_id=tenant_id,
@@ -857,12 +1312,13 @@ class PostgresAnalystTrustRepository:
             pinned_case_row_version=int(row["pinned_case_row_version"]),
             periods_covered=list(row.get("periods_covered") or []),
             neutral_dmn_sha256=str(row["neutral_dmn_sha256"]),
-            payload=payload,
+            payload=payload_dict,
             payload_sha256=str(row["payload_sha256"]),
             s3_anchor_uri=str(row.get("s3_anchor_uri") or ""),
-            retention_until=str(row["retention_until"]),
+            retention_until=ret.isoformat() if (ret is not None and hasattr(ret, "isoformat")) else str(ret),
             sealed_by_actor_id=str(row["sealed_by_actor_id"]),
             signoff_note=row.get("signoff_note"),
+            prev_snapshot_sha256=payload_dict.get("prev_snapshot_sha256"),
         )
 
     @staticmethod
@@ -889,12 +1345,5 @@ class PostgresAnalystTrustRepository:
             delivery_status=str(row["delivery_status"]),
             attempts=int(row.get("attempts", 0)),
             last_error=row.get("last_error"),
+            subject_seq=int(row["subject_seq"]) if row.get("subject_seq") is not None else None,
         )
-
-
-def _is_uuid(val: str) -> bool:
-    try:
-        uuid.UUID(str(val))
-    except ValueError:
-        return False
-    return True

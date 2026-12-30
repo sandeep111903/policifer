@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from temporalio import activity
@@ -32,9 +33,11 @@ from src.fdi_core.ports.ai_ports import (
     LLMProviderPort,
     VLMProviderPort,
 )
+from src.fdi_core.ports.analyst_ports import AnalystTrustRepositoryPort
 from src.fdi_core.ports.case_ports import (
     CaseChunkRecord,
     CaseRuntimeRepositoryPort,
+    FieldProvenanceMeta,
     JobStepRecord,
     PeriodFinancialState,
     PresignedStoragePort,
@@ -103,6 +106,7 @@ class IngestionActivities:
         cold_start: ColdStartCoordinator,
         endpoint_resolver: Callable[[str, EndpointRole], AiEndpointConfig],
         bucket_resolver: Callable[[str], str],
+        analyst_repo: AnalystTrustRepositoryPort | None = None,
     ) -> None:
         self.case_repo = case_repo
         self.storage = storage
@@ -114,6 +118,7 @@ class IngestionActivities:
         self.cold_start = cold_start
         self.endpoint_resolver = endpoint_resolver
         self.bucket_resolver = bucket_resolver
+        self.analyst_repo = analyst_repo
         self._validator = LockedAccountingValidator()
 
     def _probe_for_role(self, role: EndpointRole) -> Callable[[AiEndpointConfig], float]:
@@ -263,6 +268,13 @@ class IngestionActivities:
             validated_output=llm_res.parsed_json,
         )
 
+        # Load existing case financials to honor B4 override locks and detect A4 cross-document conflicts
+        existing_fin = {
+            p.period_label: p for p in self.case_repo.get_case_financials(inp.tenant_id, inp.case_id)
+        }
+        skipped_locked_fields: list[str] = []
+        pending_conflicts: list[dict[str, Any]] = []
+
         # Assemble exact numeric values STRICTLY from parsed table cells (never from LLM!)
         periods_map: dict[str, dict[str, Any]] = {}
         mapped_count = 0
@@ -284,7 +296,46 @@ class IngestionActivities:
                         "field_bboxes": {},
                     },
                 )
-                p_entry["extracted_fields"][fid] = str(raw_val)
+                prev_p = existing_fin.get(period_label)
+                prev_val = prev_p.extracted_fields.get(fid) if prev_p is not None else None
+                prev_prov = prev_p.field_provenance.get(fid) if prev_p is not None else None
+
+                # B4: Never overwrite specialist/peer override-locked cells on re-extraction
+                if prev_prov is not None and prev_prov.is_override_locked:
+                    if prev_val is not None:
+                        p_entry["extracted_fields"][fid] = prev_val
+                    skipped_locked_fields.append(f"{period_label}:{fid}")
+                    continue
+
+                # A4: Detect cross-document numerical disagreement beyond tolerance -> open Conflict Card
+                new_val_s = str(raw_val)
+                if (
+                    prev_val is not None
+                    and prev_prov is not None
+                    and prev_prov.source_document_id
+                    and prev_prov.source_document_id != inp.document_id
+                ):
+                    try:
+                        old_d = Decimal(str(prev_val))
+                        new_d = Decimal(new_val_s)
+                        tol = max(Decimal("1.0"), Decimal("0.005") * abs(old_d))
+                        if abs(new_d - old_d) > tol:
+                            p_entry["extracted_fields"][fid] = prev_val
+                            pending_conflicts.append({
+                                "period_label": period_label,
+                                "field_id": fid,
+                                "old_value": prev_val,
+                                "old_doc_id": prev_prov.source_document_id,
+                                "new_value": new_val_s,
+                                "new_doc_id": inp.document_id,
+                                "new_label": doc.original_file_name if doc is not None else f"Document {inp.document_id[:8]}",
+                                "page_no": row.bbox.page_no if row.bbox is not None else None,
+                            })
+                            continue
+                    except InvalidOperation:
+                        pass
+
+                p_entry["extracted_fields"][fid] = new_val_s
                 if row.bbox is not None:
                     p_entry["field_bboxes"][fid] = {
                         "page_no": row.bbox.page_no,
@@ -294,10 +345,47 @@ class IngestionActivities:
                         "y1": row.bbox.y1,
                     }
 
-        # Durable handoff into financial_periods + financial_states (EXTRACTED)
+        # Durable handoff into financial_periods + financial_states (EXTRACTED, skipping override-locked cells)
         self.case_repo.save_extracted_periods(
             inp.tenant_id, inp.case_id, inp.document_id, periods_map, scenario=scenario
         )
+
+        # Persist auto-detected Conflict Cards & mark financial_states.conflict_state='OPEN' (A4)
+        conflicts_opened = 0
+        if pending_conflicts and self.analyst_repo is not None:
+            for conf in pending_conflicts:
+                self.analyst_repo.create_conflict_card(
+                    inp.tenant_id,
+                    case_id=inp.case_id,
+                    period_label=str(conf["period_label"]),
+                    field_id=str(conf["field_id"]),
+                    candidates=[
+                        {
+                            "source_document_id": conf["old_doc_id"],
+                            "source_label": f"Document {str(conf['old_doc_id'])[:8]}",
+                            "value": str(conf["old_value"]),
+                            "trust_tier": 2,
+                        },
+                        {
+                            "source_document_id": conf["new_doc_id"],
+                            "source_label": str(conf["new_label"]),
+                            "value": str(conf["new_value"]),
+                            "trust_tier": 3,
+                            "page_no": conf["page_no"],
+                        },
+                    ],
+                    recommended_candidate_idx=0,
+                )
+                self.case_repo.set_field_conflict_state(
+                    inp.tenant_id,
+                    inp.case_id,
+                    str(conf["period_label"]),
+                    str(conf["field_id"]),
+                    conflict_state="OPEN",
+                    status="CONFLICT",
+                )
+                conflicts_opened += 1
+
         sorted_periods = sorted(periods_map.keys())
         dur = int((time.perf_counter() - t0) * 1000)
         self.case_repo.update_job(
@@ -311,7 +399,13 @@ class IngestionActivities:
                 step_name="map_and_extract",
                 status="COMPLETED",
                 duration_ms=dur,
-                metadata={"periods": sorted_periods, "mapped_fields": mapped_count, "prompt_sha256": llm_res.prompt_sha256},
+                metadata={
+                    "periods": sorted_periods,
+                    "mapped_fields": mapped_count,
+                    "prompt_sha256": llm_res.prompt_sha256,
+                    "skipped_override_locked": skipped_locked_fields,
+                    "conflicts_opened": conflicts_opened,
+                },
             ),
         )
         return MappingResult(
@@ -371,6 +465,9 @@ class IngestionActivities:
         t0 = time.perf_counter()
         self.case_repo.update_job(inp.tenant_id, inp.job_id, status="VALIDATING", current_step="dmn_and_checks", progress_pct=85)
         periods_map = self.case_repo.get_extracted_periods(inp.tenant_id, inp.case_id)
+        existing_fin = {
+            p.period_label: p for p in self.case_repo.get_case_financials(inp.tenant_id, inp.case_id)
+        }
 
         states: list[PeriodFinancialState] = []
         all_tier1: list[str] = []
@@ -379,6 +476,31 @@ class IngestionActivities:
         for idx, period_label in enumerate(sorted_periods):
             p_data = periods_map[period_label]
             extracted = dict(p_data["extracted_fields"])
+            prev_p = existing_fin.get(period_label)
+            prov_map: dict[str, FieldProvenanceMeta] = {}
+            for fid in extracted:
+                existing_meta = prev_p.field_provenance.get(fid) if prev_p is not None else None
+                if existing_meta is not None and (
+                    existing_meta.is_override_locked
+                    or existing_meta.conflict_state == "OPEN"
+                    or existing_meta.provenance_type == "CARRIED_SNAPSHOT"
+                ):
+                    prov_map[fid] = existing_meta
+                    if existing_meta.is_override_locked and prev_p is not None and fid in prev_p.extracted_fields:
+                        extracted[fid] = prev_p.extracted_fields[fid]
+                else:
+                    src_doc = (
+                        (p_data.get("field_source_docs") or {}).get(fid)
+                        or (existing_meta.source_document_id if existing_meta is not None else None)
+                        or inp.document_id
+                    )
+                    prov_map[fid] = FieldProvenanceMeta(
+                        financial_state_id=existing_meta.financial_state_id if existing_meta else None,
+                        status="POPULATED",
+                        field_type="EXTRACTED",
+                        provenance_type="DOCUMENT",
+                        source_document_id=str(src_doc),
+                    )
             prior_extracted: dict[str, Any] | None = (
                 dict(periods_map[sorted_periods[idx - 1]]["extracted_fields"]) if idx > 0 else None
             )
@@ -421,6 +543,7 @@ class IngestionActivities:
                     validation_report=chk_report.to_dict(),
                     dmn_model_name=dmn_res.model_name,
                     dmn_xml_sha256=dmn_res.xml_sha256,
+                    field_provenance=prov_map,
                 )
             )
 

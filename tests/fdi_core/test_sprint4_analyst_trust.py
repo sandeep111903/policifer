@@ -195,15 +195,16 @@ def _setup_tenant_and_case(
 
 
 def test_row_viewer_remap_split_validation_if_match_and_conflict_cards() -> None:
-    container, client, _actors, tid, case_id, _doc_id = _setup_tenant_and_case()
+    container, client, _actors, tid, case_id, doc_id = _setup_tenant_and_case()
     hdr = {"Host": "s4bank.api.localhost", "x-test-actor": "fs1"}
 
-    # 1. Row viewer lists extracted rows with cursor support
-    r_rows = client.get(f"/fdi-core/v1/cases/{case_id}/rows?limit=1", headers=hdr)
+    # 1. Row viewer lists extracted rows for the specific document with real UUIDs & cursor support
+    r_rows = client.get(f"/fdi-core/v1/cases/{case_id}/documents/{doc_id}/rows?limit=1", headers=hdr)
     assert r_rows.status_code == 200
     body = r_rows.json()
-    assert len(body["rows"]) == 1 and body["next_cursor"] is not None
+    assert body["document_id"] == doc_id and len(body["rows"]) == 1 and body["next_cursor"] is not None
     row1_id = body["rows"][0]["table_row_id"]
+    assert uuid.UUID(row1_id)  # Real UUID from fin_table_rows.id (H8/R6)
 
     # 2. Missing If-Match -> 428; stale If-Match -> 412
     r_428 = client.post(
@@ -232,7 +233,7 @@ def test_row_viewer_remap_split_validation_if_match_and_conflict_cards() -> None
     )
     assert r_412.status_code == 412 and r_412.json()["error_code"] == "PRECONDITION_FAILED"
 
-    # 3. SPLIT != 100% -> 422 SPLIT_WEIGHTS_MUST_SUM_100
+    # 3. SPLIT != 100% -> 422 validation error (Pydantic schema validator)
     r_bad_split = client.post(
         f"/fdi-core/v1/cases/{case_id}/rows/remap",
         headers={**hdr, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"2"'},
@@ -247,7 +248,7 @@ def test_row_viewer_remap_split_validation_if_match_and_conflict_cards() -> None
             "rationale": "Invalid split sum",
         },
     )
-    assert r_bad_split.status_code == 422 and r_bad_split.json()["error_code"] == "SPLIT_WEIGHTS_MUST_SUM_100"
+    assert r_bad_split.status_code == 422
 
     # 4. Material SPLIT == 100% (-40% on staffCosts: 100k -> 60k) MUST route to peer FS approval (202, B3)!
     h_fs2 = {"Host": "s4bank.api.localhost", "x-test-actor": "fs2"}
@@ -407,7 +408,7 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
     assert "DELTA_EXCEEDS_5_PCT" in mb["materiality_reasons"]
     appr_id = mb["approval_id"]
 
-    # 3. Peer-FS SoD negative tests: self-approval (403), cross-portfolio (403), stale MFA (401)
+    # 3. Peer-FS SoD negative tests: self-approval (403), cross-portfolio object-level deny (404, Q6), stale MFA (401)
     assert client.post(
         f"/fdi-core/v1/approvals/{appr_id}/decide",
         headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4())},
@@ -418,7 +419,7 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
         f"/fdi-core/v1/approvals/{appr_id}/decide",
         headers={"Host": "s4bank.api.localhost", "x-test-actor": "fs_other_port", "Idempotency-Key": str(uuid.uuid4())},
         json={"decision": "APPROVE", "rationale": "Different portfolio peer"},
-    ).status_code == 403
+    ).status_code == 404
 
     assert client.post(
         f"/fdi-core/v1/approvals/{appr_id}/decide",
@@ -434,25 +435,20 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
     )
     assert r_ok.status_code == 200 and r_ok.json()["status"] == "APPROVED"
 
-    # 5. Configurable materiality threshold (raise to 10% -> 8% inventory edit now applies immediately!)
-    r_pol = client.put("/fdi-core/v1/admin/materiality-policy", headers=h_admin, json={"materiality_threshold_pct": 10.0})
-    assert r_pol.status_code == 200 and r_pol.json()["materiality_threshold_pct"] == 10.0
-    r_8pct = client.post(
-        f"/fdi-core/v1/cases/{case_id}/overrides",
-        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"4"'},
-        json={
-            "period_label": "2025",
-            "field_id": "inventory",
-            "new_value": "55000",
-            "why_rationale": "8% inventory valuation adjustment within tenant 10% materiality band",
-        },
-    )
-    assert r_8pct.status_code == 200 and r_8pct.json()["status"] == "APPLIED"
+    # 5. Materiality policy is read-only fixed 5.0% in Sprint 4.5 (standalone PUT removed per H4/D1a/Q1)
+    r_pol_get = client.get("/fdi-core/v1/admin/materiality-policy", headers=h_admin)
+    assert r_pol_get.status_code == 200
+    assert r_pol_get.json()["materiality_threshold_pct"] == 5.0
+    assert r_pol_get.json()["source"] == "PLATFORM_DEFAULT_MVP"
+    r_pol_put = client.put("/fdi-core/v1/admin/materiality-policy", headers=h_admin, json={"materiality_threshold_pct": 10.0})
+    assert r_pol_put.status_code == 405
 
     # 6. BCR-sensitive field (netResult) ALWAYS requires peer approval even for 1% edit
+    cur_c = container.cases.get_case(tid, case_id)
+    assert cur_c is not None
     r_bcr = client.post(
         f"/fdi-core/v1/cases/{case_id}/overrides",
-        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"5"'},
+        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": f'"{cur_c.row_version}"'},
         json={
             "period_label": "2025",
             "field_id": "netResult",
@@ -461,26 +457,31 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
         },
     )
     assert r_bcr.status_code == 202 and "BCR_SENSITIVE_INPUT" in r_bcr.json()["materiality_reasons"]
-    # Cancel that pending approval so we can test Tier-1 waiver cleanly
-    assert client.post(f"/fdi-core/v1/approvals/{r_bcr.json()['approval_id']}/cancel", headers=h_fs1).status_code == 200
+    # Cancel that pending approval (now requires Idempotency-Key per §4.2) so we can test Tier-1 waiver cleanly
+    assert client.post(
+        f"/fdi-core/v1/approvals/{r_bcr.json()['approval_id']}/cancel",
+        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4())},
+    ).status_code == 200
 
     # 7. Inject a FAILED Tier-1 check (C-10) -> snapshot freeze MUST block (409) until peer FS waives it
     periods = container.cases.get_case_financials(tid, case_id)
     p25 = next(p for p in periods if p.period_label == "2025")
-    p25.validation_report["checks"] = [{"check_id": "C-10", "status": "FAILED", "severity": "TIER1_BLOCKER", "affected_fields": ["totalAssets", "totalEquityAndLiabilities"]}]
+    p25.validation_report["checks"] = [{"check_id": "C-10", "status": "FAILED", "severity": "TIER1_BLOCKER", "residual": "1000", "affected_fields": ["totalAssets", "totalEquityAndLiabilities"]}]
     container.cases.save_period_financials(tid, case_id, periods)
+    cur_c = container.cases.get_case(tid, case_id)
+    assert cur_c is not None
 
     r_blocked = client.post(
         f"/fdi-core/v1/cases/{case_id}/snapshots/freeze",
-        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"6"'},
+        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": f'"{cur_c.row_version}"'},
         json={"signoff_note": "Attempt freeze with failed C-10"},
     )
     assert r_blocked.status_code == 409 and r_blocked.json()["error_code"] == "TIER1_BLOCKERS_UNRESOLVED"
 
     r_waive = client.post(
-        f"/fdi-core/v1/cases/{case_id}/waivers",
-        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"6"'},
-        json={"period_label": "2025", "check_id": "C-10", "why_rationale": "Published statutory PDF contains EUR 1k rounding difference"},
+        f"/fdi-core/v1/cases/{case_id}/exceptions/C-10/waive",
+        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": f'"{cur_c.row_version}"'},
+        json={"period_label": "2025", "why_rationale": "Published statutory PDF contains EUR 1k rounding difference"},
     )
     assert r_waive.status_code == 202
     waiver_appr_id = r_waive.json()["approval_id"]
@@ -490,7 +491,7 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
         json={"decision": "APPROVE", "rationale": "Confirmed EUR 1k rounding on statutory balance sheet p.3"},
     ).status_code == 200
 
-    # Now freeze succeeds (201) with S3 Object Lock GOVERNANCE / 365d anchor!
+    # Now freeze succeeds (201) with S3 Object Lock GOVERNANCE / 365d anchor + audit_anchors + FROZEN case!
     cur_ver = container.cases.get_case(tid, case_id)
     assert cur_ver is not None
     r_freeze = client.post(
@@ -503,6 +504,8 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
     assert snap["object_lock_mode"] == "GOVERNANCE"
     assert snap["periods_covered"] == ["2023", "2024", "2025"]
     assert snap["s3_anchor_uri"].startswith("s3://")
+    assert container.cases.get_case(tid, case_id).status == "FROZEN"  # type: ignore[union-attr]
+    assert len(container.analyst.list_audit_anchors(tid)) == 1
 
     # Verify S3 Object Lock metadata was written FIRST
     assert len(container.presigned_storage.object_locks) == 1  # type: ignore[attr-defined]
@@ -518,13 +521,14 @@ def test_configurable_materiality_peer_fs_sod_and_tier1_waiver_snapshot_gate() -
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
         assert "xl/worksheets/sheet1.xml" in zf.namelist()
 
-    # Verify WORM SHA-256 hash chain + tamper detection
-    r_audit = client.get(f"/fdi-core/v1/cases/{case_id}/audit-log", headers=h_fs1)
+    # Verify WORM SHA-256 hash chain + chain_head_hash + tamper detection (/audit-trail)
+    r_audit = client.get(f"/fdi-core/v1/cases/{case_id}/audit-trail", headers=h_fs1)
     assert r_audit.status_code == 200 and r_audit.json()["chain_valid"] is True
+    assert r_audit.json()["chain_head_hash"] and len(r_audit.json()["chain_head_hash"]) == 64
     assert len(r_audit.json()["entries"]) >= 6
     # Simulate tampering in memory to verify chain detects mutation immediately
     container.analyst._audit_logs[tid][0].why_rationale = "TAMPERED"  # type: ignore[attr-defined]
-    valid_after_tamper, _ = container.analyst.verify_audit_chain(tid)
+    valid_after_tamper, _cnt, _head = container.analyst.verify_audit_chain(tid)
     assert valid_after_tamper is False
 
 
@@ -567,17 +571,17 @@ def test_3yr_carry_over_missing_docs_and_presigned_pdf_viewer() -> None:
     ab = r_app.json()
     assert ab["carried_periods"] == ["2023", "2024", "2025"] and ab["fields_copied"] >= 60
 
-    # Missing-doc chaser CRUD
+    # Missing-doc chaser CRUD (requires Idempotency-Key per §4.2)
     r_md1 = client.post(
         f"/fdi-core/v1/cases/{case2_id}/missing-documents",
-        headers=h_fs1,
+        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4())},
         json={"period_label": "2026", "required_doc_category": "CAT1_STATUTORY_ACCOUNTS", "reason": "FY2026 audited annual accounts required"},
     )
     assert r_md1.status_code == 201
     md_id = r_md1.json()["missing_doc_id"]
     r_md2 = client.patch(
         f"/fdi-core/v1/cases/{case2_id}/missing-documents/{md_id}",
-        headers=h_fs1,
+        headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4())},
         json={"status": "REQUESTED"},
     )
     assert r_md2.status_code == 200 and r_md2.json()["status"] == "REQUESTED"
@@ -676,6 +680,7 @@ def test_p1_3_bank_system_clients_provisioned_in_keycloak_and_tokens_verified_st
             "realm_access": {"roles": ["INTEGRATION_CLIENT", "default-roles-s4bank", "offline_access"]},
             "tenant_slug": "s4bank",
             "allowed_portfolios": ["CORP-NL"],
+            "fdi_scopes": ["cases:write", "cases:read", "documents:upload", "snapshots:read"],
         }
         claims.update(overrides)
         return jwt.encode(claims, kc_priv, algorithm="RS256", headers={"kid": "kc-s4bank-1"})
@@ -683,17 +688,19 @@ def test_p1_3_bank_system_clients_provisioned_in_keycloak_and_tokens_verified_st
     h_m2m = {"Host": "s4bank.api.localhost", "Authorization": f"Bearer {_kc_token()}"}
     assert client.get("/fdi-core/v1/cases", headers=h_m2m).status_code == 200
     assert client.get("/fdi-core/v1/snapshots", headers=h_m2m).status_code == 200
-    # Bank system can never freeze, approve, or register clients
-    assert client.post(
+    # Bank system can never freeze (401 missing MFA or 403 forbidden), approve, or register clients
+    r_m2m_frz = client.post(
         f"/fdi-core/v1/cases/{case_id}/snapshots/freeze",
         headers={**h_m2m, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"2"'},
         json={"signoff_note": "Machine client must not freeze"},
-    ).status_code == 403
-    assert client.post(
+    )
+    assert r_m2m_frz.status_code in {401, 403}
+    r_m2m_reg = client.post(
         "/fdi-core/v1/admin/machine-clients",
         headers={**h_m2m, "Idempotency-Key": str(uuid.uuid4())},
         json={**reg_body, "client_id": "rogue-client"},
-    ).status_code == 403
+    )
+    assert r_m2m_reg.status_code in {401, 403}
 
     # 6. Negative token rules: role mixing, non-service-account, no portfolios, expired
     def _get(tok: str) -> httpx.Response:
@@ -727,6 +734,14 @@ def test_keycloak_admin_adapter_provisions_private_key_jwt_client_and_role() -> 
             state["clients"] = [{"id": "c-uuid-1", "clientId": body["clientId"], "attributes": body["attributes"]}]
             return httpx.Response(201, headers={"Location": "http://keycloak:8080/admin/realms/s4bank/clients/c-uuid-1"})
         if p == "/admin/realms/s4bank/clients/c-uuid-1" and req.method == "PUT":
+            return httpx.Response(204)
+        if p == "/admin/realms/s4bank/clients/c-uuid-1/protocol-mappers/models" and req.method == "GET":
+            return httpx.Response(200, json=[
+                {"id": "m-1", "name": "fdi-audience"},
+                {"id": "m-2", "name": "fdi-tenant_slug"},
+                {"id": "m-3", "name": "fdi-allowed_portfolios"},
+            ])
+        if p.startswith("/admin/realms/s4bank/clients/c-uuid-1/protocol-mappers/models") and req.method in {"PUT", "POST"}:
             return httpx.Response(204)
         if p.endswith("/service-account-user"):
             return httpx.Response(200, json={"id": "sa-user-1"})
@@ -768,18 +783,21 @@ def test_keycloak_admin_adapter_provisions_private_key_jwt_client_and_role() -> 
     role_map = next(b for (m, p, b) in calls if p.endswith("/role-mappings/realm"))
     assert role_map == [{"id": "role-ic", "name": "INTEGRATION_CLIENT"}]
 
-    # No silent overwrite; explicit rotation issues PUT on the existing client UUID
+    # No silent overwrite; explicit rotation issues PUT on client + reconciles /protocol-mappers/models (R5b)
     with pytest.raises(FdiProblemError) as dup:
         kc.upsert_integration_client(spec)
     assert dup.value.error_code == "MACHINE_CLIENT_EXISTS" and dup.value.status == 409
     rotated = kc.upsert_integration_client(
-        IntegrationClientSpec(**{**spec.__dict__, "public_key_spki_b64": None, "jwks_url": "https://keys.bank.example/jwks.json"}),
+        IntegrationClientSpec(**{**spec.__dict__, "public_key_spki_b64": "NEW_KEY_SPKI", "allowed_portfolios": ("CORP-NL", "SME-DE")}),
         replace_existing=True,
     )
     assert rotated.created is False
-    put_body = next(b for (m, p, b) in calls if m == "PUT")
-    assert put_body["id"] == "c-uuid-1" and put_body["attributes"]["use.jwks.url"] == "true"
-    assert "jwt.credential.public.key" not in put_body["attributes"]
+    put_body = next(b for (m, p, b) in calls if m == "PUT" and p == "/admin/realms/s4bank/clients/c-uuid-1")
+    assert put_body["id"] == "c-uuid-1" and put_body["attributes"]["jwt.credential.public.key"] == "NEW_KEY_SPKI"
+    mapper_puts = [b for (m, p, b) in calls if m == "PUT" and "/protocol-mappers/models/" in p]
+    mapper_posts = [b for (m, p, b) in calls if m == "POST" and p.endswith("/protocol-mappers/models")]
+    assert len(mapper_puts) == 3 and len(mapper_posts) == 1
+    assert mapper_posts[0]["name"] == "fdi-fdi_scopes"
 
     # Refuses to modify a non-integration client (e.g. the fdi-core portal client)
     state["clients"] = [{"id": "c-uuid-9", "clientId": "pega-los-nl", "attributes": {}}]
@@ -793,7 +811,12 @@ def test_ssrf_webhook_blocks_dual_secret_rotation_and_dlq_redeliver() -> None:
     mode = {"response": 302}
 
     def _handler(request: httpx.Request) -> httpx.Response:
-        captured.append({"url": str(request.url), "headers": dict(request.headers), "body": request.content})
+        captured.append({
+            "url": str(request.url),
+            "headers": dict(request.headers),
+            "body": request.content,
+            "extensions": dict(request.extensions),
+        })
         if mode["response"] == 302:
             return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
         return httpx.Response(200, json={"received": True})
@@ -815,7 +838,7 @@ def test_ssrf_webhook_blocks_dual_secret_rotation_and_dlq_redeliver() -> None:
     ):
         r_bad = client.post(
             "/fdi-core/v1/admin/webhooks",
-            headers=h_admin,
+            headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
             json={"target_url": bad_url, "event_types": ["fdi.snapshot.frozen"], "signing_secret": "whsec_super_secret_key_1"},
         )
         assert r_bad.status_code == 422, f"Expected 422 SSRF block for {bad_url}, got {r_bad.status_code}"
@@ -826,38 +849,64 @@ def test_ssrf_webhook_blocks_dual_secret_rotation_and_dlq_redeliver() -> None:
         bad_dns_adapter.validate_target_url("https://rebind.evil.example/hook")
     assert "WEBHOOK_SSRF_BLOCKED" in str(getattr(exc_priv.value, "error_code", ""))
 
-    # 2. Register valid public HTTPS webhook & rotate signing secret (dual-secret window)
+    # 2. Register valid public HTTPS webhook & rotate signing secret (dual-secret window + 24h expiry timer scheduled)
     r_wh = client.post(
         "/fdi-core/v1/admin/webhooks",
-        headers=h_admin,
+        headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
         json={"target_url": "https://hooks.bank.example/fdi", "event_types": ["fdi.snapshot.frozen"], "signing_secret": "whsec_old_secret_123456"},
     )
     assert r_wh.status_code == 201
     sub_id = r_wh.json()["subscription_id"]
+    assert sub_id in r_wh.json()["active_secret_ref"]  # M4: secret path keyed by subscription_id
     r_rot = client.post(
         f"/fdi-core/v1/admin/webhooks/{sub_id}/rotate-secret",
-        headers=h_admin,
+        headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
         json={"new_signing_secret": "whsec_new_secret_654321"},
     )
     assert r_rot.status_code == 200 and r_rot.json()["previous_secret_ref"] is not None
+    assert len(container.webhook_workflow.scheduled_expiries) == 1  # type: ignore[attr-defined]
 
-    # 3. Freeze snapshot -> delivery hits 302 redirect -> blocked as DEAD_LETTER
+    # 3. Freeze snapshot -> writes PENDING outbox + dispatches async Temporal relay (H6/R2, ZERO inline HTTP in request!)
     r_frz = client.post(
         f"/fdi-core/v1/cases/{case_id}/snapshots/freeze",
         headers={**h_fs1, "Idempotency-Key": str(uuid.uuid4()), "If-Match": '"2"'},
         json={"signoff_note": "Trigger CloudEvent webhook"},
     )
     assert r_frz.status_code == 201
+    assert len(captured) == 0  # Request path did NOT do synchronous outbound HTTP!
+    dispatched = container.webhook_workflow.dispatched_deliveries  # type: ignore[attr-defined]
+    assert len(dispatched) == 1
+
+    # Execute WebhookActivities relay -> hits 302 redirect -> non-retryable SSRF/redirect error -> marked DEAD_LETTER
+    from src.fdi_core.workflows.webhook_workflow import (
+        WebhookActivities,
+        WebhookDeliveryInput,
+    )
+
+    wh_acts = WebhookActivities(analyst_repo=container.analyst, secrets=container.secrets, events=container.events)
+    ev_id = dispatched[0]["event_id"]
+    wh_inp = WebhookDeliveryInput(tenant_id=dispatched[0]["tenant_id"], event_id=ev_id, subscription_id=sub_id)
+    with pytest.raises(Exception, match="WEBHOOK_REDIRECT_BLOCKED"):
+        wh_acts.deliver_webhook_activity(wh_inp)
+    wh_acts.mark_outbox_dead_letter_activity(wh_inp, "WEBHOOK_REDIRECT_BLOCKED: HTTP redirects are prohibited")
     dlq = client.get("/fdi-core/v1/admin/outbox?status=DEAD_LETTER", headers=h_admin).json()["events"]
     assert len(dlq) == 1 and "WEBHOOK_REDIRECT_BLOCKED" in (dlq[0]["last_error"] or "")
 
-    # 4. Fix endpoint to return 200 -> redeliver succeeds with DUAL HMAC-SHA256 signatures!
+    # 4. Fix endpoint to return 200 -> redeliver via DLQ route re-queues + dispatches; worker succeeds with DUAL HMAC!
     mode["response"] = 200
-    ev_id = dlq[0]["event_id"]
-    r_redel = client.post(f"/fdi-core/v1/admin/outbox/{ev_id}/redeliver", headers=h_admin)
-    assert r_redel.status_code == 200 and r_redel.json()["delivery_status"] == "DELIVERED"
+    r_redel = client.post(
+        f"/fdi-core/v1/admin/webhooks/dlq/{ev_id}/redeliver",
+        headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert r_redel.status_code == 200 and r_redel.json()["delivery_status"] == "PENDING"
+    deliv_res = wh_acts.deliver_webhook_activity(wh_inp)
+    assert deliv_res.delivered is True and deliv_res.http_status == 200
 
     last_req = captured[-1]
+    assert last_req["url"] == "https://93.184.216.34/fdi"  # H5: connected directly to validated pinned IP!
+    assert last_req["headers"]["host"] == "hooks.bank.example"
+    assert last_req["extensions"].get("sni_hostname") == b"hooks.bank.example"
+    assert last_req["extensions"].get("pinned_ip") == "93.184.216.34"
     sig_parts = last_req["headers"]["webhook-signature"].split(" ")
     assert len(sig_parts) == 2
     ts = last_req["headers"]["webhook-timestamp"]
@@ -925,9 +974,6 @@ def test_postgres_analyst_trust_repository_rls_and_crud(monkeypatch: pytest.Monk
     monkeypatch.setattr(psycopg, "connect", lambda *_a, **_kw: _Conn())
     repo = PostgresAnalystTrustRepository(app_dsn="postgresql://app@db/fdi")
 
-    assert repo.get_materiality_threshold_pct(tid) == 5.0
-    assert repo.set_materiality_threshold_pct(tid, 7.5) == 7.5
-
     # Row mappings
     queue_one.append({"fs_id": uid})
     repo.save_row_mappings(tid, [RowMappingRecord("", tid, cid, "2025", uid, "revenue", "MAP", 100.0, "500", "fs-1")])
@@ -959,18 +1005,30 @@ def test_postgres_analyst_trust_repository_rls_and_crud(monkeypatch: pytest.Monk
     assert repo.decide_approval(tid, uid, decision="APPROVE", checker_actor_id="fs-2", checker_role="FINANCIAL_SPECIALIST", rationale="OK").status == "APPROVED"
     queue_one.extend([a_row, {**a_row, "status": "CANCELLED"}])
     assert repo.cancel_approval(tid, uid, maker_actor_id="fs-1").status == "CANCELLED"
+    queue_one.append({**a_row, "status": "EXPIRED"})
+    assert repo.expire_approval(tid, uid, rationale="stale").status == "EXPIRED"
 
-    # Audit log & chain verify
+    # Audit log & SHA-256 recomputed chain verify (M8) + audit_anchors (Q7)
+    when_s = "2026-12-30T10:00:00.000000Z"
+    expected_hash = hashlib.sha256(
+        "|".join([tid, "1", cid, "FIELD_OVERRIDE", uid, "fs-1", "FINANCIAL_SPECIALIST", b"10".hex(), b"20".hex(), "ok", "{}", when_s, f"GENESIS:{tid}"]).encode("utf-8")
+    ).hexdigest()
     au_row = {
         "id": uid, "chain_seq": 1, "case_id": cid, "entity_type": "FIELD_OVERRIDE", "entity_id": uid,
         "who_actor_id": "fs-1", "who_role": "FINANCIAL_SPECIALIST", "what_old_value_enc": b"10", "what_new_value_enc": b"20",
         "why_rationale": "ok", "where_provenance": {}, "materiality_flag": False, "dual_control_approver_actor_id": None,
-        "prev_hash": f"GENESIS:{tid}", "entry_hash": "a" * 64, "when_utc": "2026-12-30T10:00:00.000000Z",
+        "prev_hash": f"GENESIS:{tid}", "entry_hash": expected_hash, "when_utc": when_s,
     }
     queue_one.append(au_row)
     assert repo.append_audit_entry(tid, case_id=cid, entity_type="FIELD_OVERRIDE", entity_id=uid, who_actor_id="fs-1", who_role="FINANCIAL_SPECIALIST", old_value="10", new_value="20", why_rationale="ok", where_provenance={}).chain_seq == 1
-    queue_all.append([au_row])
-    assert repo.verify_audit_chain(tid) == (True, 1)
+    queue_all.append([{
+        "tenant_id": tid, "chain_seq": 1, "case_id_s": cid, "entity_type": "FIELD_OVERRIDE", "entity_id_s": uid,
+        "who_actor_id": "fs-1", "who_role": "FINANCIAL_SPECIALIST", "old_hex": b"10".hex(), "new_hex": b"20".hex(),
+        "why_rationale": "ok", "prov_text": "{}", "when_s": when_s, "prev_hash": f"GENESIS:{tid}", "entry_hash": expected_hash,
+    }])
+    assert repo.verify_audit_chain(tid) == (True, 1, expected_hash)
+    queue_one.append({"anchor_id": uid, "upto_chain_seq": 1, "head_hash": expected_hash, "s3_anchor_uri": "s3://b/a"})
+    assert repo.save_audit_anchor(tid, upto_chain_seq=1, head_hash=expected_hash, s3_anchor_uri="s3://b/a").upto_chain_seq == 1
 
     # Missing docs
     md_row = {"id": uid, "case_id": cid, "period_label": "2026", "required_doc_category": "CAT1_STATUTORY_ACCOUNTS", "reason": "need", "status": "MISSING", "resolved_document_id": None}
@@ -991,7 +1049,7 @@ def test_postgres_analyst_trust_repository_rls_and_crud(monkeypatch: pytest.Monk
     queue_all.append([s_row])
     assert repo.get_latest_counterparty_snapshot(tid, cp_id) is not None
 
-    # Webhooks & Outbox & Machine Clients
+    # Webhooks & Outbox (with per-subject sequence)
     wh_row = {"id": uid, "target_url": "https://hooks.bank.example/fdi", "event_types": ["*"], "active_secret_ref": "r1", "previous_secret_ref": None, "is_active": True}
     queue_one.append(wh_row)
     assert repo.create_webhook(tid, target_url="https://hooks.bank.example/fdi", event_types=["*"], active_secret_ref="r1").subscription_id == uid
@@ -999,10 +1057,12 @@ def test_postgres_analyst_trust_repository_rls_and_crud(monkeypatch: pytest.Monk
     assert len(repo.list_webhooks(tid)) == 1
     queue_one.append({**wh_row, "active_secret_ref": "r2", "previous_secret_ref": "r1"})
     assert repo.rotate_webhook_secret(tid, uid, new_secret_ref="r2").previous_secret_ref == "r1"
+    queue_one.append({**wh_row, "is_active": False})
+    assert repo.deactivate_webhook(tid, uid).is_active is False
 
-    ob_row = {"id": uid, "subject_id": cid, "event_type": "fdi.snapshot.frozen", "correlation_id": "c1", "cloudevent_json": {"id": "1"}, "delivery_status": "PENDING", "attempts": 0, "last_error": None}
-    queue_one.append(ob_row)
-    assert repo.append_outbox_event(tid, subject_id=cid, event_type="fdi.snapshot.frozen", correlation_id="c1", cloudevent={"id": "1"}).event_id == uid
+    ob_row = {"id": uid, "subject_id": cid, "subject_seq": 1, "event_type": "fdi.snapshot.frozen", "correlation_id": "c1", "cloudevent_json": {"id": "1", "sequence": 1}, "delivery_status": "PENDING", "attempts": 0, "last_error": None}
+    queue_one.extend([{"max_seq": 0}, ob_row])
+    assert repo.append_outbox_event(tid, subject_id=cid, event_type="fdi.snapshot.frozen", correlation_id="c1", cloudevent={"id": "1"}).subject_seq == 1
     queue_all.append([ob_row])
     assert len(repo.list_outbox_events(tid, status="PENDING")) == 1
     queue_one.append(ob_row)

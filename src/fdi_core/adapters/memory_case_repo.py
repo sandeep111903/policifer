@@ -1,4 +1,4 @@
-"""In-memory Case, Counterparty, Document, Job, Financials & Hybrid Search Repository."""
+"""In-memory Case, Counterparty, Document, Job, Financials & Hybrid Search Repository (Sprint 4.5 parity)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,13 @@ from typing import Any
 from src.fdi_core.adapters.ai_http_adapters import cosine_similarity
 from src.fdi_core.adapters.presigned_storage import build_quarantine_object_key
 from src.fdi_core.errors import FdiProblemError
-from src.fdi_core.ports.ai_ports import ParsedDocumentAST, ParsedTable
+from src.fdi_core.ports.ai_ports import ParsedDocumentAST, ParsedTable, ParsedTableRow
 from src.fdi_core.ports.case_ports import (
     CaseChunkRecord,
     CaseRecord,
     CounterpartyRecord,
     DocumentRecord,
+    FieldProvenanceMeta,
     JobRecord,
     JobStatus,
     JobStepRecord,
@@ -36,6 +37,7 @@ class InMemoryCaseRuntimeRepository:
         self._extracted_periods: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
         self._financials: dict[tuple[str, str], list[PeriodFinancialState]] = {}
         self._chunks: dict[tuple[str, str], list[CaseChunkRecord]] = {}
+        self._canonical_field_drafts: dict[tuple[str, str], dict[str, Any]] = {}
 
     def create_counterparty(self, tenant_id: str, data: dict[str, Any]) -> CounterpartyRecord:
         if data.get("entity_type", "CORPORATE") != "CORPORATE":
@@ -108,10 +110,21 @@ class InMemoryCaseRuntimeRepository:
             out.append(c)
         return out
 
-    def get_case(self, tenant_id: str, case_id: str) -> CaseRecord | None:
+    def get_case(self, tenant_id: str, case_id: str, *, tx: Any = None) -> CaseRecord | None:
         return self._cases.get((tenant_id, case_id))
 
-    def bump_case_row_version(self, tenant_id: str, case_id: str) -> int:
+    def lock_case_for_update(self, tenant_id: str, case_id: str, *, tx: Any = None) -> CaseRecord | None:
+        return self._cases.get((tenant_id, case_id))
+
+    def set_case_status(self, tenant_id: str, case_id: str, status: str, *, tx: Any = None) -> CaseRecord:
+        rec = self._cases.get((tenant_id, case_id))
+        if rec is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
+        updated = CaseRecord(**{**rec.__dict__, "status": status, "row_version": rec.row_version + 1})
+        self._cases[(tenant_id, case_id)] = updated
+        return updated
+
+    def bump_case_row_version(self, tenant_id: str, case_id: str, *, tx: Any = None) -> int:
         rec = self._cases.get((tenant_id, case_id))
         if rec is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
@@ -132,7 +145,6 @@ class InMemoryCaseRuntimeRepository:
         doc_category: str | None,
         scenario: str | None,
     ) -> tuple[DocumentRecord, bool]:
-        # Mirrors uq_docs_case_sha_nonfailed: block non-failed duplicates; reuse document_id on FAILED!
         for (tid, _), existing in self._docs.items():
             if tid == tenant_id and existing.case_id == case.case_id and existing.sha256 == sha256:
                 if existing.upload_status != "FAILED":
@@ -298,7 +310,32 @@ class InMemoryCaseRuntimeRepository:
         document_id: str,
         ast: ParsedDocumentAST,
     ) -> None:
-        self._parsed_tables[(tenant_id, document_id)] = list(ast.tables)
+        # Assign real UUID table_row_id to every parsed table row (R6 parity with fin_table_rows.id)
+        hydrated_tables: list[ParsedTable] = []
+        for tbl in ast.tables:
+            hydrated_rows = tuple(
+                ParsedTableRow(
+                    row_ref=r.row_ref,
+                    label_orig=r.label_orig,
+                    period_values=dict(r.period_values),
+                    bbox=r.bbox,
+                    table_row_id=r.table_row_id
+                    or str(uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}:{document_id}:{tbl.table_ref}:{r.row_ref}")),
+                )
+                for r in tbl.rows
+            )
+            hydrated_tables.append(
+                ParsedTable(
+                    table_ref=tbl.table_ref,
+                    statement_type=tbl.statement_type,
+                    pages=tbl.pages,
+                    currency=tbl.currency,
+                    scale=tbl.scale,
+                    periods=tbl.periods,
+                    rows=hydrated_rows,
+                )
+            )
+        self._parsed_tables[(tenant_id, document_id)] = hydrated_tables
         pending: list[CaseChunkRecord] = []
         for idx, page in enumerate(p for p in ast.pages if p.text.strip()):
             pending.append(
@@ -349,28 +386,202 @@ class InMemoryCaseRuntimeRepository:
         *,
         scenario: str = "ACTUAL",
     ) -> None:
-        stored: dict[str, dict[str, Any]] = {}
+        # Respect B4 override locks: never overwrite any cell with is_override_locked=True!
+        existing_fin = {p.period_label: p for p in self._financials.get((tenant_id, case_id), [])}
+        stored = dict(self._extracted_periods.get((tenant_id, case_id), {}))
         for plabel, pdata in periods_map.items():
+            prev_entry = stored.get(plabel) or {}
+            merged_fields = dict(prev_entry.get("extracted_fields") or {})
+            merged_bboxes = dict(prev_entry.get("field_bboxes") or {})
+            merged_docs = dict(prev_entry.get("field_source_docs") or {})
+            fin_p = existing_fin.get(plabel)
+            for fid, val in (pdata.get("extracted_fields") or {}).items():
+                if fin_p is not None:
+                    prov = fin_p.field_provenance.get(fid)
+                    if prov is not None and prov.is_override_locked:
+                        merged_fields[fid] = fin_p.extracted_fields.get(fid, val)
+                        continue
+                merged_fields[fid] = val
+                merged_docs[fid] = document_id
+            for fid, bb in (pdata.get("field_bboxes") or {}).items():
+                if fin_p is not None and fin_p.field_provenance.get(fid) and fin_p.field_provenance[fid].is_override_locked:
+                    continue
+                merged_bboxes[fid] = bb
             stored[plabel] = {
                 "scenario": scenario,
                 "currency": pdata.get("currency", "EUR"),
                 "scale": pdata.get("scale", "1"),
-                "extracted_fields": dict(pdata.get("extracted_fields") or {}),
-                "field_bboxes": dict(pdata.get("field_bboxes") or {}),
+                "extracted_fields": merged_fields,
+                "field_bboxes": merged_bboxes,
+                "field_source_docs": merged_docs,
             }
         self._extracted_periods[(tenant_id, case_id)] = stored
 
     def get_extracted_periods(self, tenant_id: str, case_id: str) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._extracted_periods.get((tenant_id, case_id), {}).items()}
 
-    def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None:
-        self._financials[(tenant_id, case_id)] = list(periods)
+    def save_period_financials(
+        self,
+        tenant_id: str,
+        case_id: str,
+        periods: list[PeriodFinancialState],
+        *,
+        tx: Any = None,
+    ) -> None:
+        hydrated: list[PeriodFinancialState] = []
+        existing_by_label = {p.period_label: p for p in self._financials.get((tenant_id, case_id), [])}
+        for p in periods:
+            prev_p = existing_by_label.get(p.period_label)
+            prov_map: dict[str, FieldProvenanceMeta] = dict(p.field_provenance)
+            for fid in p.extracted_fields:
+                cur_m = prov_map.get(fid)
+                if cur_m is None:
+                    prev_m = prev_p.field_provenance.get(fid) if prev_p is not None else None
+                    cur_m = prev_m or FieldProvenanceMeta()
+                if cur_m.financial_state_id is None:
+                    fs_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}:{case_id}:{p.period_label}:{fid}"))
+                    cur_m = FieldProvenanceMeta(**{**cur_m.__dict__, "financial_state_id": fs_uuid})
+                prov_map[fid] = cur_m
+            # Assign deterministic validation_result_id on checks if missing
+            val_rep = dict(p.validation_report)
+            if isinstance(val_rep.get("checks"), list):
+                new_checks: list[dict[str, Any]] = []
+                for chk in val_rep["checks"]:
+                    cd = dict(chk)
+                    if not cd.get("validation_result_id"):
+                        cd["validation_result_id"] = str(
+                            uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}:{case_id}:{p.period_label}:{cd.get('check_id')}")
+                        )
+                    new_checks.append(cd)
+                val_rep["checks"] = new_checks
+            hydrated.append(
+                PeriodFinancialState(
+                    period_label=p.period_label,
+                    scenario=p.scenario,
+                    currency=p.currency,
+                    scale=p.scale,
+                    extracted_fields=dict(p.extracted_fields),
+                    field_bboxes=dict(p.field_bboxes),
+                    derived_fields=dict(p.derived_fields),
+                    ratios=dict(p.ratios),
+                    validation_report=val_rep,
+                    dmn_model_name=p.dmn_model_name,
+                    dmn_xml_sha256=p.dmn_xml_sha256,
+                    narrative_brief=p.narrative_brief,
+                    field_provenance=prov_map,
+                )
+            )
+        self._financials[(tenant_id, case_id)] = hydrated
         c = self._cases.get((tenant_id, case_id))
         if c is not None:
-            self._cases[(tenant_id, case_id)] = CaseRecord(**{**c.__dict__, "row_version": c.row_version + 1, "status": "IN_REVIEW"})
+            new_status = "IN_REVIEW" if c.status == "OPEN" else c.status
+            self._cases[(tenant_id, case_id)] = CaseRecord(
+                **{**c.__dict__, "row_version": c.row_version + 1, "status": new_status}
+            )
 
-    def get_case_financials(self, tenant_id: str, case_id: str) -> list[PeriodFinancialState]:
+    def get_case_financials(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        tx: Any = None,
+    ) -> list[PeriodFinancialState]:
         return list(self._financials.get((tenant_id, case_id), []))
+
+    def set_field_pending_approval(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        field_id: str,
+        approval_id: str | None,
+        *,
+        tx: Any = None,
+    ) -> str | None:
+        periods = self._financials.get((tenant_id, case_id), [])
+        for p in periods:
+            if p.period_label == period_label:
+                cur_m = p.field_provenance.get(field_id) or FieldProvenanceMeta(
+                    financial_state_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}:{case_id}:{period_label}:{field_id}"))
+                )
+                updated = FieldProvenanceMeta(**{**cur_m.__dict__, "pending_approval_id": approval_id})
+                p.field_provenance[field_id] = updated
+                return updated.financial_state_id
+        return None
+
+    def set_field_conflict_state(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        field_id: str,
+        *,
+        conflict_state: str,
+        status: str | None = None,
+        tx: Any = None,
+    ) -> str | None:
+        periods = self._financials.get((tenant_id, case_id), [])
+        for p in periods:
+            if p.period_label == period_label:
+                cur_m = p.field_provenance.get(field_id) or FieldProvenanceMeta(
+                    financial_state_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}:{case_id}:{period_label}:{field_id}"))
+                )
+                updated = FieldProvenanceMeta(
+                    **{
+                        **cur_m.__dict__,
+                        "conflict_state": conflict_state,
+                        "status": status or cur_m.status,
+                    }
+                )
+                p.field_provenance[field_id] = updated
+                return updated.financial_state_id
+        return None
+
+    def find_validation_result_id(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        check_id: str,
+        *,
+        tx: Any = None,
+    ) -> str | None:
+        for p in self._financials.get((tenant_id, case_id), []):
+            if p.period_label == period_label:
+                for chk in (p.validation_report.get("checks") or []):
+                    if chk.get("check_id") == check_id:
+                        return str(
+                            chk.get("validation_result_id")
+                            or uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}:{case_id}:{period_label}:{check_id}")
+                        )
+        return None
+
+    def insert_canonical_field_draft(
+        self,
+        tenant_id: str,
+        *,
+        base_field_id: str,
+        proposed_synonym: str,
+        rationale: str,
+        actor_id: str,
+        tx: Any = None,
+    ) -> str:
+        draft_id = str(uuid.uuid4())
+        existing_vers = [
+            int(v["version"])
+            for (tid, _), v in self._canonical_field_drafts.items()
+            if tid == tenant_id and v["field_id"] == base_field_id
+        ]
+        self._canonical_field_drafts[(tenant_id, draft_id)] = {
+            "id": draft_id,
+            "tenant_id": tenant_id,
+            "field_id": base_field_id,
+            "version": max(existing_vers, default=1) + 1,
+            "status": "DRAFT",
+            "synonyms": {"proposed": [proposed_synonym], "rationale": rationale},
+            "created_by_actor_id": actor_id,
+        }
+        return draft_id
 
     def save_case_chunks(self, tenant_id: str, case_id: str, chunks: list[CaseChunkRecord]) -> None:
         existing = self._chunks.setdefault((tenant_id, case_id), [])

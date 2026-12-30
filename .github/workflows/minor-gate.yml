@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   python-unit-and-lint:
-    name: Python Ruff, Mypy, Coverage (>=80%), OpenAPI Drift & Temporal Replay
+    name: Python Ruff, Mypy, Coverage (>=85%), OpenAPI Drift & Temporal Replay
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +29,7 @@ jobs:
             --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
             --with temporalio \
             mypy --explicit-package-bases src/fdi_core --ignore-missing-imports --no-error-summary
-      - name: Run Sprint 1-4 pytest with coverage (>=80% on core) & Temporal Replayer
+      - name: Run Sprint 1-4.5 pytest with coverage (>=85% floor, >=90% target) & Temporal Replayer
         env:
           PYTHONPATH: "."
         run: |
@@ -47,7 +47,9 @@ jobs:
               tests/fdi_core/test_live_wiring_unit.py \
               tests/fdi_core/test_sprint35_hardening.py \
               tests/fdi_core/test_sprint4_analyst_trust.py \
-              --cov=src/fdi_core --cov-report=term-missing --cov-fail-under=80 -v
+              tests/fdi_core/test_sprint45_hardening.py \
+              tests/fdi_core/test_sprint45_temporal_replay.py \
+              --cov=src/fdi_core --cov-report=term-missing --cov-fail-under=85 -v
       - name: Enforce OpenAPI 3.1 Contract Lock (zero uncommitted drift)
         env:
           PYTHONPATH: "."
@@ -122,3 +124,81 @@ jobs:
           file: ./infra/fdi-api/Dockerfile
           platforms: linux/arm64
           push: false
+
+  postgres-keycloak-integration:
+    name: Real Postgres 16 (fdi_app_rw) & Keycloak 26 Integration Gate (INC-22)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_pg_superpass
+          POSTGRES_DB: fdi_core
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d fdi_core"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Provision least-privilege Postgres 16 roles & schemas (init-roles.sh)
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGPASSWORD: ci_pg_superpass
+          POSTGRES_USER: postgres
+          POSTGRES_DB: fdi_core
+          FDI_MIGRATOR_PASS: ci_migrator_pass
+          FDI_APP_RW_PASS: ci_app_rw_pass
+          FDI_ONBOARDING_PASS: ci_onboarding_pass
+          FDI_MAINTENANCE_PASS: ci_maint_pass
+          FDI_BACKUP_PASS: ci_backup_pass
+          FDI_KEYCLOAK_DB_PASS: ci_kc_db_pass
+        run: sh infra/local/postgres/init-roles.sh
+      - name: Apply Alembic 0001 & 0002 migrations as fdi_migrator
+        env:
+          PYTHONPATH: "."
+          FDI_MIGRATOR_DATABASE_URL: "postgresql+psycopg://fdi_migrator:ci_migrator_pass@127.0.0.1:5432/fdi_core"
+        run: |
+          uv run --no-project --python 3.12 \
+            --with alembic --with sqlalchemy --with "psycopg[binary]" --with pyyaml \
+            alembic -c db/alembic/alembic.ini upgrade head
+      - name: Start Keycloak 26 container and wait for readiness
+        run: |
+          docker run -d --name ci-keycloak \
+            -p 127.0.0.1:8080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=kcadmin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=ci_kc_admin_pass \
+            -e KC_HEALTH_ENABLED=true \
+            quay.io/keycloak/keycloak:26.0 start-dev
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/realms/master >/dev/null 2>&1; then
+              echo "Keycloak 26 ready after ${i}s"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs ci-keycloak || true
+          exit 1
+      - name: Run real Postgres 16 (fdi_app_rw) & Keycloak 26 integration tests
+        env:
+          PYTHONPATH: "."
+          FDI_INTEGRATION_POSTGRES_APP_URL: "postgresql://fdi_app_rw:ci_app_rw_pass@127.0.0.1:5432/fdi_core"
+          FDI_INTEGRATION_POSTGRES_ONBOARDING_URL: "postgresql://fdi_onboarding:ci_onboarding_pass@127.0.0.1:5432/fdi_core"
+          FDI_INTEGRATION_KEYCLOAK_URL: "http://127.0.0.1:8080"
+          FDI_INTEGRATION_KEYCLOAK_ADMIN_USER: "kcadmin"
+          FDI_INTEGRATION_KEYCLOAK_ADMIN_PASSWORD: "ci_kc_admin_pass"
+        run: |
+          uv run --no-project --python 3.12 \
+            --with fastapi --with pydantic --with pydantic-settings \
+            --with httpx --with defusedxml --with pyyaml \
+            --with "psycopg[binary]" --with "PyJWT[crypto]" --with cryptography --with boto3 \
+            --with temporalio --with pytest --with pytest-asyncio \
+            python -m pytest tests/fdi_core/test_sprint45_live_integration.py -v
+      - name: Dump Keycloak logs on failure
+        if: failure()
+        run: docker logs ci-keycloak || true

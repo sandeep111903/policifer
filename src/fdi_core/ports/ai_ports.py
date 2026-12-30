@@ -48,6 +48,7 @@ class ParsedTableRow:
     label_orig: str
     period_values: dict[str, str]  # period_label -> exact decimal string
     bbox: CellBBox | None = None
+    table_row_id: str | None = None  # Real UUID from fdi_core.fin_table_rows.id
 
 
 @dataclass(frozen=True)

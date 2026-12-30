@@ -36,6 +36,7 @@ from src.fdi_core.ports.memory_adapters import (
     InMemorySecretStore,
     InMemoryStorageAdapter,
     InMemoryTenantRepository,
+    InMemoryWebhookWorkflowAdapter,
     InMemoryWorkflowAdapter,
 )
 from src.fdi_core.security.auth import evaluate_policy_local
@@ -50,6 +51,9 @@ def build_memory_container() -> AppContainer:
     """Build deterministic zero-network in-memory container for fast offline unit tests."""
     from src.fdi_core.main import AppContainer, _default_actor_resolver
 
+    cases_repo = InMemoryCaseRuntimeRepository()
+    analyst_repo = InMemoryAnalystTrustRepository(case_repo=cases_repo)
+
     return AppContainer(
         tenants=InMemoryTenantRepository(),
         secrets=InMemorySecretStore(),
@@ -61,12 +65,13 @@ def build_memory_container() -> AppContainer:
         policy_authorizer=evaluate_policy_local,
         dmn_engine=LocalReferenceDmnAdapter(),
         dmn_models=InMemoryDmnModelRepository(),
-        cases=InMemoryCaseRuntimeRepository(),
+        cases=cases_repo,
         presigned_storage=InMemoryPresignedStorageAdapter(),
         ingestion_workflow=InMemoryIngestionWorkflowAdapter(),
         default_bucket=settings.s3_default_bucket,
-        analyst=InMemoryAnalystTrustRepository(),
+        analyst=analyst_repo,
         events=StandardWebhookEventDeliveryAdapter(),
+        webhook_workflow=InMemoryWebhookWorkflowAdapter(),
     )
 
 
@@ -128,4 +133,5 @@ def build_live_container(cfg: Settings | None = None) -> AppContainer:
         default_bucket=active_cfg.s3_default_bucket,
         analyst=PostgresAnalystTrustRepository(app_dsn=active_cfg.database_app_url),
         events=StandardWebhookEventDeliveryAdapter(),
+        webhook_workflow=temporal_adapter,
     )
