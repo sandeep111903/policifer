@@ -910,8 +910,1317 @@ paths:
               schema:
                 $ref: '#/components/schemas/EndpointStatusListResponse'
       x-fdi-permission: ai_endpoint:warmup
+  /fdi-core/v1/cases/{case_id}/rows:
+    get:
+      tags:
+      - Analyst Trust
+      summary: List Case Rows
+      operationId: list_case_rows_fdi_core_v1_cases__case_id__rows_get
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractedRowListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/rows/remap:
+    post:
+      tags:
+      - Analyst Trust
+      summary: Remap Case Rows
+      operationId: remap_case_rows_fdi_core_v1_cases__case_id__rows_remap_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RowRemapRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RowRemapResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/conflicts:
+    get:
+      tags:
+      - Analyst Trust
+      summary: List Case Conflicts
+      operationId: list_case_conflicts_fdi_core_v1_cases__case_id__conflicts_get
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictCardListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/conflicts/{conflict_id}/resolve:
+    post:
+      tags:
+      - Analyst Trust
+      summary: Resolve Case Conflict
+      operationId: resolve_case_conflict_fdi_core_v1_cases__case_id__conflicts__conflict_id__resolve_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: conflict_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Conflict Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConflictResolveRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictCardResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/admin/materiality-policy:
+    get:
+      tags:
+      - Governance
+      summary: Get Materiality Policy
+      operationId: get_materiality_policy_fdi_core_v1_admin_materiality_policy_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaterialityPolicyConfig'
+    put:
+      tags:
+      - Governance
+      summary: Update Materiality Policy
+      operationId: update_materiality_policy_fdi_core_v1_admin_materiality_policy_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaterialityPolicyConfig'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaterialityPolicyConfig'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/overrides:
+    post:
+      tags:
+      - Analyst Trust
+      summary: Submit Case Override
+      operationId: submit_case_override_fdi_core_v1_cases__case_id__overrides_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OverrideCreateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverrideResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/waivers:
+    post:
+      tags:
+      - Analyst Trust
+      summary: Submit Tier1 Waiver
+      operationId: submit_tier1_waiver_fdi_core_v1_cases__case_id__waivers_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tier1WaiverRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tier1WaiverResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/audit-log:
+    get:
+      tags:
+      - Analyst Trust
+      summary: List Case Audit Log
+      operationId: list_case_audit_log_fdi_core_v1_cases__case_id__audit_log_get
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/approvals/pending:
+    get:
+      tags:
+      - Approvals
+      summary: List Pending Approvals
+      operationId: list_pending_approvals_fdi_core_v1_approvals_pending_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/approvals/{approval_id}/decide:
+    post:
+      tags:
+      - Approvals
+      summary: Decide Approval Request
+      operationId: decide_approval_request_fdi_core_v1_approvals__approval_id__decide_post
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Approval Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/approvals/{approval_id}/cancel:
+    post:
+      tags:
+      - Approvals
+      summary: Cancel Approval Request
+      operationId: cancel_approval_request_fdi_core_v1_approvals__approval_id__cancel_post
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Approval Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/carry-over/preview:
+    get:
+      tags:
+      - Carry-Over
+      summary: Preview Carry Over
+      operationId: preview_carry_over_fdi_core_v1_cases__case_id__carry_over_preview_get
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CarryOverPreviewResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/carry-over/apply:
+    post:
+      tags:
+      - Carry-Over
+      summary: Apply Carry Over
+      operationId: apply_carry_over_fdi_core_v1_cases__case_id__carry_over_apply_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CarryOverApplyRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CarryOverApplyResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/missing-documents:
+    get:
+      tags:
+      - Documents
+      summary: List Missing Documents
+      operationId: list_missing_documents_fdi_core_v1_cases__case_id__missing_documents_get
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MissingDocListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - Documents
+      summary: Create Missing Document
+      operationId: create_missing_document_fdi_core_v1_cases__case_id__missing_documents_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissingDocCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MissingDocResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/missing-documents/{missing_doc_id}:
+    patch:
+      tags:
+      - Documents
+      summary: Patch Missing Document
+      operationId: patch_missing_document_fdi_core_v1_cases__case_id__missing_documents__missing_doc_id__patch
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: missing_doc_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Missing Doc Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissingDocPatchRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MissingDocResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/cases/{case_id}/snapshots/freeze:
+    post:
+      tags:
+      - Snapshots
+      summary: Freeze Verified Snapshot
+      operationId: freeze_verified_snapshot_fdi_core_v1_cases__case_id__snapshots_freeze_post
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SnapshotFreezeRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/snapshots:
+    get:
+      tags:
+      - Snapshots
+      summary: List Snapshots
+      operationId: list_snapshots_fdi_core_v1_snapshots_get
+      parameters:
+      - name: counterparty_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Counterparty Id
+      - name: case_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Case Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/snapshots/{snapshot_id}/export:
+    get:
+      tags:
+      - Snapshots
+      summary: Export Snapshot
+      operationId: export_snapshot_fdi_core_v1_snapshots__snapshot_id__export_get
+      parameters:
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Snapshot Id
+      - name: format
+        in: query
+        required: false
+        schema:
+          enum:
+          - JSON
+          - XLSX
+          type: string
+          default: JSON
+          title: Format
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotExportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/admin/webhooks:
+    get:
+      tags:
+      - Webhooks
+      summary: List Webhooks
+      operationId: list_webhooks_fdi_core_v1_admin_webhooks_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - Webhooks
+      summary: Create Webhook
+      operationId: create_webhook_fdi_core_v1_admin_webhooks_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/admin/webhooks/{subscription_id}/rotate-secret:
+    post:
+      tags:
+      - Webhooks
+      summary: Rotate Webhook Secret
+      operationId: rotate_webhook_secret_fdi_core_v1_admin_webhooks__subscription_id__rotate_secret_post
+      parameters:
+      - name: subscription_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Subscription Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookRotateSecretRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/admin/outbox:
+    get:
+      tags:
+      - Webhooks
+      summary: List Outbox Events
+      operationId: list_outbox_events_fdi_core_v1_admin_outbox_get
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - PENDING
+            - DELIVERED
+            - DEAD_LETTER
+            type: string
+          - type: 'null'
+          title: Status
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboxListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/admin/outbox/{event_id}/redeliver:
+    post:
+      tags:
+      - Webhooks
+      summary: Redeliver Outbox Event
+      operationId: redeliver_outbox_event_fdi_core_v1_admin_outbox__event_id__redeliver_post
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Event Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboxRedeliverResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/admin/machine-clients:
+    post:
+      tags:
+      - Machine Auth
+      summary: Register Machine Client
+      operationId: register_machine_client_fdi_core_v1_admin_machine_clients_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MachineClientCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineClientResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /fdi-core/v1/auth/machine/token:
+    post:
+      tags:
+      - Machine Auth
+      summary: Exchange Machine Token
+      description: RFC 7523 `private_key_jwt` token endpoint issuing short-lived `INTEGRATION_CLIENT`
+        bearer tokens.
+      operationId: exchange_machine_token_fdi_core_v1_auth_machine_token_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MachineTokenExchangeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineTokenExchangeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    ApprovalDecisionRequest:
+      properties:
+        decision:
+          type: string
+          enum:
+          - APPROVE
+          - REJECT
+          title: Decision
+        rationale:
+          type: string
+          maxLength: 1500
+          minLength: 5
+          title: Rationale
+      type: object
+      required:
+      - decision
+      - rationale
+      title: ApprovalDecisionRequest
+    ApprovalListResponse:
+      properties:
+        approvals:
+          items:
+            $ref: '#/components/schemas/ApprovalRequestResponse'
+          type: array
+          title: Approvals
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - approvals
+      title: ApprovalListResponse
+    ApprovalRequestResponse:
+      properties:
+        approval_id:
+          type: string
+          title: Approval Id
+        case_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Case Id
+        portfolio_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Portfolio Id
+        request_type:
+          type: string
+          title: Request Type
+        required_checker_role:
+          type: string
+          enum:
+          - CREDIT_RISK_OFFICER
+          - FINANCIAL_SPECIALIST
+          title: Required Checker Role
+        target_entity_type:
+          type: string
+          title: Target Entity Type
+        target_entity_id:
+          type: string
+          title: Target Entity Id
+        diff_summary:
+          additionalProperties: true
+          type: object
+          title: Diff Summary
+        maker_actor_id:
+          type: string
+          title: Maker Actor Id
+        maker_role:
+          type: string
+          title: Maker Role
+        status:
+          type: string
+          enum:
+          - PENDING
+          - APPROVED
+          - REJECTED
+          - CANCELLED
+          - EXPIRED
+          title: Status
+        checker_actor_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Checker Actor Id
+        checker_role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Checker Role
+        decision_rationale:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Decision Rationale
+      type: object
+      required:
+      - approval_id
+      - request_type
+      - required_checker_role
+      - target_entity_type
+      - target_entity_id
+      - diff_summary
+      - maker_actor_id
+      - maker_role
+      - status
+      title: ApprovalRequestResponse
+    AuditLogEntryResponse:
+      properties:
+        audit_id:
+          type: string
+          title: Audit Id
+        chain_seq:
+          type: integer
+          title: Chain Seq
+        case_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Case Id
+        entity_type:
+          type: string
+          title: Entity Type
+        entity_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Entity Id
+        who_actor_id:
+          type: string
+          title: Who Actor Id
+        who_role:
+          type: string
+          title: Who Role
+        old_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Value
+        new_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Value
+        why_rationale:
+          type: string
+          title: Why Rationale
+        where_provenance:
+          additionalProperties: true
+          type: object
+          title: Where Provenance
+        materiality_flag:
+          type: boolean
+          title: Materiality Flag
+          default: false
+        dual_control_approver_actor_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dual Control Approver Actor Id
+        prev_hash:
+          type: string
+          title: Prev Hash
+        entry_hash:
+          type: string
+          title: Entry Hash
+        when_utc:
+          type: string
+          title: When Utc
+      type: object
+      required:
+      - audit_id
+      - chain_seq
+      - entity_type
+      - who_actor_id
+      - who_role
+      - why_rationale
+      - prev_hash
+      - entry_hash
+      - when_utc
+      title: AuditLogEntryResponse
+    AuditLogListResponse:
+      properties:
+        entries:
+          items:
+            $ref: '#/components/schemas/AuditLogEntryResponse'
+          type: array
+          title: Entries
+        chain_valid:
+          type: boolean
+          title: Chain Valid
+          default: true
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - entries
+      title: AuditLogListResponse
+    CarryOverApplyRequest:
+      properties:
+        periods:
+          items:
+            type: string
+          type: array
+          minItems: 1
+          title: Periods
+        overwrite_existing:
+          type: boolean
+          title: Overwrite Existing
+          default: false
+      type: object
+      required:
+      - periods
+      title: CarryOverApplyRequest
+    CarryOverApplyResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        source_snapshot_id:
+          type: string
+          title: Source Snapshot Id
+        carried_periods:
+          items:
+            type: string
+          type: array
+          title: Carried Periods
+        fields_copied:
+          type: integer
+          title: Fields Copied
+        case_row_version:
+          type: integer
+          title: Case Row Version
+      type: object
+      required:
+      - case_id
+      - source_snapshot_id
+      - carried_periods
+      - fields_copied
+      - case_row_version
+      title: CarryOverApplyResponse
+    CarryOverPeriodCandidate:
+      properties:
+        period_label:
+          type: string
+          title: Period Label
+        source_snapshot_id:
+          type: string
+          title: Source Snapshot Id
+        source_snapshot_version:
+          type: integer
+          title: Source Snapshot Version
+        field_count:
+          type: integer
+          title: Field Count
+        currency:
+          type: string
+          title: Currency
+        already_present_in_case:
+          type: boolean
+          title: Already Present In Case
+      type: object
+      required:
+      - period_label
+      - source_snapshot_id
+      - source_snapshot_version
+      - field_count
+      - currency
+      - already_present_in_case
+      title: CarryOverPeriodCandidate
+    CarryOverPreviewResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        counterparty_id:
+          type: string
+          title: Counterparty Id
+        latest_snapshot_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Snapshot Id
+        available_periods:
+          items:
+            $ref: '#/components/schemas/CarryOverPeriodCandidate'
+          type: array
+          title: Available Periods
+      type: object
+      required:
+      - case_id
+      - counterparty_id
+      title: CarryOverPreviewResponse
     CaseFinancialsResponse:
       properties:
         case_id:
@@ -1096,6 +2405,134 @@ components:
       - job_status
       - temporal_workflow_id
       title: ConfirmUploadResponse
+    ConflictCandidate:
+      properties:
+        source_document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source Document Id
+        source_label:
+          type: string
+          title: Source Label
+        value:
+          type: string
+          title: Value
+        trust_tier:
+          type: integer
+          maximum: 5.0
+          minimum: 1.0
+          title: Trust Tier
+          default: 3
+        page_no:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Page No
+        reported_date:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reported Date
+      type: object
+      required:
+      - source_label
+      - value
+      title: ConflictCandidate
+    ConflictCardListResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        conflicts:
+          items:
+            $ref: '#/components/schemas/ConflictCardResponse'
+          type: array
+          title: Conflicts
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - case_id
+      - conflicts
+      title: ConflictCardListResponse
+    ConflictCardResponse:
+      properties:
+        conflict_id:
+          type: string
+          title: Conflict Id
+        case_id:
+          type: string
+          title: Case Id
+        period_label:
+          type: string
+          title: Period Label
+        field_id:
+          type: string
+          title: Field Id
+        candidates:
+          items:
+            $ref: '#/components/schemas/ConflictCandidate'
+          type: array
+          title: Candidates
+        recommended_candidate_idx:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Recommended Candidate Idx
+        status:
+          type: string
+          enum:
+          - OPEN
+          - RESOLVED
+          title: Status
+        chosen_candidate_idx:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Chosen Candidate Idx
+        resolution_rationale:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Resolution Rationale
+        resolved_by_actor_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Resolved By Actor Id
+        row_version:
+          type: integer
+          title: Row Version
+          default: 1
+      type: object
+      required:
+      - conflict_id
+      - case_id
+      - period_label
+      - field_id
+      - candidates
+      - status
+      title: ConflictCardResponse
+    ConflictResolveRequest:
+      properties:
+        chosen_candidate_idx:
+          type: integer
+          minimum: 0.0
+          title: Chosen Candidate Idx
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      type: object
+      required:
+      - chosen_candidate_idx
+      - rationale
+      title: ConflictResolveRequest
     CounterpartyListResponse:
       properties:
         counterparties:
@@ -1650,6 +3087,65 @@ components:
       required:
       - endpoints
       title: EndpointStatusListResponse
+    ExtractedRowItem:
+      properties:
+        table_row_id:
+          type: string
+          title: Table Row Id
+        table_ref:
+          type: string
+          title: Table Ref
+        row_ref:
+          type: string
+          title: Row Ref
+        label_orig:
+          type: string
+          title: Label Orig
+        period_values:
+          additionalProperties:
+            type: string
+          type: object
+          title: Period Values
+        bbox:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Bbox
+        mapped_fields:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Mapped Fields
+      type: object
+      required:
+      - table_row_id
+      - table_ref
+      - row_ref
+      - label_orig
+      - period_values
+      title: ExtractedRowItem
+    ExtractedRowListResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        rows:
+          items:
+            $ref: '#/components/schemas/ExtractedRowItem'
+          type: array
+          title: Rows
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - case_id
+      - rows
+      title: ExtractedRowListResponse
     HTTPValidationError:
       properties:
         detail:
@@ -1778,6 +3274,130 @@ components:
       - step_name
       - status
       title: JobStepResponse
+    MachineClientCreateRequest:
+      properties:
+        client_id:
+          type: string
+          maxLength: 128
+          minLength: 3
+          title: Client Id
+        public_key_pem:
+          type: string
+          minLength: 32
+          title: Public Key Pem
+        allowed_portfolios:
+          items:
+            type: string
+          type: array
+          minItems: 1
+          title: Allowed Portfolios
+        scopes:
+          items:
+            type: string
+          type: array
+          title: Scopes
+      type: object
+      required:
+      - client_id
+      - public_key_pem
+      - allowed_portfolios
+      title: MachineClientCreateRequest
+    MachineClientResponse:
+      properties:
+        client_id:
+          type: string
+          title: Client Id
+        tenant_slug:
+          type: string
+          title: Tenant Slug
+        role:
+          type: string
+          const: INTEGRATION_CLIENT
+          title: Role
+          default: INTEGRATION_CLIENT
+        allowed_portfolios:
+          items:
+            type: string
+          type: array
+          title: Allowed Portfolios
+        scopes:
+          items:
+            type: string
+          type: array
+          title: Scopes
+      type: object
+      required:
+      - client_id
+      - tenant_slug
+      - allowed_portfolios
+      - scopes
+      title: MachineClientResponse
+    MachineTokenExchangeRequest:
+      properties:
+        grant_type:
+          type: string
+          const: client_credentials
+          title: Grant Type
+          default: client_credentials
+        client_assertion_type:
+          type: string
+          const: urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+          title: Client Assertion Type
+          default: urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+        client_assertion:
+          type: string
+          minLength: 20
+          title: Client Assertion
+      type: object
+      required:
+      - client_assertion
+      title: MachineTokenExchangeRequest
+    MachineTokenExchangeResponse:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          const: Bearer
+          title: Token Type
+          default: Bearer
+        expires_in:
+          type: integer
+          title: Expires In
+        scope:
+          type: string
+          title: Scope
+        client_id:
+          type: string
+          title: Client Id
+      type: object
+      required:
+      - access_token
+      - expires_in
+      - scope
+      - client_id
+      title: MachineTokenExchangeResponse
+    MaterialityPolicyConfig:
+      properties:
+        materiality_threshold_pct:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Materiality Threshold Pct
+          default: 5.0
+        require_peer_for_tier1_fields:
+          type: boolean
+          title: Require Peer For Tier1 Fields
+          default: true
+        require_peer_for_bcr_inputs:
+          type: boolean
+          title: Require Peer For Bcr Inputs
+          default: true
+      type: object
+      title: MaterialityPolicyConfig
+      description: Tenant-configurable materiality threshold for peer-FS 4-eyes routing
+        (default 5.0%).
     MeResponse:
       properties:
         sub:
@@ -1810,6 +3430,119 @@ components:
       - allowed_portfolios
       - mfa_fresh
       title: MeResponse
+    MissingDocCreateRequest:
+      properties:
+        period_label:
+          anyOf:
+          - type: string
+            maxLength: 32
+          - type: 'null'
+          title: Period Label
+        required_doc_category:
+          type: string
+          enum:
+          - CAT1_STATUTORY_ACCOUNTS
+          - CAT2_INTERIM_FORECAST
+          - CAT3_BANK_CASHFLOW
+          - CAT4_TAX_REGISTRY
+          - CAT5_RISK_COLLATERAL
+          title: Required Doc Category
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 5
+          title: Reason
+      type: object
+      required:
+      - required_doc_category
+      - reason
+      title: MissingDocCreateRequest
+    MissingDocListResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        missing_documents:
+          items:
+            $ref: '#/components/schemas/MissingDocResponse'
+          type: array
+          title: Missing Documents
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - case_id
+      - missing_documents
+      title: MissingDocListResponse
+    MissingDocPatchRequest:
+      properties:
+        status:
+          type: string
+          enum:
+          - MISSING
+          - REQUESTED
+          - RECEIVED
+          - WAIVED
+          title: Status
+        resolved_document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Resolved Document Id
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - status
+      title: MissingDocPatchRequest
+    MissingDocResponse:
+      properties:
+        missing_doc_id:
+          type: string
+          title: Missing Doc Id
+        case_id:
+          type: string
+          title: Case Id
+        period_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Period Label
+        required_doc_category:
+          type: string
+          title: Required Doc Category
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        status:
+          type: string
+          enum:
+          - MISSING
+          - REQUESTED
+          - RECEIVED
+          - WAIVED
+          title: Status
+        resolved_document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Resolved Document Id
+      type: object
+      required:
+      - missing_doc_id
+      - case_id
+      - required_doc_category
+      - status
+      title: MissingDocResponse
     OnboardingActivateResponse:
       properties:
         tenant_id:
@@ -2113,6 +3846,197 @@ components:
       - connection_verified
       - object_lock_mode
       title: OnboardingStorageResponse
+    OutboxEventResponse:
+      properties:
+        event_id:
+          type: string
+          title: Event Id
+        event_type:
+          type: string
+          title: Event Type
+        subject_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subject Id
+        correlation_id:
+          type: string
+          title: Correlation Id
+        delivery_status:
+          type: string
+          enum:
+          - PENDING
+          - DELIVERED
+          - DEAD_LETTER
+          title: Delivery Status
+        attempts:
+          type: integer
+          title: Attempts
+        last_error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Error
+        cloudevent:
+          additionalProperties: true
+          type: object
+          title: Cloudevent
+      type: object
+      required:
+      - event_id
+      - event_type
+      - correlation_id
+      - delivery_status
+      - attempts
+      - cloudevent
+      title: OutboxEventResponse
+    OutboxListResponse:
+      properties:
+        events:
+          items:
+            $ref: '#/components/schemas/OutboxEventResponse'
+          type: array
+          title: Events
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - events
+      title: OutboxListResponse
+    OutboxRedeliverResponse:
+      properties:
+        event_id:
+          type: string
+          title: Event Id
+        delivery_status:
+          type: string
+          enum:
+          - PENDING
+          - DELIVERED
+          - DEAD_LETTER
+          title: Delivery Status
+        attempts:
+          type: integer
+          title: Attempts
+        http_status:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Http Status
+        last_error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Error
+      type: object
+      required:
+      - event_id
+      - delivery_status
+      - attempts
+      title: OutboxRedeliverResponse
+    OverrideCreateRequest:
+      properties:
+        period_label:
+          type: string
+          maxLength: 32
+          minLength: 1
+          title: Period Label
+        field_id:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Field Id
+        new_value:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: New Value
+        why_rationale:
+          type: string
+          maxLength: 1500
+          minLength: 10
+          title: Why Rationale
+        where_provenance:
+          additionalProperties: true
+          type: object
+          title: Where Provenance
+      type: object
+      required:
+      - period_label
+      - field_id
+      - new_value
+      - why_rationale
+      title: OverrideCreateRequest
+    OverrideResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        period_label:
+          type: string
+          title: Period Label
+        field_id:
+          type: string
+          title: Field Id
+        old_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Value
+        new_value:
+          type: string
+          title: New Value
+        status:
+          type: string
+          enum:
+          - APPLIED
+          - PENDING_PEER_APPROVAL
+          title: Status
+        materiality_flag:
+          type: boolean
+          title: Materiality Flag
+        materiality_reasons:
+          items:
+            type: string
+          type: array
+          title: Materiality Reasons
+        override_lock_tier:
+          type: string
+          enum:
+          - SPECIALIST
+          - PEER_DUAL_CONTROL
+          title: Override Lock Tier
+        approval_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approval Id
+        audit_chain_seq:
+          type: integer
+          title: Audit Chain Seq
+        audit_entry_hash:
+          type: string
+          title: Audit Entry Hash
+        case_row_version:
+          type: integer
+          title: Case Row Version
+      type: object
+      required:
+      - case_id
+      - period_label
+      - field_id
+      - old_value
+      - new_value
+      - status
+      - materiality_flag
+      - override_lock_tier
+      - audit_chain_seq
+      - audit_entry_hash
+      - case_row_version
+      title: OverrideResponse
     PeriodFinancialsResponse:
       properties:
         period_label:
@@ -2179,6 +4103,236 @@ components:
       - dmn_model_name
       - dmn_xml_sha256
       title: PeriodFinancialsResponse
+    RowRemapAllocation:
+      properties:
+        field_id:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Field Id
+        weight_pct:
+          type: number
+          maximum: 100.0
+          exclusiveMinimum: 0.0
+          title: Weight Pct
+          default: 100.0
+      type: object
+      required:
+      - field_id
+      title: RowRemapAllocation
+    RowRemapRequest:
+      properties:
+        period_label:
+          type: string
+          maxLength: 32
+          minLength: 1
+          title: Period Label
+        table_row_ids:
+          items:
+            type: string
+          type: array
+          minItems: 1
+          title: Table Row Ids
+        action:
+          type: string
+          enum:
+          - MAP
+          - SPLIT
+          - COMBINE
+          - EXCLUDE
+          title: Action
+        allocations:
+          items:
+            $ref: '#/components/schemas/RowRemapAllocation'
+          type: array
+          title: Allocations
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+        propose_synonym:
+          type: boolean
+          title: Propose Synonym
+          default: false
+        synonym_label:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Synonym Label
+      type: object
+      required:
+      - period_label
+      - table_row_ids
+      - action
+      - rationale
+      title: RowRemapRequest
+    RowRemapResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        period_label:
+          type: string
+          title: Period Label
+        action:
+          type: string
+          enum:
+          - MAP
+          - SPLIT
+          - COMBINE
+          - EXCLUDE
+          title: Action
+        affected_fields:
+          items:
+            type: string
+          type: array
+          title: Affected Fields
+        case_row_version:
+          type: integer
+          title: Case Row Version
+        synonym_approval_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Synonym Approval Id
+        recalculated:
+          type: boolean
+          title: Recalculated
+          default: true
+      type: object
+      required:
+      - case_id
+      - period_label
+      - action
+      - affected_fields
+      - case_row_version
+      title: RowRemapResponse
+    SnapshotExportResponse:
+      properties:
+        snapshot_id:
+          type: string
+          title: Snapshot Id
+        export_format:
+          type: string
+          enum:
+          - JSON
+          - XLSX
+          title: Export Format
+        download_url:
+          type: string
+          title: Download Url
+        expires_in_s:
+          type: integer
+          title: Expires In S
+        sha256:
+          type: string
+          title: Sha256
+        size_bytes:
+          type: integer
+          title: Size Bytes
+      type: object
+      required:
+      - snapshot_id
+      - export_format
+      - download_url
+      - expires_in_s
+      - sha256
+      - size_bytes
+      title: SnapshotExportResponse
+    SnapshotFreezeRequest:
+      properties:
+        signoff_note:
+          type: string
+          maxLength: 1500
+          minLength: 5
+          title: Signoff Note
+      type: object
+      required:
+      - signoff_note
+      title: SnapshotFreezeRequest
+    SnapshotListResponse:
+      properties:
+        snapshots:
+          items:
+            $ref: '#/components/schemas/SnapshotResponse'
+          type: array
+          title: Snapshots
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - snapshots
+      title: SnapshotListResponse
+    SnapshotResponse:
+      properties:
+        snapshot_id:
+          type: string
+          title: Snapshot Id
+        case_id:
+          type: string
+          title: Case Id
+        counterparty_id:
+          type: string
+          title: Counterparty Id
+        portfolio_id:
+          type: string
+          title: Portfolio Id
+        snapshot_version:
+          type: integer
+          title: Snapshot Version
+        pinned_case_row_version:
+          type: integer
+          title: Pinned Case Row Version
+        periods_covered:
+          items:
+            type: string
+          type: array
+          title: Periods Covered
+        neutral_dmn_sha256:
+          type: string
+          title: Neutral Dmn Sha256
+        payload_sha256:
+          type: string
+          title: Payload Sha256
+        s3_anchor_uri:
+          type: string
+          title: S3 Anchor Uri
+        object_lock_mode:
+          type: string
+          const: GOVERNANCE
+          title: Object Lock Mode
+          default: GOVERNANCE
+        retention_until:
+          type: string
+          title: Retention Until
+        sealed_by_actor_id:
+          type: string
+          title: Sealed By Actor Id
+        signoff_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Signoff Note
+      type: object
+      required:
+      - snapshot_id
+      - case_id
+      - counterparty_id
+      - portfolio_id
+      - snapshot_version
+      - pinned_case_row_version
+      - periods_covered
+      - neutral_dmn_sha256
+      - payload_sha256
+      - s3_anchor_uri
+      - retention_until
+      - sealed_by_actor_id
+      title: SnapshotResponse
     TenantCreatedResponse:
       properties:
         tenant_id:
@@ -2245,6 +4399,73 @@ components:
       - tenant_id
       - status
       title: TenantLifecycleResponse
+    Tier1WaiverRequest:
+      properties:
+        period_label:
+          type: string
+          maxLength: 32
+          minLength: 1
+          title: Period Label
+        check_id:
+          type: string
+          pattern: ^C-(01|03|04|05|08|10|12)$
+          title: Check Id
+        why_rationale:
+          type: string
+          maxLength: 1500
+          minLength: 10
+          title: Why Rationale
+        waiver_document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Waiver Document Id
+        where_provenance:
+          additionalProperties: true
+          type: object
+          title: Where Provenance
+      type: object
+      required:
+      - period_label
+      - check_id
+      - why_rationale
+      title: Tier1WaiverRequest
+    Tier1WaiverResponse:
+      properties:
+        case_id:
+          type: string
+          title: Case Id
+        period_label:
+          type: string
+          title: Period Label
+        check_id:
+          type: string
+          title: Check Id
+        status:
+          type: string
+          enum:
+          - PENDING_WAIVER
+          - WAIVED
+          title: Status
+        approval_id:
+          type: string
+          title: Approval Id
+        audit_chain_seq:
+          type: integer
+          title: Audit Chain Seq
+        audit_entry_hash:
+          type: string
+          title: Audit Entry Hash
+      type: object
+      required:
+      - case_id
+      - period_label
+      - check_id
+      - status
+      - approval_id
+      - audit_chain_seq
+      - audit_entry_hash
+      title: Tier1WaiverResponse
     UploadIntentRequest:
       properties:
         file_name:
@@ -2404,3 +4625,86 @@ components:
       - triggered_roles
       - endpoints
       title: WarmupAcceptedResponse
+    WebhookCreateRequest:
+      properties:
+        target_url:
+          type: string
+          maxLength: 1024
+          minLength: 10
+          title: Target Url
+        event_types:
+          items:
+            type: string
+          type: array
+          minItems: 1
+          title: Event Types
+        signing_secret:
+          type: string
+          maxLength: 256
+          minLength: 16
+          title: Signing Secret
+      type: object
+      required:
+      - target_url
+      - event_types
+      - signing_secret
+      title: WebhookCreateRequest
+    WebhookListResponse:
+      properties:
+        subscriptions:
+          items:
+            $ref: '#/components/schemas/WebhookResponse'
+          type: array
+          title: Subscriptions
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - subscriptions
+      title: WebhookListResponse
+    WebhookResponse:
+      properties:
+        subscription_id:
+          type: string
+          title: Subscription Id
+        target_url:
+          type: string
+          title: Target Url
+        event_types:
+          items:
+            type: string
+          type: array
+          title: Event Types
+        active_secret_ref:
+          type: string
+          title: Active Secret Ref
+        previous_secret_ref:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Previous Secret Ref
+        is_active:
+          type: boolean
+          title: Is Active
+          default: true
+      type: object
+      required:
+      - subscription_id
+      - target_url
+      - event_types
+      - active_secret_ref
+      title: WebhookResponse
+    WebhookRotateSecretRequest:
+      properties:
+        new_signing_secret:
+          type: string
+          maxLength: 256
+          minLength: 16
+          title: New Signing Secret
+      type: object
+      required:
+      - new_signing_secret
+      title: WebhookRotateSecretRequest

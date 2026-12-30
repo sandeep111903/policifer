@@ -61,7 +61,8 @@ allow if {
     input.action in {
         "case:read", "case:create", "document:upload", "document:read",
         "spread:read", "job:read", "job:manage", "row:remap",
-        "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply"
+        "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
+        "missing_doc:manage", "snapshot:read", "approval:read", "audit:read"
     }
 }
 
@@ -110,7 +111,8 @@ allow if {
     input.action in {
         "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
         "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
-        "ai_endpoint:warmup", "security:read", "kpi:read"
+        "ai_endpoint:warmup", "security:read", "kpi:read",
+        "webhook:manage", "machine_client:manage", "materiality:configure"
     }
 }
 

@@ -15,7 +15,9 @@ from src.fdi_core.adapters.live_infra_adapters import (
     KeycloakAdminRealmAdapter,
     TemporalClientWorkflowAdapter,
 )
+from src.fdi_core.adapters.memory_analyst_repo import InMemoryAnalystTrustRepository
 from src.fdi_core.adapters.memory_case_repo import InMemoryCaseRuntimeRepository
+from src.fdi_core.adapters.postgres_analyst_repo import PostgresAnalystTrustRepository
 from src.fdi_core.adapters.postgres_repos import (
     PostgresCaseRuntimeRepository,
     PostgresDmnModelRepository,
@@ -26,6 +28,7 @@ from src.fdi_core.adapters.presigned_storage import (
     AwsS3PresignedStorageAdapter,
     InMemoryPresignedStorageAdapter,
 )
+from src.fdi_core.adapters.webhooks import StandardWebhookEventDeliveryAdapter
 from src.fdi_core.config import Settings, settings
 from src.fdi_core.ports.memory_adapters import (
     InMemoryIdempotencyStore,
@@ -37,6 +40,7 @@ from src.fdi_core.ports.memory_adapters import (
 )
 from src.fdi_core.security.auth import evaluate_policy_local
 from src.fdi_core.security.live_auth import HttpOpaAuthorizer, KeycloakJwksActorResolver
+from src.fdi_core.security.machine_auth import PrivateKeyJwtAuthenticator
 from src.fdi_core.workflows.activities import InMemoryIngestionWorkflowAdapter
 
 if TYPE_CHECKING:
@@ -62,6 +66,9 @@ def build_memory_container() -> AppContainer:
         presigned_storage=InMemoryPresignedStorageAdapter(),
         ingestion_workflow=InMemoryIngestionWorkflowAdapter(),
         default_bucket=settings.s3_default_bucket,
+        analyst=InMemoryAnalystTrustRepository(),
+        events=StandardWebhookEventDeliveryAdapter(),
+        machine_auth=PrivateKeyJwtAuthenticator(),
     )
 
 
@@ -121,4 +128,7 @@ def build_live_container(cfg: Settings | None = None) -> AppContainer:
         presigned_storage=AwsS3PresignedStorageAdapter(region_name=active_cfg.aws_region),
         ingestion_workflow=temporal_adapter,
         default_bucket=active_cfg.s3_default_bucket,
+        analyst=PostgresAnalystTrustRepository(app_dsn=active_cfg.database_app_url),
+        events=StandardWebhookEventDeliveryAdapter(),
+        machine_auth=PrivateKeyJwtAuthenticator(),
     )

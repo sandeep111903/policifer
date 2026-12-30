@@ -111,6 +111,14 @@ class InMemoryCaseRuntimeRepository:
     def get_case(self, tenant_id: str, case_id: str) -> CaseRecord | None:
         return self._cases.get((tenant_id, case_id))
 
+    def bump_case_row_version(self, tenant_id: str, case_id: str) -> int:
+        rec = self._cases.get((tenant_id, case_id))
+        if rec is None:
+            raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
+        updated = CaseRecord(**{**rec.__dict__, "row_version": rec.row_version + 1})
+        self._cases[(tenant_id, case_id)] = updated
+        return updated.row_version
+
     def create_or_reuse_document_intent(
         self,
         tenant_id: str,

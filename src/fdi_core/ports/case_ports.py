@@ -168,6 +168,34 @@ class PresignedStoragePort(Protocol):
         expires_in_s: int = 300,
     ) -> str: ...
 
+    def put_object_lock_anchor(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        mode: str = "GOVERNANCE",
+        retain_days: int = 365,
+    ) -> str: ...
+
+    def put_export_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        content_type: str,
+    ) -> str: ...
+
+    def create_presigned_download_url(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        filename: str,
+        expires_in_s: int = 300,
+    ) -> str: ...
+
 
 class IngestionWorkflowPort(Protocol):
     def start_document_ingestion(
@@ -192,6 +220,7 @@ class CaseRuntimeRepositoryPort(Protocol):
     def create_case(self, tenant_id: str, data: dict[str, Any], created_by: str) -> CaseRecord: ...
     def list_cases(self, tenant_id: str, allowed_portfolios: frozenset[str] | None, external_case_ref: str | None = None) -> list[CaseRecord]: ...
     def get_case(self, tenant_id: str, case_id: str) -> CaseRecord | None: ...
+    def bump_case_row_version(self, tenant_id: str, case_id: str) -> int: ...
 
     def create_or_reuse_document_intent(
         self,

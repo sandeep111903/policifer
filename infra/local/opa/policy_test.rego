@@ -73,3 +73,31 @@ test_specialist_allowed_when_portfolio_id_is_json_null if {
         "resource": {"tenant_slug": "acme-nl", "portfolio_id": null}
     }
 }
+
+
+test_peer_specialist_approves_tier1_waiver_same_portfolio if {
+    allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-fs2", "tenant_slug": "acme-nl", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["sme-nl"], "acr": "mfa", "auth_age_seconds": 60},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": "sme-nl", "request_type": "TIER1_WAIVER", "maker_actor_id": "u-fs1", "bundle_override_actors": ["u-fs1"]}
+    }
+}
+
+test_peer_specialist_blocked_cross_portfolio_override if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-fs2", "tenant_slug": "acme-nl", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["cre-nl"], "acr": "mfa", "auth_age_seconds": 60},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": "sme-nl", "request_type": "MATERIAL_OVERRIDE", "maker_actor_id": "u-fs1", "bundle_override_actors": ["u-fs1"]}
+    }
+}
+
+test_integration_client_cannot_approve_override if {
+    not allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "svc-pega", "tenant_slug": "acme-nl", "roles": ["INTEGRATION_CLIENT"], "allowed_portfolios": ["sme-nl"], "acr": "mfa", "auth_age_seconds": 10},
+        "resource": {"tenant_slug": "acme-nl", "portfolio_id": "sme-nl", "request_type": "MATERIAL_OVERRIDE", "maker_actor_id": "u-fs1", "bundle_override_actors": ["u-fs1"]}
+    }
+}

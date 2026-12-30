@@ -160,6 +160,7 @@ def evaluate_policy_local(
         "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
         "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
         "ai_endpoint:warmup", "security:read", "kpi:read",
+        "webhook:manage", "machine_client:manage", "materiality:configure",
     }:
         return True
 
@@ -167,7 +168,14 @@ def evaluate_policy_local(
         "case:read", "case:create", "document:upload", "document:read",
         "spread:read", "job:read", "job:manage", "row:remap",
         "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
+        "missing_doc:manage", "snapshot:read", "approval:read", "audit:read",
     }:
+        return True
+
+    if "FINANCIAL_SPECIALIST" in actor.roles and action == "snapshot:freeze":
+        return mfa_ok
+
+    if "CREDIT_RISK_OFFICER" in actor.roles and action in {"approval:read", "materiality:configure"}:
         return True
 
     if "INTEGRATION_CLIENT" in actor.roles and action in {

@@ -27,11 +27,13 @@ from src.fdi_core.adapters.kie_dmn_adapter import (
     run_golden_dry_run,
     validate_dmn_xml_safe,
 )
+from src.fdi_core.adapters.memory_analyst_repo import InMemoryAnalystTrustRepository
 from src.fdi_core.adapters.memory_case_repo import InMemoryCaseRuntimeRepository
 from src.fdi_core.adapters.presigned_storage import (
     MAX_CASE_DOCUMENT_BYTES,
     InMemoryPresignedStorageAdapter,
 )
+from src.fdi_core.adapters.webhooks import StandardWebhookEventDeliveryAdapter
 from src.fdi_core.errors import FdiProblemError, fdi_problem_handler
 from src.fdi_core.ports.ai_ports import (
     AiEndpointConfig,
@@ -40,6 +42,10 @@ from src.fdi_core.ports.ai_ports import (
     EndpointRole,
     LLMProviderPort,
     VLMProviderPort,
+)
+from src.fdi_core.ports.analyst_ports import (
+    AnalystTrustRepositoryPort,
+    EventDeliveryPort,
 )
 from src.fdi_core.ports.case_ports import (
     CaseRuntimeRepositoryPort,
@@ -116,6 +122,7 @@ from src.fdi_core.security.auth import (
     resolve_host_tenant,
 )
 from src.fdi_core.security.http_guards import paginate_items
+from src.fdi_core.security.machine_auth import PrivateKeyJwtAuthenticator
 from src.fdi_core.security.validators import (
     derive_secret_path,
     validate_ai_endpoint_policy,
@@ -147,6 +154,9 @@ class AppContainer:
     embedder: EmbeddingProviderPort = field(default_factory=HttpsEmbeddingGateway)
     endpoint_configs: dict[tuple[str, EndpointRole], AiEndpointConfig] = field(default_factory=dict)
     default_bucket: str = "fdi-mvp1-documents"
+    analyst: AnalystTrustRepositoryPort = field(default_factory=InMemoryAnalystTrustRepository)
+    events: EventDeliveryPort = field(default_factory=StandardWebhookEventDeliveryAdapter)
+    machine_auth: PrivateKeyJwtAuthenticator = field(default_factory=PrivateKeyJwtAuthenticator)
 
 
 def _hash_payload(obj: Any) -> str:
@@ -183,7 +193,19 @@ def _default_actor_resolver(request: Request) -> ActorPrincipal:
 
 
 def _resolve_actor(request: Request) -> ActorPrincipal:
-    return request.app.state.container.actor_resolver(request)
+    container: AppContainer = request.app.state.container
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.startswith("Bearer fdi_m2m_"):
+        m_actor = container.machine_auth.resolve_machine_token(auth_header[7:].strip())
+        if m_actor is None:
+            raise FdiProblemError(
+                status=401,
+                error_code="TOKEN_EXPIRED",
+                title="Unauthorized",
+                detail="Machine access token is invalid or expired.",
+            )
+        return m_actor
+    return container.actor_resolver(request)
 
 
 ActorDep = Annotated[ActorPrincipal, Depends(_resolve_actor)]
@@ -1523,6 +1545,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             ]
         )
 
+    from src.fdi_core.routes_sprint4 import register_sprint4_routes
+
+    register_sprint4_routes(app, container)
     return app
 
 

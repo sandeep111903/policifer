@@ -1176,6 +1176,23 @@ class PostgresCaseRuntimeRepository:
             row = cur.fetchone()
             return self._row_to_case(row) if row else None
 
+    def bump_case_row_version(self, tenant_id: str, case_id: str) -> int:
+        cid = str(uuid.UUID(str(case_id)))
+        with tenant_tx(self.app_dsn, tenant_id) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.cases
+                SET updated_at = now()
+                WHERE tenant_id = %s AND id = %s
+                RETURNING row_version
+                """,
+                (tenant_id, cid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
+            return int(row["row_version"])
+
     def create_or_reuse_document_intent(
         self,
         tenant_id: str,
