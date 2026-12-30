@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     jwt_audience: str = "fdi-core"
     allowed_jwt_algorithms: tuple[str, ...] = ("RS256", "ES256")
     max_step_up_mfa_age_s: int = 300
+    active_user_cache_ttl_s: int = 60
+    webhook_secret_grace_hours: int = 24
+    worm_envelope_encryption_enabled: bool = False
     idempotency_ttl_hours: int = 24
     database_app_url: str = ""
     database_onboarding_url: str = ""

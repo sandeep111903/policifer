@@ -23,6 +23,11 @@ from src.fdi_core.config import settings
 from src.fdi_core.ports.ai_ports import AiEndpointConfig, EndpointRole
 from src.fdi_core.workflows.activities import IngestionActivities
 from src.fdi_core.workflows.ingestion_workflow import DocumentIngestionWorkflow
+from src.fdi_core.workflows.webhook_workflow import (
+    WebhookActivities,
+    WebhookDeliveryWorkflow,
+    WebhookSecretExpiryWorkflow,
+)
 
 if TYPE_CHECKING:
     from src.fdi_core.main import AppContainer
@@ -75,11 +80,20 @@ def build_ingestion_activities(container: AppContainer) -> IngestionActivities:
         cold_start=container.cold_start,
         endpoint_resolver=_resolve_endpoint,
         bucket_resolver=_resolve_bucket,
+        analyst_repo=container.analyst,
     )
 
 
-def _activity_list(acts: IngestionActivities) -> list[Any]:
-    return [
+def build_webhook_activities(container: AppContainer) -> WebhookActivities:
+    return WebhookActivities(
+        analyst_repo=container.analyst,
+        secrets=container.secrets,
+        events=container.events,
+    )
+
+
+def _activity_list(acts: IngestionActivities, wh_acts: WebhookActivities | None = None) -> list[Any]:
+    items: list[Any] = [
         acts.preflight_warmup_activity,
         acts.mark_job_failed_activity,
         acts.parse_document_activity,
@@ -88,6 +102,13 @@ def _activity_list(acts: IngestionActivities) -> list[Any]:
         acts.validate_and_calculate_activity,
         acts.generate_narrative_activity,
     ]
+    if wh_acts is not None:
+        items.extend([
+            wh_acts.deliver_webhook_activity,
+            wh_acts.mark_outbox_dead_letter_activity,
+            wh_acts.clear_previous_webhook_secret_activity,
+        ])
+    return items
 
 
 class EmbeddedTemporalWorkerRegistry:
@@ -150,13 +171,18 @@ class EmbeddedTemporalWorkerRegistry:
             while not self._stop_event.is_set():
                 async def _run_once(cur_restarts: int = restarts) -> None:
                     acts = build_ingestion_activities(self.container)
+                    wh_acts = build_webhook_activities(self.container)
                     client = await Client.connect(self.temporal_address, namespace=temporal_namespace)
                     with ThreadPoolExecutor(max_workers=self.max_activity_workers) as executor:
                         worker = Worker(
                             client,
                             task_queue=self.task_queue,
-                            workflows=[DocumentIngestionWorkflow],
-                            activities=_activity_list(acts),
+                            workflows=[
+                                DocumentIngestionWorkflow,
+                                WebhookDeliveryWorkflow,
+                                WebhookSecretExpiryWorkflow,
+                            ],
+                            activities=_activity_list(acts, wh_acts),
                             activity_executor=executor,
                         )
                         async with worker:
@@ -195,13 +221,18 @@ async def run_standalone_worker(namespace: str) -> None:
 
     container = build_live_container(settings)
     acts = build_ingestion_activities(container)
+    wh_acts = build_webhook_activities(container)
     client = await Client.connect(settings.temporal_address, namespace=namespace)
     with ThreadPoolExecutor(max_workers=8) as executor:
         worker = Worker(
             client,
             task_queue=settings.temporal_task_queue,
-            workflows=[DocumentIngestionWorkflow],
-            activities=_activity_list(acts),
+            workflows=[
+                DocumentIngestionWorkflow,
+                WebhookDeliveryWorkflow,
+                WebhookSecretExpiryWorkflow,
+            ],
+            activities=_activity_list(acts, wh_acts),
             activity_executor=executor,
         )
         await worker.run()

@@ -219,7 +219,11 @@ def test_full_platform_create_and_6tab_onboarding_flow():
     assert r_act.json()["status"] == "ACTIVE"
 
 
-def test_eu_vpc_residency_blocks_public_modal_endpoint():
+def test_eu_vpc_residency_blocks_public_modal_endpoint(monkeypatch):
+    from src.fdi_core.config import settings
+
+    # Simulate Sprint 7 encryption enabled so this Sprint 1 test exercises Tab 3 EU_VPC AI egress checks
+    monkeypatch.setattr(settings, "worm_envelope_encryption_enabled", True)
     op = ActorPrincipal(sub="op-1", tenant_slug=None, roles=frozenset({"PLATFORM_OPERATOR"}), acr="mfa", auth_age_seconds=10)
     actor = [op]
     app, _ = _make_app(actor)

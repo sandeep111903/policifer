@@ -232,14 +232,14 @@ def test_http_opa_authorizer_allow_deny_and_fail_closed() -> None:
     assert seen_opa_requests[-1][0] == "corr-opa-test-001"
     assert seen_opa_requests[-1][1]["input"]["action"] == "case:read"
 
-    # 2. OPA deny -> uniform 404 anti-enumeration on tenant plane
+    # 2. OPA policy/role deny on collection route -> 403 FORBIDDEN (Q6: 404 reserved for object-level/portfolio denies)
     opa_mode["state"] = "deny"
     r2 = client.get(
         "/fdi-core/v1/counterparties",
         headers={"Host": "degroot.api.localhost", "Authorization": f"Bearer {tok}"},
     )
-    assert r2.status_code == 404
-    assert r2.json()["error_code"] == "RESOURCE_NOT_FOUND"
+    assert r2.status_code == 403
+    assert r2.json()["error_code"] == "FORBIDDEN"
 
     # 3. OPA unreachable -> fail-closed 503 AUTHZ_ENGINE_UNAVAILABLE (never fail-open!)
     opa_mode["state"] = "error"

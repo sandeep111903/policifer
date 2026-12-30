@@ -101,6 +101,10 @@ def validate_jwt_claims(
     raw_roles = claims.get("roles") or (claims.get("realm_access") or {}).get("roles") or []
     roles = frozenset(str(r) for r in raw_roles)
     portfolios = frozenset(str(p) for p in claims.get("allowed_portfolios", []))
+
+    if "INTEGRATION_CLIENT" in roles:
+        return _machine_principal_from_claims(claims, roles=roles, portfolios=portfolios, tenant_slug=token_slug)
+
     return ActorPrincipal(
         sub=str(claims["sub"]),
         tenant_slug=token_slug,
@@ -108,6 +112,64 @@ def validate_jwt_claims(
         acr=str(claims.get("acr", "pwd")),
         auth_age_seconds=auth_age,
         allowed_portfolios=portfolios,
+    )
+
+
+FDI_TENANT_ROLES: frozenset[str] = frozenset(
+    {"ADMIN", "CREDIT_RISK_OFFICER", "FINANCIAL_SPECIALIST", "AUDITOR", "INTEGRATION_CLIENT"}
+)
+KEYCLOAK_SERVICE_ACCOUNT_PREFIX = "service-account-"
+
+
+def _machine_principal_from_claims(
+    claims: dict[str, Any],
+    *,
+    roles: frozenset[str],
+    portfolios: frozenset[str],
+    tenant_slug: Any,
+) -> ActorPrincipal:
+    """Bank-system tokens issued by the tenant Keycloak realm (`client_credentials` + `private_key_jwt`).
+
+    Rules:
+      - `INTEGRATION_CLIENT` must be the ONLY FDI role (never combined with a human role).
+      - Token must belong to a Keycloak service account (`preferred_username = service-account-<azp>`).
+      - At least one allowed portfolio must be present.
+      - Principal is `client:<azp>` and can never satisfy step-up MFA.
+    """
+    fdi_roles = roles & FDI_TENANT_ROLES
+    if fdi_roles != {"INTEGRATION_CLIENT"}:
+        raise FdiProblemError(
+            status=403,
+            error_code="MACHINE_ROLE_NOT_EXCLUSIVE",
+            title="Forbidden",
+            detail="INTEGRATION_CLIENT cannot be combined with other FDI roles.",
+        )
+    azp = str(claims.get("azp") or "")
+    username = str(claims.get("preferred_username") or "")
+    if username != f"{KEYCLOAK_SERVICE_ACCOUNT_PREFIX}{azp}":
+        raise FdiProblemError(
+            status=401,
+            error_code="MACHINE_TOKEN_NOT_SERVICE_ACCOUNT",
+            title="Unauthorized",
+            detail="INTEGRATION_CLIENT tokens must be issued to a bank-system service account.",
+        )
+    if not portfolios:
+        raise FdiProblemError(
+            status=403,
+            error_code="MACHINE_CLIENT_NO_PORTFOLIOS",
+            title="Forbidden",
+            detail="Bank-system client has no allowed portfolios.",
+        )
+    raw_scopes = claims.get("fdi_scopes") or []
+    fdi_scopes = frozenset(str(s) for s in raw_scopes) if isinstance(raw_scopes, (list, tuple, set, frozenset)) else frozenset()
+    return ActorPrincipal(
+        sub=f"client:{azp}",
+        tenant_slug=tenant_slug,
+        roles=frozenset({"INTEGRATION_CLIENT"}),
+        acr="client_credentials",
+        auth_age_seconds=999999,
+        allowed_portfolios=portfolios,
+        fdi_scopes=fdi_scopes,
     )
 
 
@@ -125,6 +187,15 @@ def require_step_up_mfa(actor: ActorPrincipal) -> None:
         )
 
 
+INTEGRATION_ACTION_TO_SCOPES: dict[str, frozenset[str]] = {
+    "case:create": frozenset({"cases:write"}),
+    "case:read": frozenset({"cases:read"}),
+    "document:upload": frozenset({"documents:upload"}),
+    "snapshot:read": frozenset({"snapshots:read"}),
+    "job:read": frozenset({"cases:read", "jobs:read"}),
+}
+
+
 def evaluate_policy_local(
     *,
     plane: str,
@@ -134,6 +205,7 @@ def evaluate_policy_local(
     resource_portfolio_id: str | None = None,
     request_type: str | None = None,
     maker_actor_id: str | None = None,
+    bundle_override_actors: list[str] | tuple[str, ...] | None = None,
     correlation_id: str | None = None,
 ) -> bool:
     """Mirror of infra/local/opa/policy.rego for deterministic unit testing and defense-in-depth."""
@@ -160,25 +232,39 @@ def evaluate_policy_local(
         "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
         "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
         "ai_endpoint:warmup", "security:read", "kpi:read",
+        "webhook:read", "machine_client:read", "materiality:read",
     }:
         return True
+
+    # Balanced step-up MFA (H7 Option B): credential/egress mutations require fresh MFA
+    if "ADMIN" in actor.roles and action in {"webhook:manage", "machine_client:manage"}:
+        return mfa_ok
 
     if "FINANCIAL_SPECIALIST" in actor.roles and action in {
         "case:read", "case:create", "document:upload", "document:read",
         "spread:read", "job:read", "job:manage", "row:remap",
         "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
+        "missing_doc:manage", "snapshot:read", "approval:read", "audit:read",
+        "materiality:read",
     }:
         return True
 
-    if "INTEGRATION_CLIENT" in actor.roles and action in {
-        "case:create", "case:read", "document:upload", "snapshot:read", "job:read",
-    }:
+    if "FINANCIAL_SPECIALIST" in actor.roles and action == "snapshot:freeze":
+        return mfa_ok
+
+    if "CREDIT_RISK_OFFICER" in actor.roles and action in {"approval:read", "materiality:read"}:
         return True
 
+    if "INTEGRATION_CLIENT" in actor.roles and (actor.roles & FDI_TENANT_ROLES) == {"INTEGRATION_CLIENT"}:
+        needed_scopes = INTEGRATION_ACTION_TO_SCOPES.get(action)
+        return bool(needed_scopes is not None and bool(actor.fdi_scopes & needed_scopes))
+
+    bundle_actors = set(bundle_override_actors or ())
     if "FINANCIAL_SPECIALIST" in actor.roles and action == "approval:decide":
         return (
             request_type in {"MATERIAL_OVERRIDE", "TIER1_WAIVER"}
             and actor.sub != maker_actor_id
+            and actor.sub not in bundle_actors
             and mfa_ok
         )
 
@@ -205,6 +291,7 @@ def evaluate_policy_local(
             "audit:export",
             "security:read",
             "config:read_redacted",
+            "materiality:read",
         }
     )
 

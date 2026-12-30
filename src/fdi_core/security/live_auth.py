@@ -262,6 +262,7 @@ class HttpOpaAuthorizer:
                     "acr": actor.acr,
                     "auth_age_seconds": actor.auth_age_seconds,
                     "allowed_portfolios": sorted(actor.allowed_portfolios),
+                    "fdi_scopes": sorted(actor.fdi_scopes),
                 },
                 "resource": resource_obj,
             }
@@ -304,5 +305,6 @@ class HttpOpaAuthorizer:
             resource_portfolio_id=resource_portfolio_id,
             request_type=request_type,
             maker_actor_id=maker_actor_id,
+            bundle_override_actors=bundle_override_actors,
             correlation_id=correlation_id,
         )

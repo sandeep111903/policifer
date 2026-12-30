@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.fdi_core.errors import FdiProblemError
@@ -135,6 +136,67 @@ class AwsS3PresignedStorageAdapter:
             )
         )
 
+    def put_object_lock_anchor(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        mode: str = "GOVERNANCE",
+        retain_days: int = 365,
+    ) -> str:
+        """Write WORM snapshot anchor to S3 with Object Lock (GOVERNANCE mode, 1-year retention for MVP)."""
+        retain_until = datetime.now(UTC) + timedelta(days=max(1, retain_days))
+        sha_b64 = base64.b64encode(hashlib.sha256(payload_bytes).digest()).decode("ascii")
+        self._client().put_object(
+            Bucket=bucket,
+            Key=object_key,
+            Body=payload_bytes,
+            ContentType="application/json",
+            ChecksumSHA256=sha_b64,
+            ObjectLockMode=mode,
+            ObjectLockRetainUntilDate=retain_until,
+        )
+        return f"s3://{bucket}/{object_key}"
+
+    def put_export_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        content_type: str,
+    ) -> str:
+        self._client().put_object(
+            Bucket=bucket,
+            Key=object_key,
+            Body=payload_bytes,
+            ContentType=content_type,
+        )
+        return f"s3://{bucket}/{object_key}"
+
+    def create_presigned_download_url(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        filename: str,
+        expires_in_s: int = 300,
+    ) -> str:
+        ttl = min(max(30, expires_in_s), 300)
+        safe = sanitize_filename(filename)
+        return str(
+            self._client().generate_presigned_url(
+                "get_object",
+                Params={
+                    "Bucket": bucket,
+                    "Key": object_key,
+                    "ResponseContentDisposition": f'attachment; filename="{safe}"',
+                },
+                ExpiresIn=ttl,
+            )
+        )
+
 
 class InMemoryPresignedStorageAdapter:
     """Deterministic in-memory Presigned POST adapter for offline pytest suites."""
@@ -142,6 +204,7 @@ class InMemoryPresignedStorageAdapter:
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str], tuple[bytes, str]] = {}
         self.policies: dict[tuple[str, str], PresignedPostPolicy] = {}
+        self.object_locks: dict[tuple[str, str], dict[str, Any]] = {}
 
     def create_presigned_post(
         self,
@@ -209,3 +272,43 @@ class InMemoryPresignedStorageAdapter:
     ) -> str:
         ttl = min(max(30, expires_in_s), 300)
         return f"https://{bucket}.s3.eu-central-1.amazonaws.com/{object_key}?X-Amz-Expires={ttl}"
+
+    def put_object_lock_anchor(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        mode: str = "GOVERNANCE",
+        retain_days: int = 365,
+    ) -> str:
+        retain_until = (datetime.now(UTC) + timedelta(days=max(1, retain_days))).date().isoformat()
+        self.objects[(bucket, object_key)] = (payload_bytes, "application/json")
+        self.object_locks[(bucket, object_key)] = {"mode": mode, "retain_until": retain_until}
+        return f"s3://{bucket}/{object_key}"
+
+    def put_export_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        content_type: str,
+    ) -> str:
+        self.objects[(bucket, object_key)] = (payload_bytes, content_type)
+        return f"s3://{bucket}/{object_key}"
+
+    def create_presigned_download_url(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        filename: str,
+        expires_in_s: int = 300,
+    ) -> str:
+        ttl = min(max(30, expires_in_s), 300)
+        safe = sanitize_filename(filename)
+        return (
+            f"https://{bucket}.s3.eu-central-1.amazonaws.com/{object_key}"
+            f"?X-Amz-Expires={ttl}&response-content-disposition=attachment%3Bfilename%3D{safe}"
+        )

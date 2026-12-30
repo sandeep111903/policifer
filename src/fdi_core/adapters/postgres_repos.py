@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import random
 import re
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -50,6 +52,7 @@ from src.fdi_core.ports.case_ports import (
     CaseRecord,
     CounterpartyRecord,
     DocumentRecord,
+    FieldProvenanceMeta,
     JobRecord,
     JobStatus,
     JobStepRecord,
@@ -143,6 +146,45 @@ def tenant_tx(dsn: str, tenant_id: str) -> Iterator[psycopg.Cursor[dict[str, Any
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("SELECT set_config('app.tenant_id', %s, true)", (validated_tid,))
         yield cur
+
+
+@contextlib.contextmanager
+def use_tenant_cursor(
+    dsn: str,
+    tenant_id: str,
+    tx: Any = None,
+) -> Iterator[psycopg.Cursor[dict[str, Any]]]:
+    """Join an existing Unit-of-Work cursor when `tx` is supplied, else open a fresh `tenant_tx`."""
+    if tx is not None:
+        yield tx
+        return
+    with tenant_tx(dsn, tenant_id) as cur:
+        yield cur
+
+
+def run_in_tenant_uow[T](
+    dsn: str,
+    tenant_id: str,
+    fn: Callable[[Any], T],
+    *,
+    max_retries: int = 3,
+) -> T:
+    """Execute `fn(cur)` in ONE PostgreSQL ACID `FORCE RLS` transaction with bounded 40001/40P01 retry."""
+    attempts = max(1, int(max_retries))
+    for attempt in range(attempts):
+        try:
+            with tenant_tx(dsn, tenant_id) as cur:
+                return fn(cur)
+        except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+            if attempt + 1 >= attempts:
+                raise FdiProblemError(
+                    status=409,
+                    error_code="TRANSACTION_CONFLICT",
+                    title="Conflict",
+                    detail="Concurrent write conflict detected; please retry safely with the same Idempotency-Key.",
+                ) from None
+            time.sleep(0.02 * (2**attempt) + random.uniform(0.0, 0.01))
+    raise RuntimeError("Unreachable UoW retry loop exit")
 
 
 def _row_to_tenant_ctx(row: dict[str, Any]) -> TenantContext:
@@ -1166,15 +1208,62 @@ class PostgresCaseRuntimeRepository:
             cur.execute(sql, tuple(params))
             return [self._row_to_case(r) for r in cur.fetchall()]
 
-    def get_case(self, tenant_id: str, case_id: str) -> CaseRecord | None:
+    def get_case(self, tenant_id: str, case_id: str, *, tx: Any = None) -> CaseRecord | None:
         try:
             cid = str(uuid.UUID(str(case_id)))
         except ValueError:
             return None
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute("SELECT * FROM fdi_core.cases WHERE tenant_id = %s AND id = %s", (tenant_id, cid))
             row = cur.fetchone()
             return self._row_to_case(row) if row else None
+
+    def lock_case_for_update(self, tenant_id: str, case_id: str, *, tx: Any = None) -> CaseRecord | None:
+        try:
+            cid = str(uuid.UUID(str(case_id)))
+        except ValueError:
+            return None
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                "SELECT * FROM fdi_core.cases WHERE tenant_id = %s AND id = %s FOR UPDATE",
+                (tenant_id, cid),
+            )
+            row = cur.fetchone()
+            return self._row_to_case(row) if row else None
+
+    def set_case_status(self, tenant_id: str, case_id: str, status: str, *, tx: Any = None) -> CaseRecord:
+        cid = str(uuid.UUID(str(case_id)))
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.cases
+                SET status = %s, updated_at = now()
+                WHERE tenant_id = %s AND id = %s
+                RETURNING *
+                """,
+                (status, tenant_id, cid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
+            return self._row_to_case(row)
+
+    def bump_case_row_version(self, tenant_id: str, case_id: str, *, tx: Any = None) -> int:
+        cid = str(uuid.UUID(str(case_id)))
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.cases
+                SET updated_at = now()
+                WHERE tenant_id = %s AND id = %s
+                RETURNING row_version
+                """,
+                (tenant_id, cid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Case not found.")
+            return int(row["row_version"])
 
     def create_or_reuse_document_intent(
         self,
@@ -1690,7 +1779,7 @@ class PostgresCaseRuntimeRepository:
             for tr in t_rows:
                 cur.execute(
                     """
-                    SELECT row_ref, label_orig, is_subtotal, values, bbox, injection_flags
+                    SELECT id::text AS table_row_id, row_ref, label_orig, is_subtotal, values, bbox, injection_flags
                     FROM fdi_core.fin_table_rows
                     WHERE tenant_id = %s AND table_id = %s
                     ORDER BY row_ref ASC
@@ -1717,6 +1806,7 @@ class PostgresCaseRuntimeRepository:
                             label_orig=str(rr["label_orig"]),
                             period_values={str(k): str(v) for k, v in dict(rr.get("values") or {}).items()},
                             bbox=cell_bb,
+                            table_row_id=str(rr["table_row_id"]),
                         )
                     )
                 raw_meta = dict(tr.get("raw_json") or {})
@@ -1853,6 +1943,7 @@ class PostgresCaseRuntimeRepository:
                             source_document_id = EXCLUDED.source_document_id,
                             bbox = EXCLUDED.bbox,
                             method = EXCLUDED.method
+                        WHERE NOT fdi_core.financial_states.is_override_locked
                         """,
                         (
                             tenant_id,
@@ -1913,9 +2004,16 @@ class PostgresCaseRuntimeRepository:
                 }
         return out
 
-    def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None:
+    def save_period_financials(
+        self,
+        tenant_id: str,
+        case_id: str,
+        periods: list[PeriodFinancialState],
+        *,
+        tx: Any = None,
+    ) -> None:
         cid = str(uuid.UUID(str(case_id)))
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             dmn_id = self._ensure_active_neutral_dmn_id(cur, tenant_id)
             for p in periods:
                 p_start, p_end, p_days = derive_period_dates(p.period_label)
@@ -1947,19 +2045,30 @@ class PostgresCaseRuntimeRepository:
                     else {}
                 )
 
-                # 1. Extracted financial_states (unit = ISO currency, scale preserved in method)
+                # 1. Non-derived financial_states (explicit provenance & override-lock integrity — GEMINI.md B4)
                 for idx_f, (fid, raw_val) in enumerate(p.extracted_fields.items()):
                     dec_v = _to_dec_or_none(raw_val)
                     bbox = p.field_bboxes.get(fid)
+                    prov = p.field_provenance.get(fid) or FieldProvenanceMeta()
+                    cell_status = prov.status if prov.status in {"OVERRIDDEN", "CONFLICT"} else (
+                        "POPULATED" if dec_v is not None else "MISSING"
+                    )
+                    carried_id = str(uuid.UUID(prov.carried_from_snapshot_id)) if prov.carried_from_snapshot_id else None
+                    src_doc_id = str(uuid.UUID(prov.source_document_id)) if prov.source_document_id else None
+                    pend_appr_id = str(uuid.UUID(prov.pending_approval_id)) if prov.pending_approval_id else None
                     cur.execute(
                         """
                         INSERT INTO fdi_core.financial_states (
                             tenant_id, case_id, period_id, field_id, value,
                             unit, currency, status, field_type, provenance_type,
+                            carried_from_snapshot_id, source_document_id,
+                            is_override_locked, override_lock_tier, pending_approval_id, conflict_state,
                             bbox, method, failed_checks, narrative
                         ) VALUES (
                             %s, %s, %s, %s, %s,
-                            %s, %s, %s, 'EXTRACTED', 'DOCUMENT',
+                            %s, %s, %s, %s, %s,
+                            %s, %s,
+                            %s, %s, %s, %s,
                             %s, %s, %s, %s
                         )
                         ON CONFLICT (tenant_id, case_id, period_id, field_id)
@@ -1968,6 +2077,14 @@ class PostgresCaseRuntimeRepository:
                             unit = EXCLUDED.unit,
                             currency = EXCLUDED.currency,
                             status = EXCLUDED.status,
+                            field_type = EXCLUDED.field_type,
+                            provenance_type = EXCLUDED.provenance_type,
+                            carried_from_snapshot_id = COALESCE(EXCLUDED.carried_from_snapshot_id, fdi_core.financial_states.carried_from_snapshot_id),
+                            source_document_id = COALESCE(EXCLUDED.source_document_id, fdi_core.financial_states.source_document_id),
+                            is_override_locked = EXCLUDED.is_override_locked,
+                            override_lock_tier = EXCLUDED.override_lock_tier,
+                            pending_approval_id = EXCLUDED.pending_approval_id,
+                            conflict_state = EXCLUDED.conflict_state,
                             bbox = EXCLUDED.bbox,
                             method = EXCLUDED.method,
                             failed_checks = EXCLUDED.failed_checks,
@@ -1981,7 +2098,15 @@ class PostgresCaseRuntimeRepository:
                             dec_v,
                             p.currency,
                             p.currency,
-                            "POPULATED" if dec_v is not None else "MISSING",
+                            cell_status,
+                            prov.field_type,
+                            prov.provenance_type,
+                            carried_id,
+                            src_doc_id,
+                            bool(prov.is_override_locked),
+                            prov.override_lock_tier,
+                            pend_appr_id,
+                            prov.conflict_state,
                             Jsonb(bbox) if bbox is not None else None,
                             f"scale:{p.scale}",
                             list(field_failed_map.get(fid, [])),
@@ -2021,20 +2146,35 @@ class PostgresCaseRuntimeRepository:
                         ),
                     )
 
-                # 3. Locked accounting validation_results (C-01..C-14; report_meta stored once per period)
+                # 3. Locked accounting validation_results (C-01..C-14 + explicit waiver columns M7)
                 checks_list = p.validation_report.get("checks", []) if isinstance(p.validation_report, dict) else []
                 report_meta = {k: v for k, v in p.validation_report.items() if k != "checks"} if isinstance(p.validation_report, dict) else {}
                 for idx_c, chk in enumerate(checks_list):
                     det_obj: dict[str, Any] = {"raw_check": chk}
                     if idx_c == 0:
                         det_obj["report_meta"] = report_meta
+                    chk_status = str(chk["status"])
+                    raw_wdoc = chk.get("waiver_document_id") if chk_status in {"WAIVED", "PENDING_WAIVER"} else None
+                    wdoc_uuid: str | None = None
+                    if raw_wdoc:
+                        with contextlib.suppress(ValueError):
+                            wdoc_uuid = str(uuid.UUID(str(raw_wdoc)))
+                    waived_by = chk.get("waived_by_actor_id") if chk_status == "WAIVED" else None
+                    waiver_rat = chk.get("waiver_rationale") if chk_status in {"WAIVED", "PENDING_WAIVER"} else None
+                    waived_at_val = chk.get("waived_at") if chk_status == "WAIVED" else None
                     cur.execute(
                         """
                         INSERT INTO fdi_core.validation_results (
                             tenant_id, case_id, period_id, check_id, exception_tier,
                             status, expected, actual, residual, tolerance,
-                            affected_fields, details
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            affected_fields, details,
+                            waiver_document_id, waived_by_actor_id, waiver_rationale, waived_at
+                        ) VALUES (
+                            %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s,
+                            %s, %s,
+                            %s, %s, %s, COALESCE(%s::timestamptz, CASE WHEN %s = 'WAIVED' THEN now() ELSE NULL END)
+                        )
                         ON CONFLICT (tenant_id, case_id, period_id, check_id)
                         DO UPDATE SET
                             exception_tier = EXCLUDED.exception_tier,
@@ -2044,7 +2184,11 @@ class PostgresCaseRuntimeRepository:
                             residual = EXCLUDED.residual,
                             tolerance = EXCLUDED.tolerance,
                             affected_fields = EXCLUDED.affected_fields,
-                            details = EXCLUDED.details
+                            details = EXCLUDED.details,
+                            waiver_document_id = EXCLUDED.waiver_document_id,
+                            waived_by_actor_id = EXCLUDED.waived_by_actor_id,
+                            waiver_rationale = EXCLUDED.waiver_rationale,
+                            waived_at = EXCLUDED.waived_at
                         """,
                         (
                             tenant_id,
@@ -2052,13 +2196,18 @@ class PostgresCaseRuntimeRepository:
                             pid,
                             str(chk["check_id"]),
                             str(chk["severity"]),
-                            str(chk["status"]),
+                            chk_status,
                             _to_dec_or_none(chk.get("expected")),
                             _to_dec_or_none(chk.get("actual")),
                             _to_dec_or_none(chk.get("residual")),
                             _to_dec_or_none(chk.get("tolerance")),
                             list(chk.get("affected_fields") or []),
                             Jsonb(det_obj),
+                            wdoc_uuid,
+                            waived_by,
+                            waiver_rat,
+                            waived_at_val,
+                            chk_status,
                         ),
                     )
 
@@ -2117,9 +2266,15 @@ class PostgresCaseRuntimeRepository:
                 (dmn_id, tenant_id, cid),
             )
 
-    def get_case_financials(self, tenant_id: str, case_id: str) -> list[PeriodFinancialState]:
+    def get_case_financials(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        tx: Any = None,
+    ) -> list[PeriodFinancialState]:
         cid = str(uuid.UUID(str(case_id)))
-        with tenant_tx(self.app_dsn, tenant_id) as cur:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
                 """
                 SELECT id::text AS period_id, period_label, scenario, currency
@@ -2135,7 +2290,13 @@ class PostgresCaseRuntimeRepository:
                 pid = str(pr["period_id"])
                 cur.execute(
                     """
-                    SELECT field_id, value, unit, status, field_type, bbox, method, narrative
+                    SELECT id::text AS financial_state_id, field_id, value, unit, status,
+                           field_type, provenance_type,
+                           carried_from_snapshot_id::text AS carried_from_snapshot_id,
+                           source_document_id::text AS source_document_id,
+                           is_override_locked, override_lock_tier,
+                           pending_approval_id::text AS pending_approval_id,
+                           conflict_state, bbox, method, narrative
                     FROM fdi_core.financial_states
                     WHERE tenant_id = %s AND case_id = %s AND period_id = %s
                     """,
@@ -2144,6 +2305,7 @@ class PostgresCaseRuntimeRepository:
                 extracted: dict[str, str] = {}
                 bboxes: dict[str, dict[str, Any]] = {}
                 derived: dict[str, str | None] = {}
+                provenance: dict[str, FieldProvenanceMeta] = {}
                 scale = "1"
                 narrative: str | None = None
                 for fs in cur.fetchall():
@@ -2161,6 +2323,18 @@ class PostgresCaseRuntimeRepository:
                             extracted[fid] = val_s
                         if fs.get("bbox"):
                             bboxes[fid] = dict(fs["bbox"])
+                        provenance[fid] = FieldProvenanceMeta(
+                            financial_state_id=str(fs["financial_state_id"]),
+                            status=str(fs["status"]),
+                            field_type=str(fs["field_type"]),
+                            provenance_type=str(fs["provenance_type"]),
+                            carried_from_snapshot_id=fs.get("carried_from_snapshot_id"),
+                            source_document_id=fs.get("source_document_id"),
+                            is_override_locked=bool(fs.get("is_override_locked", False)),
+                            override_lock_tier=str(fs.get("override_lock_tier") or "NONE"),
+                            pending_approval_id=fs.get("pending_approval_id"),
+                            conflict_state=str(fs.get("conflict_state") or "NONE"),
+                        )
 
                 cur.execute(
                     """
@@ -2192,7 +2366,10 @@ class PostgresCaseRuntimeRepository:
 
                 cur.execute(
                     """
-                    SELECT details
+                    SELECT id::text AS validation_result_id, details,
+                           waiver_document_id::text AS waiver_document_id,
+                           waived_by_actor_id, waiver_rationale,
+                           to_char(waived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS waived_at
                     FROM fdi_core.validation_results
                     WHERE tenant_id = %s AND case_id = %s AND period_id = %s
                     ORDER BY check_id ASC
@@ -2212,7 +2389,17 @@ class PostgresCaseRuntimeRepository:
                 for vr in cur.fetchall():
                     det = dict(vr.get("details") or {})
                     if "raw_check" in det:
-                        raw_checks.append(det["raw_check"])
+                        chk = dict(det["raw_check"])
+                        chk.setdefault("validation_result_id", str(vr["validation_result_id"]))
+                        if vr.get("waiver_document_id"):
+                            chk["waiver_document_id"] = str(vr["waiver_document_id"])
+                        if vr.get("waived_by_actor_id"):
+                            chk["waived_by_actor_id"] = str(vr["waived_by_actor_id"])
+                        if vr.get("waiver_rationale"):
+                            chk["waiver_rationale"] = str(vr["waiver_rationale"])
+                        if vr.get("waived_at"):
+                            chk["waived_at"] = str(vr["waived_at"])
+                        raw_checks.append(chk)
                     if "report_meta" in det:
                         report_meta = dict(det["report_meta"])
 
@@ -2230,9 +2417,151 @@ class PostgresCaseRuntimeRepository:
                         dmn_model_name=dmn_name,
                         dmn_xml_sha256=dmn_sha,
                         narrative_brief=narrative,
+                        field_provenance=provenance,
                     )
                 )
             return out
+
+    def set_field_pending_approval(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        field_id: str,
+        approval_id: str | None,
+        *,
+        tx: Any = None,
+    ) -> str | None:
+        cid = str(uuid.UUID(str(case_id)))
+        appr_uuid = str(uuid.UUID(str(approval_id))) if approval_id else None
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.financial_states fs
+                SET pending_approval_id = %s
+                FROM fdi_core.financial_periods fp
+                WHERE fs.tenant_id = %s AND fs.case_id = %s
+                  AND fp.tenant_id = fs.tenant_id AND fp.id = fs.period_id
+                  AND fp.period_label = %s AND fs.field_id = %s
+                RETURNING fs.id::text AS fs_id
+                """,
+                (appr_uuid, tenant_id, cid, period_label, field_id),
+            )
+            row = cur.fetchone()
+            return str(row["fs_id"]) if row is not None else None
+
+    def set_field_conflict_state(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        field_id: str,
+        *,
+        conflict_state: str,
+        status: str | None = None,
+        tx: Any = None,
+    ) -> str | None:
+        cid = str(uuid.UUID(str(case_id)))
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                UPDATE fdi_core.financial_states fs
+                SET conflict_state = %s,
+                    status = COALESCE(%s, fs.status)
+                FROM fdi_core.financial_periods fp
+                WHERE fs.tenant_id = %s AND fs.case_id = %s
+                  AND fp.tenant_id = fs.tenant_id AND fp.id = fs.period_id
+                  AND fp.period_label = %s AND fs.field_id = %s
+                RETURNING fs.id::text AS fs_id
+                """,
+                (conflict_state, status, tenant_id, cid, period_label, field_id),
+            )
+            row = cur.fetchone()
+            return str(row["fs_id"]) if row is not None else None
+
+    def find_validation_result_id(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        check_id: str,
+        *,
+        tx: Any = None,
+    ) -> str | None:
+        cid = str(uuid.UUID(str(case_id)))
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                SELECT vr.id::text AS vr_id
+                FROM fdi_core.validation_results vr
+                JOIN fdi_core.financial_periods fp
+                  ON fp.tenant_id = vr.tenant_id AND fp.id = vr.period_id
+                WHERE vr.tenant_id = %s AND vr.case_id = %s
+                  AND fp.period_label = %s AND vr.check_id = %s
+                LIMIT 1
+                """,
+                (tenant_id, cid, period_label, check_id),
+            )
+            row = cur.fetchone()
+            return str(row["vr_id"]) if row is not None else None
+
+    def insert_canonical_field_draft(
+        self,
+        tenant_id: str,
+        *,
+        base_field_id: str,
+        proposed_synonym: str,
+        rationale: str,
+        actor_id: str,
+        tx: Any = None,
+    ) -> str:
+        with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
+            cur.execute(
+                """
+                SELECT field_class, statement_type, display_name, unit, synonyms, COALESCE(MAX(version), 0) AS max_ver
+                FROM fdi_core.canonical_fields
+                WHERE tenant_id = %s AND field_id = %s
+                GROUP BY field_class, statement_type, display_name, unit, synonyms
+                ORDER BY max_ver DESC
+                LIMIT 1
+                """,
+                (tenant_id, base_field_id),
+            )
+            base = cur.fetchone()
+            cur.execute(
+                "SELECT COALESCE(MAX(version), 0)::int AS max_ver FROM fdi_core.canonical_fields WHERE tenant_id = %s AND field_id = %s",
+                (tenant_id, base_field_id),
+            )
+            next_ver = int((cur.fetchone() or {"max_ver": 0})["max_ver"]) + 1
+            syns = dict((base or {}).get("synonyms") or {})
+            proposed_list = list(syns.get("proposed") or [])
+            if proposed_synonym not in proposed_list:
+                proposed_list.append(proposed_synonym)
+            syns["proposed"] = proposed_list
+            syns["rationale"] = rationale
+            cur.execute(
+                """
+                INSERT INTO fdi_core.canonical_fields (
+                    tenant_id, field_id, field_class, statement_type, display_name, unit,
+                    synonyms, version, status, created_by_actor_id
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'DRAFT', %s)
+                RETURNING id::text AS cf_id
+                """,
+                (
+                    tenant_id,
+                    base_field_id,
+                    str((base or {}).get("field_class") or "CUSTOM"),
+                    (base or {}).get("statement_type"),
+                    str((base or {}).get("display_name") or base_field_id),
+                    str((base or {}).get("unit") or "EUR"),
+                    Jsonb(syns),
+                    next_ver,
+                    actor_id,
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return str(row["cf_id"])
 
     def save_case_chunks(self, tenant_id: str, case_id: str, chunks: list[CaseChunkRecord]) -> None:
         if not chunks:

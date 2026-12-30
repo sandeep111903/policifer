@@ -13,7 +13,7 @@
 2. **Strict JWT Validation**: Pin `aud = "fdi-core"`, validate `azp`, allow **ONLY `RS256` / `ES256`** (reject `none`/`HS*`), require `iss` realm == host tenant, and derive `tenant_slug`/roles strictly from hardcoded Keycloak realm mappers (federated IdP `role_claim_map` runs inside Keycloak broker mappers, never in FastAPI).
 3. **Short-Lived Tokens, BFF & Step-Up MFA**:
    - Access tokens **`<= 5 minutes`**. **FDI Studio** & **FDI Control Center** use a **BFF (Backend-for-Frontend)** issuing `HttpOnly` + `SameSite=Lax` + CSRF-protected cookies, refresh-token rotation with reuse detection, and backchannel logout.
-   - **Step-Up MFA (`acr=mfa` + `auth_time <= 5 min`)** required on: `/approvals/{id}/decide`, `/snapshots/freeze`, Tier-1 `/waive`, `/exit-export`, and all post-go-live config/secret changes. Missing step-up returns `401 insufficient_user_authentication` (RFC 9470).
+   - **Step-Up MFA (`acr=mfa` + `auth_time <= 5 min`, RFC 9470 time-boxed "sudo mode")** required strictly on binding transitions and credential/egress mutations: `/approvals/{id}/decide`, `/snapshots/freeze`, `/exit-export`, and Admin secret/webhook/machine-client changes (`POST/DELETE /admin/webhooks`, `/rotate-secret`, `POST /admin/machine-clients`). Maker requests (such as submitting a Tier-1 waiver or override draft) run on the normal authenticated session to avoid unnecessary analyst friction [locked 2026-12-30]. Missing step-up returns `401 insufficient_user_authentication` (RFC 9470).
    - High-impact routes (`/decide`, `/freeze`) verify active user status via Keycloak introspection (cached `<= 60s`).
 4. **Machine-to-Machine Bank LOS / Pega Clients**: Per-tenant Keycloak confidential clients (`client_credentials` + `private_key_jwt` or mTLS RFC 8705) assigned role **`INTEGRATION_CLIENT`** with narrow scopes (`cases:write`, `documents:write`, `snapshots:read`) — **prohibited** from approving, freezing, or waiving. Supports RFC 8693 token exchange so `who_actor_id` records the human specialist.
 
@@ -42,8 +42,8 @@
 
 Signed over `id.timestamp.body` (`X-FDI-Signature` with key ID + `<= 5 min` replay tolerance + **dual active secrets** during rotation); DNS-pinned SSRF-blocked HTTPS:443 egress proxy (no redirects); at-least-once delivery with per-`subject` `sequence` (consumers dedupe on CloudEvents `id`); thin payloads (no internal S3 URIs):
 - `fdi.job.warming_up` · `fdi.job.completed` · `fdi.job.failed`
-- `fdi.snapshot.frozen` · `fdi.override.applied` · `fdi.waiver.decided`
-- `fdi.approval.requested` · `fdi.approval.decided`
+- `fdi.snapshot.frozen` · `fdi.override.applied` · `fdi.waiver.decided` · `fdi.case.carry_over_applied`
+- `fdi.approval.requested` · `fdi.approval.decided` · `fdi.webhook.ping`
 - `fdi.config.activated` · `fdi.tenant.lifecycle_changed` · `fdi.cve.detected`
 
 ---
@@ -89,7 +89,7 @@ Signed over `id.timestamp.body` (`X-FDI-Signature` with key ID + `<= 5 min` repl
 - `GET /fdi-core/v1/cases/{id}/documents/{doc_id}/rows` · `POST /fdi-core/v1/cases/{id}/rows/remap` *(Idempotent + `If-Match`; `SPLIT` weights sum to 100; `propose_synonym_promotion=true` creates `DRAFT` in `canonical_fields` routed to CRO)*.
 - `GET /fdi-core/v1/cases/{id}/conflicts` · `POST /fdi-core/v1/cases/{id}/conflicts/{cid}/resolve` *(Idempotent + `If-Match`)*.
 - `POST /fdi-core/v1/cases/{id}/overrides` *(Idempotent + `If-Match`; decimal string `new_value`; material delta routes to **peer `FINANCIAL_SPECIALIST`** approval — `sub != maker`, same portfolio)*.
-- `POST /fdi-core/v1/cases/{id}/exceptions/{check_id}/waive` *(Idempotent + step-up MFA; Tier-1 waivers require **peer `FINANCIAL_SPECIALIST`** approval)*.
+- `POST /fdi-core/v1/cases/{id}/exceptions/{check_id}/waive` *(Idempotent; Maker submission runs on normal session — Tier-1 waivers require **peer `FINANCIAL_SPECIALIST`** approval with step-up MFA on `/decide`)*.
 - `GET /fdi-core/v1/cases/{id}/audit-trail` *(cursor-paginated + server-verified `chain_head_hash`)* · `GET /fdi-core/v1/audit/export?from=&to=` *(`AUDITOR`, audited export)*.
 
 ### Group 6 — Verified Snapshots & Exit Export
@@ -127,3 +127,4 @@ Per stakeholder Decision #3, `contracts/openapi-fdi-core.yaml` (auto-verified in
 | **DMN Dry-Run (`POST /admin/dmn-models/{id}/dry-run`)** | `DmnDryRunResponse`: `{ model_id, baseline_model_id, baseline_xml_sha256, candidate_xml_sha256, validation, golden_summary, impact_diff }` |
 | **Cursor Pagination** | All list routes (`/counterparties`, `/cases`, `/documents`, `/jobs`, `/admin/dmn-models`) accept `?limit=1..200&cursor=<opaque>` and return `next_cursor: str \| null` |
 | **Standard RFC 9457 `error_code` Values** | `NATURAL_PERSON_PROHIBITED`, `WORM_IMMUTABLE`, `PRECONDITION_REQUIRED`, `PRECONDITION_FAILED`, `INVALID_CURSOR`, `AI_ENDPOINT_UNAVAILABLE`, `AI_ENDPOINT_WARMING`, `DMN_VALIDATION_FAILED`, `IDEMPOTENCY_PAYLOAD_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS`, `INSUFFICIENT_USER_AUTHENTICATION`, `RESOURCE_NOT_FOUND`, `TENANT_SUSPENDED` |
+| **Bank-System Clients (`INTEGRATION_CLIENT`, hardened Sprint 4.5)** | `POST /fdi-core/v1/admin/machine-clients` *(ADMIN + step-up MFA + `Idempotency-Key`)* provisions a confidential client in the tenant Keycloak realm (`client_credentials`, `clientAuthenticatorType=client-jwt`, RS256/ES256, **SPKI PEM-only for MVP** [`jwks_url` with SSRF pinning in Sprint 5], `<= 300 s` tokens, `aud=fdi-core`, `tenant_slug` / `allowed_portfolios` / `fdi_scopes` claim mappers). Re-registration returns `409 MACHINE_CLIENT_EXISTS` unless `replace_existing_key=true` (reconciles mappers via `/protocol-mappers/models`, WORM audited). `GET /fdi-core/v1/admin/machine-clients` lists active/disabled clients; `POST /fdi-core/v1/admin/machine-clients/{client_id}/disable` *(ADMIN + step-up MFA + `Idempotency-Key`)* revokes access. Bank systems call Keycloak `/token` directly; FDI verifies via realm JWKS and enforces `fdi_scopes` in OPA (`403 MACHINE_ROLE_NOT_EXCLUSIVE`, `401 MACHINE_TOKEN_NOT_SERVICE_ACCOUNT`, `403 MACHINE_CLIENT_NO_PORTFOLIOS`). |

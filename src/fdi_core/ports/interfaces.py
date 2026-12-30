@@ -28,6 +28,7 @@ class ActorPrincipal:
     acr: str = "pwd"
     auth_age_seconds: int = 9999
     allowed_portfolios: frozenset[str] = field(default_factory=frozenset)
+    fdi_scopes: frozenset[str] = field(default_factory=frozenset)
 
 
 class TenantRepositoryPort(Protocol):
@@ -55,8 +56,55 @@ class StoragePort(Protocol):
     def test_connection(self, config: dict[str, Any]) -> bool: ...
 
 
+@dataclass(frozen=True)
+class IntegrationClientSpec:
+    """Bank-system (`INTEGRATION_CLIENT`) confidential client provisioned in the tenant's Keycloak realm.
+
+    MVP accepts SPKI PEM public keys only (`public_key_spki_b64` base64 DER SubjectPublicKeyInfo).
+    """
+
+    realm: str
+    tenant_slug: str
+    client_id: str
+    signing_alg: str
+    allowed_portfolios: tuple[str, ...]
+    scopes: tuple[str, ...]
+    public_key_spki_b64: str
+    access_token_lifespan_s: int = 300
+
+
+@dataclass(frozen=True)
+class IntegrationClientResult:
+    client_id: str
+    realm: str
+    created: bool
+    token_endpoint: str
+
+
+@dataclass(frozen=True)
+class IntegrationClientSummary:
+    client_id: str
+    enabled: bool
+    signing_alg: str
+    allowed_portfolios: tuple[str, ...]
+    scopes: tuple[str, ...]
+
+
 class IdentityProviderPort(Protocol):
     def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]: ...
+
+    def upsert_integration_client(
+        self,
+        spec: IntegrationClientSpec,
+        *,
+        replace_existing: bool = False,
+    ) -> IntegrationClientResult: ...
+
+    def list_integration_clients(self, realm: str) -> list[IntegrationClientSummary]: ...
+
+    def disable_integration_client(self, realm: str, client_id: str) -> bool: ...
+
+    def is_user_active(self, realm: str, user_sub: str) -> bool: ...
 
 
 class WorkflowPort(Protocol):

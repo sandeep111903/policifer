@@ -580,7 +580,7 @@ def test_postgres_repositories_rls_binding_and_full_crud_paths(monkeypatch: pyte
     crepo.save_parsed_ast(tid, case_id, doc_id, ast)
     queue_all.extend([
         [{"table_id": table_id, "table_ref": "t1", "statement_type": "INCOME_STATEMENT", "pages": [1], "scale": 1, "currency": "EUR", "periods": ["2025"], "raw_json": {"scale_str": "1"}}],
-        [{"row_ref": "r1", "label_orig": "Revenue", "is_subtotal": False, "values": {"2025": "100"}, "bbox": {"page_no": 1, "x0": 0, "y0": 0, "x1": 10, "y1": 10}, "injection_flags": []}],
+        [{"table_row_id": str(uuid.uuid4()), "row_ref": "r1", "label_orig": "Revenue", "is_subtotal": False, "values": {"2025": "100"}, "bbox": {"page_no": 1, "x0": 0, "y0": 0, "x1": 10, "y1": 10}, "injection_flags": []}],
     ])
     assert len(crepo.get_parsed_tables(tid, doc_id)) == 1
     queue_all.append([{"chunk_id": str(uuid.uuid4()), "case_id": case_id, "document_id": doc_id, "page_no": 1, "chunk_index": 0, "body": "Revenue 100"}])
@@ -614,9 +614,9 @@ def test_postgres_repositories_rls_binding_and_full_crud_paths(monkeypatch: pyte
     crepo.save_period_financials(tid, case_id, [pstate])
     queue_all.extend([
         [{"period_id": period_id, "period_label": "2025", "scenario": "ACTUAL", "currency": "EUR"}],
-        [{"field_id": "revenue", "value": 100, "unit": "EUR", "status": "POPULATED", "field_type": "EXTRACTED", "bbox": {"page_no": 1}, "method": "scale:1", "narrative": "Factual summary."}],
+        [{"financial_state_id": str(uuid.uuid4()), "field_id": "revenue", "value": 100, "unit": "EUR", "status": "POPULATED", "field_type": "EXTRACTED", "provenance_type": "DOCUMENT", "bbox": {"page_no": 1}, "method": "scale:1", "narrative": "Factual summary."}],
         [{"ratio_id": "DSCR", "value": 3.0321, "status": "OK", "dmn_xml_sha256": "d" * 64, "input_trace": {"raw_ratio": {"value": "3.0321", "status": "OK"}, "dmn_model_name": "neutral-health-ifrs", "scale": "1"}, "narrative": "Factual summary."}],
-        [{"details": {"raw_check": {"check_id": "C-01", "status": "PASSED"}, "report_meta": {"tier1_blockers": []}}}],
+        [{"validation_result_id": str(uuid.uuid4()), "details": {"raw_check": {"check_id": "C-01", "status": "PASSED"}, "report_meta": {"tier1_blockers": []}}}],
     ])
     got_fin = crepo.get_case_financials(tid, case_id)
     assert len(got_fin) == 1 and got_fin[0].ratios["DSCR"]["value"] == "3.0321"

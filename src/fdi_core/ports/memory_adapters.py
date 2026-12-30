@@ -6,7 +6,12 @@ import uuid
 from typing import Any
 
 from src.fdi_core.errors import FdiProblemError
-from src.fdi_core.ports.interfaces import TenantContext
+from src.fdi_core.ports.interfaces import (
+    IntegrationClientResult,
+    IntegrationClientSpec,
+    IntegrationClientSummary,
+    TenantContext,
+)
 
 
 class InMemoryTenantRepository:
@@ -130,8 +135,114 @@ class InMemoryStorageAdapter:
 
 
 class InMemoryIdentityProviderAdapter:
+    def __init__(self) -> None:
+        self.integration_clients: dict[tuple[str, str], IntegrationClientSpec] = {}
+        self.client_enabled: dict[tuple[str, str], bool] = {}
+        self.disabled_users: set[tuple[str, str]] = set()
+
     def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]:
         return {"realm": tenant_slug, "invite_sent_to": admin_email}
+
+    def upsert_integration_client(
+        self,
+        spec: IntegrationClientSpec,
+        *,
+        replace_existing: bool = False,
+    ) -> IntegrationClientResult:
+        key = (spec.realm, spec.client_id)
+        exists = key in self.integration_clients
+        if exists and not replace_existing:
+            raise FdiProblemError(
+                status=409,
+                error_code="MACHINE_CLIENT_EXISTS",
+                title="Conflict",
+                detail="A bank-system client with this client_id already exists; set replace_existing_key=true to rotate its key.",
+            )
+        self.integration_clients[key] = spec
+        self.client_enabled[key] = True
+        return IntegrationClientResult(
+            client_id=spec.client_id,
+            realm=spec.realm,
+            created=not exists,
+            token_endpoint=f"http://keycloak:8080/realms/{spec.realm}/protocol/openid-connect/token",
+        )
+
+    def list_integration_clients(self, realm: str) -> list[IntegrationClientSummary]:
+        out: list[IntegrationClientSummary] = []
+        for (r, cid), spec in sorted(self.integration_clients.items()):
+            if r != realm:
+                continue
+            out.append(
+                IntegrationClientSummary(
+                    client_id=cid,
+                    enabled=self.client_enabled.get((r, cid), True),
+                    signing_alg=spec.signing_alg,
+                    allowed_portfolios=spec.allowed_portfolios,
+                    scopes=spec.scopes,
+                )
+            )
+        return out
+
+    def disable_integration_client(self, realm: str, client_id: str) -> bool:
+        key = (realm, client_id)
+        if key not in self.integration_clients:
+            raise FdiProblemError(
+                status=404,
+                error_code="RESOURCE_NOT_FOUND",
+                title="Not Found",
+                detail="Bank-system client not found.",
+            )
+        self.client_enabled[key] = False
+        return True
+
+    def is_user_active(self, realm: str, user_sub: str) -> bool:
+        return (realm, user_sub) not in self.disabled_users
+
+
+class InMemoryWebhookWorkflowAdapter:
+    """In-memory Temporal webhook relay & secret-expiry dispatcher for deterministic unit tests."""
+
+    def __init__(self) -> None:
+        self.dispatched_deliveries: list[dict[str, Any]] = []
+        self.scheduled_expiries: list[dict[str, Any]] = []
+
+    def dispatch_webhook_delivery(
+        self,
+        *,
+        tenant_id: str,
+        temporal_namespace: str,
+        event_id: str,
+        subscription_id: str,
+    ) -> str:
+        wf_id = f"fdi-wh-{event_id}-{subscription_id}"
+        self.dispatched_deliveries.append({
+            "workflow_id": wf_id,
+            "tenant_id": tenant_id,
+            "temporal_namespace": temporal_namespace,
+            "event_id": event_id,
+            "subscription_id": subscription_id,
+        })
+        return wf_id
+
+    def schedule_secret_expiry(
+        self,
+        *,
+        tenant_id: str,
+        temporal_namespace: str,
+        subscription_id: str,
+        previous_secret_ref: str,
+        grace_hours: int = 24,
+    ) -> str:
+        wf_id = f"fdi-wh-expire-{subscription_id}-{abs(hash(previous_secret_ref)) % 1000000}"
+        self.scheduled_expiries.append({
+            "workflow_id": wf_id,
+            "tenant_id": tenant_id,
+            "temporal_namespace": temporal_namespace,
+            "subscription_id": subscription_id,
+            "previous_secret_ref": previous_secret_ref,
+            "grace_hours": grace_hours,
+        })
+        return wf_id
 
 
 class InMemoryWorkflowAdapter:

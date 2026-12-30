@@ -1,9 +1,10 @@
 package fdi.authz
 
-# Standalone FDI (fdi_core) — Starter OPA Authorization & SoD Policy (Sprint 0)
+# Standalone FDI (fdi_core) — Hardened OPA Authorization & SoD Policy (Sprint 4.5)
 # Enforces 4-role RBAC, mutually exclusive ADMIN/CREDIT_RISK_OFFICER,
-# mandatory 4-eyes SoD (maker != checker), peer Financial Specialist approval
-# for case overrides/Tier-1 waivers, and DB-loaded portfolio walls.
+# mandatory 4-eyes SoD (maker != checker, bundle_override_actors), peer Financial Specialist
+# approval for case overrides/Tier-1 waivers, balanced step-up MFA (H7 Option B),
+# fdi_scopes on INTEGRATION_CLIENT (M3), and DB-loaded portfolio walls.
 
 default allow := false
 
@@ -39,10 +40,37 @@ portfolio_allowed if {
     input.resource.portfolio_id in input.actor.allowed_portfolios
 }
 
-# Step-up MFA freshness check (acr == "mfa" and auth_age_seconds <= 300)
+# Step-up MFA freshness check (RFC 9470: acr == "mfa" and auth_age_seconds <= 300)
 step_up_mfa_ok if {
     input.actor.acr == "mfa"
     input.actor.auth_age_seconds <= 300
+}
+
+# Action -> required scope mapping for INTEGRATION_CLIENT (M3)
+integration_action_scope := {
+    "case:create": "cases:write",
+    "case:read": "cases:read",
+    "document:upload": "documents:upload",
+    "snapshot:read": "snapshots:read",
+    "job:read": "cases:read",
+}
+
+integration_scope_ok if {
+    req := integration_action_scope[input.action]
+    req in input.actor.fdi_scopes
+}
+
+integration_scope_ok if {
+    input.action == "job:read"
+    "jobs:read" in input.actor.fdi_scopes
+}
+
+integration_role_exclusive if {
+    "INTEGRATION_CLIENT" in input.actor.roles
+    not ("ADMIN" in input.actor.roles)
+    not ("CREDIT_RISK_OFFICER" in input.actor.roles)
+    not ("FINANCIAL_SPECIALIST" in input.actor.roles)
+    not ("AUDITOR" in input.actor.roles)
 }
 
 # 1. Platform Control Plane (/fdi-platform/v1)
@@ -52,7 +80,7 @@ allow if {
     step_up_mfa_ok
 }
 
-# 2. Financial Specialist case actions (non-approval)
+# 2. Financial Specialist case actions (Maker actions run on normal session — H7 Option B)
 allow if {
     not role_conflict
     tenant_matches
@@ -61,7 +89,9 @@ allow if {
     input.action in {
         "case:read", "case:create", "document:upload", "document:read",
         "spread:read", "job:read", "job:manage", "row:remap",
-        "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply"
+        "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
+        "missing_doc:manage", "snapshot:read", "approval:read", "audit:read",
+        "materiality:read"
     }
 }
 
@@ -102,7 +132,15 @@ allow if {
     step_up_mfa_ok
 }
 
-# 6. Admin actions in FDI Control Center (drafting/warmup/monitoring only — never self-approval)
+# 5b. Credit Risk Officer read-only inbox & policy threshold read
+allow if {
+    not role_conflict
+    tenant_matches
+    "CREDIT_RISK_OFFICER" in input.actor.roles
+    input.action in {"approval:read", "materiality:read"}
+}
+
+# 6a. Routine Admin actions in FDI Control Center (drafting/warmup/reads — no self-approval)
 allow if {
     not role_conflict
     tenant_matches
@@ -110,8 +148,18 @@ allow if {
     input.action in {
         "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
         "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
-        "ai_endpoint:warmup", "security:read", "kpi:read"
+        "ai_endpoint:warmup", "security:read", "kpi:read",
+        "webhook:read", "machine_client:read", "materiality:read"
     }
+}
+
+# 6b. High-impact Admin credential & egress mutations require fresh step-up MFA (H7 Option B)
+allow if {
+    not role_conflict
+    tenant_matches
+    "ADMIN" in input.actor.roles
+    input.action in {"webhook:manage", "machine_client:manage"}
+    step_up_mfa_ok
 }
 
 # 7. Auditor strict read-only across tenant
@@ -121,13 +169,15 @@ allow if {
     "AUDITOR" in input.actor.roles
     input.action in {
         "case:read", "spread:read", "document:read", "job:read",
-        "approval:read", "audit:read", "audit:export", "security:read", "config:read_redacted"
+        "approval:read", "audit:read", "audit:export", "security:read",
+        "config:read_redacted", "materiality:read"
     }
 }
 
-# 8. Machine-to-machine LOS integration client (never approves, freezes, or waives)
+# 8. Machine-to-machine LOS integration client (exclusive role, portfolio-walled, scope-enforced)
 allow if {
     tenant_matches
-    "INTEGRATION_CLIENT" in input.actor.roles
-    input.action in {"case:create", "case:read", "document:upload", "snapshot:read", "job:read"}
+    portfolio_allowed
+    integration_role_exclusive
+    integration_scope_ok
 }

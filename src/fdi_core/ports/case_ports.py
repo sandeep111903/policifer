@@ -117,6 +117,22 @@ class JobRecord:
 
 
 @dataclass(frozen=True)
+class FieldProvenanceMeta:
+    """Persistent lineage & override-lock metadata mapped 1:1 to `fdi_core.financial_states` columns."""
+
+    financial_state_id: str | None = None
+    status: str = "POPULATED"  # POPULATED | MISSING | CONFLICT | OVERRIDDEN
+    field_type: str = "EXTRACTED"  # EXTRACTED | DERIVED | MANUAL | CARRIED_OVER
+    provenance_type: str = "DOCUMENT"  # DOCUMENT | CARRIED_SNAPSHOT | DMN_DERIVED | SPECIALIST_OVERRIDE
+    carried_from_snapshot_id: str | None = None
+    source_document_id: str | None = None
+    is_override_locked: bool = False
+    override_lock_tier: str = "NONE"  # NONE | SPECIALIST | PEER_DUAL_CONTROL
+    pending_approval_id: str | None = None
+    conflict_state: str = "NONE"  # NONE | OPEN | RESOLVED
+
+
+@dataclass(frozen=True)
 class PeriodFinancialState:
     period_label: str
     scenario: str
@@ -130,6 +146,7 @@ class PeriodFinancialState:
     dmn_model_name: str
     dmn_xml_sha256: str
     narrative_brief: str | None = None
+    field_provenance: dict[str, FieldProvenanceMeta] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -168,6 +185,34 @@ class PresignedStoragePort(Protocol):
         expires_in_s: int = 300,
     ) -> str: ...
 
+    def put_object_lock_anchor(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        mode: str = "GOVERNANCE",
+        retain_days: int = 365,
+    ) -> str: ...
+
+    def put_export_object(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        payload_bytes: bytes,
+        content_type: str,
+    ) -> str: ...
+
+    def create_presigned_download_url(
+        self,
+        *,
+        bucket: str,
+        object_key: str,
+        filename: str,
+        expires_in_s: int = 300,
+    ) -> str: ...
+
 
 class IngestionWorkflowPort(Protocol):
     def start_document_ingestion(
@@ -191,7 +236,10 @@ class CaseRuntimeRepositoryPort(Protocol):
 
     def create_case(self, tenant_id: str, data: dict[str, Any], created_by: str) -> CaseRecord: ...
     def list_cases(self, tenant_id: str, allowed_portfolios: frozenset[str] | None, external_case_ref: str | None = None) -> list[CaseRecord]: ...
-    def get_case(self, tenant_id: str, case_id: str) -> CaseRecord | None: ...
+    def get_case(self, tenant_id: str, case_id: str, *, tx: Any = None) -> CaseRecord | None: ...
+    def lock_case_for_update(self, tenant_id: str, case_id: str, *, tx: Any = None) -> CaseRecord | None: ...
+    def set_case_status(self, tenant_id: str, case_id: str, status: str, *, tx: Any = None) -> CaseRecord: ...
+    def bump_case_row_version(self, tenant_id: str, case_id: str, *, tx: Any = None) -> int: ...
 
     def create_or_reuse_document_intent(
         self,
@@ -284,8 +332,61 @@ class CaseRuntimeRepositoryPort(Protocol):
 
     def get_extracted_periods(self, tenant_id: str, case_id: str) -> dict[str, dict[str, Any]]: ...
 
-    def save_period_financials(self, tenant_id: str, case_id: str, periods: list[PeriodFinancialState]) -> None: ...
-    def get_case_financials(self, tenant_id: str, case_id: str) -> list[PeriodFinancialState]: ...
+    def save_period_financials(
+        self,
+        tenant_id: str,
+        case_id: str,
+        periods: list[PeriodFinancialState],
+        *,
+        tx: Any = None,
+    ) -> None: ...
+    def get_case_financials(
+        self,
+        tenant_id: str,
+        case_id: str,
+        *,
+        tx: Any = None,
+    ) -> list[PeriodFinancialState]: ...
+    def set_field_pending_approval(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        field_id: str,
+        approval_id: str | None,
+        *,
+        tx: Any = None,
+    ) -> str | None: ...
+    def set_field_conflict_state(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        field_id: str,
+        *,
+        conflict_state: str,
+        status: str | None = None,
+        tx: Any = None,
+    ) -> str | None: ...
+    def find_validation_result_id(
+        self,
+        tenant_id: str,
+        case_id: str,
+        period_label: str,
+        check_id: str,
+        *,
+        tx: Any = None,
+    ) -> str | None: ...
+    def insert_canonical_field_draft(
+        self,
+        tenant_id: str,
+        *,
+        base_field_id: str,
+        proposed_synonym: str,
+        rationale: str,
+        actor_id: str,
+        tx: Any = None,
+    ) -> str: ...
 
     def save_case_chunks(self, tenant_id: str, case_id: str, chunks: list[CaseChunkRecord]) -> None: ...
     def search_case_chunks(
