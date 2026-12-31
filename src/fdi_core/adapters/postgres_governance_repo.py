@@ -648,13 +648,13 @@ class PostgresGovernanceRepository:
                     chunk_index,
                     body,
                     CASE WHEN embedding IS NOT NULL
-                         THEN GREATEST(0.0, 1.0 - (embedding <=> CAST(%s AS extensions.vector(1024))))
+                         THEN GREATEST(0.0, 1.0 - (embedding OPERATOR(extensions.<=>) CAST(%s AS extensions.vector(1024))))
                          ELSE 0.0 END AS vector_score,
                     ts_rank_cd(content_tsv, plainto_tsquery('simple', %s)) AS fts_score
                 FROM fdi_core.policy_rag_chunks
                 WHERE {where_sql}
                 ORDER BY (0.55 * CASE WHEN embedding IS NOT NULL
-                                      THEN GREATEST(0.0, 1.0 - (embedding <=> CAST(%s AS extensions.vector(1024))))
+                                      THEN GREATEST(0.0, 1.0 - (embedding OPERATOR(extensions.<=>) CAST(%s AS extensions.vector(1024))))
                                       ELSE 0.0 END
                         + 0.45 * LEAST(1.0, ts_rank_cd(content_tsv, plainto_tsquery('simple', %s)))) DESC,
                          page_no ASC NULLS LAST,

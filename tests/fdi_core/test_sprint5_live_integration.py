@@ -43,14 +43,10 @@ from src.fdi_core.adapters.postgres_repos import (
     PostgresTenantRepository,
 )
 from src.fdi_core.ports.case_ports import PeriodFinancialState
-from src.fdi_core.ports.governance_ports import PolicyRagChunkRecord
 from src.fdi_core.ports.interfaces import IntegrationClientSpec
 from src.fdi_core.ports.memory_adapters import InMemoryStorageAdapter
 from src.fdi_core.validation.baseline_packs import POLICY_OVERLAY_TEMPLATE_PATH
-from src.fdi_core.validation.benchmark_and_prompts import (
-    chunk_policy_text_pages,
-    deterministic_hash_embedding,
-)
+from src.fdi_core.validation.benchmark_and_prompts import chunk_policy_pages
 from src.fdi_core.workflows.governance_workflows import _extract_pages_from_bytes
 
 PG_APP_URL = os.environ.get("FDI_INTEGRATION_POSTGRES_APP_URL", "").strip()
@@ -153,22 +149,14 @@ def test_sprint5_real_postgres16_alembic_0003_policy_v163_rag_overlay_prompts_an
             "4.2 Historical Banking Capacity Ratio (BCR) = (NW + AS_H + R_H - PO + C_H) / (R_N + AL_N + O). Forecast triggers at 1.10, 1.15, 1.20, 1.30.",
             "6.1 Factoring is not permitted for Retail customers and is governed by the separate Factoring Policy.",
         ]
-    chunk_dicts = chunk_policy_text_pages(raw_pages, max_chars=900)
-    rag_records = [
-        PolicyRagChunkRecord(
-            chunk_id=str(uuid.uuid4()),
-            tenant_id=t_a.tenant_id,
-            policy_pack_id=pp.policy_pack_id,
-            source_file_name="Policy_v1.63.pdf",
-            document_language="en",
-            section_path=cd["section_path"],
-            page_no=cd["page_no"],
-            chunk_index=cd["chunk_index"],
-            body=cd["body"],
-            embedding=deterministic_hash_embedding(cd["body"]),
-        )
-        for cd in chunk_dicts
-    ]
+    rag_records = chunk_policy_pages(
+        tenant_id=t_a.tenant_id,
+        policy_pack_id=pp.policy_pack_id,
+        source_file_name="Policy_v1.63.pdf",
+        document_language="en",
+        pages=raw_pages,
+        max_chars=900,
+    )
     inserted_chunks = grepo.replace_policy_rag_chunks(t_a.tenant_id, pp.policy_pack_id, rag_records)
     assert inserted_chunks >= 2
 
