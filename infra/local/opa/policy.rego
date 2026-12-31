@@ -91,7 +91,7 @@ allow if {
         "spread:read", "job:read", "job:manage", "row:remap",
         "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
         "missing_doc:manage", "snapshot:read", "approval:read", "audit:read",
-        "materiality:read"
+        "materiality:read", "policy_rag:search"
     }
 }
 
@@ -132,12 +132,15 @@ allow if {
     step_up_mfa_ok
 }
 
-# 5b. Credit Risk Officer read-only inbox & policy threshold read
+# 5b. Credit Risk Officer read-only inbox, governance review & policy RAG search
 allow if {
     not role_conflict
     tenant_matches
     "CREDIT_RISK_OFFICER" in input.actor.roles
-    input.action in {"approval:read", "materiality:read"}
+    input.action in {
+        "approval:read", "materiality:read", "dmn:read", "policy_pack:read",
+        "prompt:read", "policy_rag:search", "security:read", "kpi:read"
+    }
 }
 
 # 6a. Routine Admin actions in FDI Control Center (drafting/warmup/reads — no self-approval)
@@ -146,19 +149,20 @@ allow if {
     tenant_matches
     "ADMIN" in input.actor.roles
     input.action in {
-        "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
-        "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
+        "onboarding:configure", "dmn:read", "dmn:draft", "dmn:dry_run", "dmn:submit",
+        "policy_pack:read", "policy_pack:upload", "policy_rag:search",
+        "prompt:read", "prompt:draft", "prompt:eval", "prompt:submit",
         "ai_endpoint:warmup", "security:read", "kpi:read",
         "webhook:read", "machine_client:read", "materiality:read"
     }
 }
 
-# 6b. High-impact Admin credential & egress mutations require fresh step-up MFA (H7 Option B)
+# 6b. High-impact Admin credential, egress & exit-export mutations require fresh step-up MFA (H7 Option B)
 allow if {
     not role_conflict
     tenant_matches
     "ADMIN" in input.actor.roles
-    input.action in {"webhook:manage", "machine_client:manage"}
+    input.action in {"webhook:manage", "machine_client:manage", "exit_export:request", "config_change:submit"}
     step_up_mfa_ok
 }
 
@@ -170,7 +174,7 @@ allow if {
     input.action in {
         "case:read", "spread:read", "document:read", "job:read",
         "approval:read", "audit:read", "audit:export", "security:read",
-        "config:read_redacted", "materiality:read"
+        "config:read_redacted", "materiality:read", "policy_rag:search", "kpi:read"
     }
 }
 

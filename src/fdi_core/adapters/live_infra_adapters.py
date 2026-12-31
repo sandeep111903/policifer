@@ -20,6 +20,12 @@ from src.fdi_core.ports.interfaces import (
     IntegrationClientSpec,
     IntegrationClientSummary,
 )
+from src.fdi_core.workflows.governance_workflows import (
+    ExitExportInput,
+    GoLiveWorkflowInput,
+    OverlayRecalcInput,
+    PolicyRagIngestionInput,
+)
 from src.fdi_core.workflows.ingestion_workflow import IngestionWorkflowInput
 from src.fdi_core.workflows.webhook_workflow import (
     WebhookDeliveryInput,
@@ -139,6 +145,37 @@ class AwsS3StorageProbeAdapter:
         except Exception:  # noqa: BLE001
             return False
 
+    def ensure_bucket_and_prefix(self, config: dict[str, Any]) -> bool:
+        """Tab 2 `AUTO_CREATE` provisioning: ensure bucket exists (with region constraint) & prefix is reachable."""
+        bucket = str(config.get("repository_name") or "").strip()
+        if not bucket:
+            return False
+        provider = str(config.get("provider") or "AWS_S3")
+        if provider not in {"AWS_S3", "S3_COMPAT"}:
+            return False
+        region = str(config.get("region") or self.default_region)
+        endpoint_url = config.get("endpoint_url") or None
+        prefix = str(config.get("base_prefix") or "").lstrip("/").rstrip("/")
+        try:
+            if self._s3 is not None:
+                client = self._s3
+            else:
+                import boto3
+
+                client = boto3.client("s3", region_name=region, endpoint_url=endpoint_url)
+            try:
+                client.head_bucket(Bucket=bucket)
+            except Exception:  # noqa: BLE001
+                kwargs: dict[str, Any] = {"Bucket": bucket}
+                if region != "us-east-1":
+                    kwargs["CreateBucketConfiguration"] = {"LocationConstraint": region}
+                client.create_bucket(**kwargs)
+            if prefix:
+                client.put_object(Bucket=bucket, Key=f"{prefix}/.fdi-prefix-init", Body=b"ok")
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
 
 class KeycloakAdminRealmAdapter:
     """Idempotently provisions dedicated per-tenant Keycloak realm, 5 FDI roles, and `fdi-core` OIDC client."""
@@ -227,20 +264,54 @@ class KeycloakAdminRealmAdapter:
         with httpx.Client(timeout=10.0) as client:
             return _execute(client)
 
+    def disable_realm(self, realm: str) -> bool:
+        """Disable tenant realm in Keycloak on SUSPEND or OFFBOARD (P1-5)."""
+        def _execute(client: httpx.Client) -> bool:
+            token = self._get_admin_token(client)
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            resp = client.put(
+                f"{self.base_url}/admin/realms/{quote(realm, safe='')}",
+                json={"realm": realm, "enabled": False},
+                headers=headers,
+            )
+            return resp.status_code in {200, 204, 404}
+
+        if self._http_client is not None:
+            return _execute(self._http_client)
+        with httpx.Client(timeout=10.0) as client:
+            return _execute(client)
+
+    def delete_realm_rollback(self, realm: str) -> bool:
+        """Compensating saga rollback deleting partially provisioned realm on create failure (P1-5)."""
+        def _execute(client: httpx.Client) -> bool:
+            token = self._get_admin_token(client)
+            headers = {"Authorization": f"Bearer {token}"}
+            resp = client.delete(f"{self.base_url}/admin/realms/{quote(realm, safe='')}", headers=headers)
+            return resp.status_code in {200, 204, 404}
+
+        if self._http_client is not None:
+            return _execute(self._http_client)
+        with httpx.Client(timeout=10.0) as client:
+            return _execute(client)
+
     # ------------------------------------------------------------------
     # Bank-system (INTEGRATION_CLIENT) confidential clients — `private_key_jwt`
     # ------------------------------------------------------------------
 
     @staticmethod
     def build_integration_client_representation(spec: IntegrationClientSpec) -> dict[str, Any]:
-        """Keycloak client representation: `client_credentials` + PEM-only Signed JWT + FDI claim mappers."""
+        """Keycloak client representation: `client_credentials` + Signed JWT (PEM or SSRF-checked JWKS URL)."""
         attributes: dict[str, str] = {
             "token.endpoint.auth.signing.alg": spec.signing_alg,
             "access.token.lifespan": str(spec.access_token_lifespan_s),
             "fdi.integration_client": "true",
-            "use.jwks.url": "false",
-            "jwt.credential.public.key": str(spec.public_key_spki_b64),
         }
+        if spec.jwks_url:
+            attributes["use.jwks.url"] = "true"
+            attributes["jwks.url"] = str(spec.jwks_url)
+        else:
+            attributes["use.jwks.url"] = "false"
+            attributes["jwt.credential.public.key"] = str(spec.public_key_spki_b64)
 
         def _hardcoded(name: str, value: str, json_type: str) -> dict[str, Any]:
             return {
@@ -688,6 +759,165 @@ class TemporalClientWorkflowAdapter:
                     id=wf_id,
                     task_queue=self.task_queue,
                     execution_timeout=timedelta(hours=grace_hours + 2),
+                )
+            except WorkflowAlreadyStartedError:
+                pass
+            return wf_id
+
+        return str(_run_async_sync(_start()))
+
+    def start_policy_rag_workflow(
+        self,
+        *,
+        tenant_id: str,
+        tenant_slug: str,
+        policy_pack_id: str,
+        job_id: str,
+        storage_object_key: str,
+        file_name: str,
+        document_language: str,
+        correlation_id: str,
+        inline_text_pages: list[str] | None = None,
+    ) -> str:
+        wf_id = f"fdi-policy-rag-{policy_pack_id[:8]}-{job_id[:8]}"
+        wf_input = PolicyRagIngestionInput(
+            tenant_id=tenant_id,
+            policy_pack_id=policy_pack_id,
+            job_id=job_id,
+            storage_object_key=storage_object_key,
+            file_name=file_name,
+            document_language=document_language,
+            correlation_id=correlation_id,
+            inline_text_pages=list(inline_text_pages or []),
+        )
+
+        async def _start() -> str:
+            from temporalio.client import Client
+            from temporalio.exceptions import WorkflowAlreadyStartedError
+
+            client = await Client.connect(self.temporal_address, namespace=f"fdi-{tenant_slug}")
+            try:
+                await client.start_workflow(
+                    "PolicyRagIngestionWorkflow",
+                    wf_input,
+                    id=wf_id,
+                    task_queue=self.task_queue,
+                    execution_timeout=timedelta(minutes=20),
+                )
+            except WorkflowAlreadyStartedError:
+                pass
+            return wf_id
+
+        return str(_run_async_sync(_start()))
+
+    def start_overlay_recalc_workflow(
+        self,
+        *,
+        tenant_id: str,
+        tenant_slug: str,
+        case_id: str,
+        job_id: str,
+        overlay_enabled: bool,
+        policy_pack_id: str | None,
+        correlation_id: str,
+    ) -> str:
+        wf_id = f"fdi-overlay-{case_id[:8]}-{job_id[:8]}"
+        wf_input = OverlayRecalcInput(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            job_id=job_id,
+            overlay_enabled=overlay_enabled,
+            policy_pack_id=policy_pack_id,
+            correlation_id=correlation_id,
+        )
+
+        async def _start() -> str:
+            from temporalio.client import Client
+            from temporalio.exceptions import WorkflowAlreadyStartedError
+
+            client = await Client.connect(self.temporal_address, namespace=f"fdi-{tenant_slug}")
+            try:
+                await client.start_workflow(
+                    "OverlayRecalcWorkflow",
+                    wf_input,
+                    id=wf_id,
+                    task_queue=self.task_queue,
+                    execution_timeout=timedelta(minutes=5),
+                )
+            except WorkflowAlreadyStartedError:
+                pass
+            return wf_id
+
+        return str(_run_async_sync(_start()))
+
+    def start_go_live_workflow(
+        self,
+        *,
+        tenant_id: str,
+        tenant_slug: str,
+        correlation_id: str,
+    ) -> tuple[str, dict[str, Any]]:
+        wf_id = f"fdi-golive-{tenant_slug}-{correlation_id[:8]}"
+        wf_input = GoLiveWorkflowInput(
+            tenant_id=tenant_id,
+            tenant_slug=tenant_slug,
+            correlation_id=correlation_id,
+        )
+
+        async def _exec() -> tuple[str, dict[str, Any]]:
+            from temporalio.client import Client
+
+            client = await Client.connect(self.temporal_address, namespace=f"fdi-{tenant_slug}")
+            res = await client.execute_workflow(
+                "OnboardingGoLiveWorkflow",
+                wf_input,
+                id=wf_id,
+                task_queue=self.task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            return wf_id, {
+                "tenant_id": res.tenant_id,
+                "status": res.status,
+                "checks": dict(res.checks),
+                "temporal_workflow_id": wf_id,
+            }
+
+        return _run_async_sync(_exec())
+
+    def start_exit_export_workflow(
+        self,
+        *,
+        tenant_id: str,
+        tenant_slug: str,
+        approval_id: str,
+        job_id: str,
+        include_documents: bool,
+        include_audit_chain: bool,
+        correlation_id: str,
+    ) -> str:
+        wf_id = f"fdi-exit-export-{approval_id[:8]}-{job_id[:8]}"
+        wf_input = ExitExportInput(
+            tenant_id=tenant_id,
+            tenant_slug=tenant_slug,
+            approval_id=approval_id,
+            job_id=job_id,
+            include_documents=include_documents,
+            include_audit_chain=include_audit_chain,
+            correlation_id=correlation_id,
+        )
+
+        async def _start() -> str:
+            from temporalio.client import Client
+            from temporalio.exceptions import WorkflowAlreadyStartedError
+
+            client = await Client.connect(self.temporal_address, namespace=f"fdi-{tenant_slug}")
+            try:
+                await client.start_workflow(
+                    "ExitExportWorkflow",
+                    wf_input,
+                    id=wf_id,
+                    task_queue=self.task_queue,
+                    execution_timeout=timedelta(minutes=15),
                 )
             except WorkflowAlreadyStartedError:
                 pass

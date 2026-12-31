@@ -18,6 +18,8 @@ class TenantContext:
     sod_enforced: bool = True
     default_language: str = "en"
     supported_languages: tuple[str, ...] = ("en",)
+    country_code: str = "NL"
+    primary_gaap: str = "IFRS"
 
 
 @dataclass(frozen=True)
@@ -33,8 +35,10 @@ class ActorPrincipal:
 
 class TenantRepositoryPort(Protocol):
     def resolve_by_slug(self, slug: str) -> TenantContext | None: ...
+    def get_by_id(self, tenant_id: str) -> TenantContext | None: ...
     def list_active_tenants(self) -> list[TenantContext]: ...
     def create_tenant(self, data: dict[str, Any]) -> TenantContext: ...
+    def delete_tenant_rollback(self, tenant_id: str) -> None: ...
     def update_tenant_status(self, tenant_id: str, status: str) -> TenantContext: ...
     def save_idp_config(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
     def save_storage_config(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
@@ -54,13 +58,14 @@ class SecretStorePort(Protocol):
 
 class StoragePort(Protocol):
     def test_connection(self, config: dict[str, Any]) -> bool: ...
+    def ensure_bucket_and_prefix(self, config: dict[str, Any]) -> bool: ...
 
 
 @dataclass(frozen=True)
 class IntegrationClientSpec:
     """Bank-system (`INTEGRATION_CLIENT`) confidential client provisioned in the tenant's Keycloak realm.
 
-    MVP accepts SPKI PEM public keys only (`public_key_spki_b64` base64 DER SubjectPublicKeyInfo).
+    Supports either SPKI PEM public keys (`public_key_spki_b64`) OR SSRF-validated HTTPS `jwks_url`.
     """
 
     realm: str
@@ -69,7 +74,8 @@ class IntegrationClientSpec:
     signing_alg: str
     allowed_portfolios: tuple[str, ...]
     scopes: tuple[str, ...]
-    public_key_spki_b64: str
+    public_key_spki_b64: str | None = None
+    jwks_url: str | None = None
     access_token_lifespan_s: int = 300
 
 
@@ -92,6 +98,8 @@ class IntegrationClientSummary:
 
 class IdentityProviderPort(Protocol):
     def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]: ...
+    def disable_realm(self, realm: str) -> bool: ...
+    def delete_realm_rollback(self, realm: str) -> bool: ...
 
     def upsert_integration_client(
         self,

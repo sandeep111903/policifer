@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
       - name: Run Ruff lint on fdi_core
-        run: uv run --no-project --python 3.12 --with ruff ruff check src/fdi_core tests/fdi_core scripts/fdi_core
+        run: uv run --no-project --python 3.12 --with ruff ruff check src/fdi_core tests/fdi_core scripts/fdi_core db/alembic/versions/0003_baseline_pack_cols.py
       - name: Run Mypy static type check on src/fdi_core
         env:
           PYTHONPATH: "."
@@ -27,9 +27,9 @@ jobs:
             --with fastapi --with pydantic --with pydantic-settings \
             --with httpx --with defusedxml --with pyyaml \
             --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
-            --with temporalio \
+            --with temporalio --with pypdf \
             mypy --explicit-package-bases src/fdi_core --ignore-missing-imports --no-error-summary
-      - name: Run Sprint 1-4.5 pytest with coverage (>=85% floor, >=90% target) & Temporal Replayer
+      - name: Run Sprint 1-5 pytest with coverage (>=85% floor, >=90% target) & Temporal Replayer
         env:
           PYTHONPATH: "."
         run: |
@@ -37,7 +37,8 @@ jobs:
             --with fastapi --with pydantic --with pydantic-settings \
             --with httpx --with defusedxml --with pyyaml \
             --with "psycopg[binary]" --with "PyJWT[crypto]" --with cryptography --with boto3 \
-            --with temporalio --with pytest --with pytest-asyncio --with pytest-cov \
+            --with temporalio --with pypdf --with alembic --with sqlalchemy \
+            --with pytest --with pytest-asyncio --with pytest-cov \
             python -m pytest \
               tests/fdi_core/test_sprint1_api.py \
               tests/fdi_core/test_sprint2_checks.py \
@@ -49,6 +50,10 @@ jobs:
               tests/fdi_core/test_sprint4_analyst_trust.py \
               tests/fdi_core/test_sprint45_hardening.py \
               tests/fdi_core/test_sprint45_temporal_replay.py \
+              tests/fdi_core/test_sprint5_phase1_packs.py \
+              tests/fdi_core/test_sprint5_temporal_replay.py \
+              tests/fdi_core/test_sprint5_governance.py \
+              tests/fdi_core/test_sprint5_postgres_and_coverage.py \
               --cov=src/fdi_core --cov-report=term-missing --cov-fail-under=85 -v
       - name: Enforce OpenAPI 3.1 Contract Lock (zero uncommitted drift)
         env:
@@ -159,13 +164,13 @@ jobs:
           FDI_BACKUP_PASS: ci_backup_pass
           FDI_KEYCLOAK_DB_PASS: ci_kc_db_pass
         run: sh infra/local/postgres/init-roles.sh
-      - name: Apply Alembic 0001 & 0002 migrations as fdi_migrator
+      - name: Apply Alembic 0001, 0002 & 0003 migrations as fdi_migrator
         env:
           PYTHONPATH: "."
           FDI_MIGRATOR_DATABASE_URL: "postgresql+psycopg://fdi_migrator:ci_migrator_pass@127.0.0.1:5432/fdi_core"
         run: |
           uv run --no-project --python 3.12 \
-            --with alembic --with sqlalchemy --with "psycopg[binary]" --with pyyaml \
+            --with alembic --with sqlalchemy --with "psycopg[binary]" --with pyyaml --with defusedxml \
             alembic -c db/alembic/alembic.ini upgrade head
       - name: Start Keycloak 26 container and wait for readiness
         run: |
@@ -197,8 +202,10 @@ jobs:
             --with fastapi --with pydantic --with pydantic-settings \
             --with httpx --with defusedxml --with pyyaml \
             --with "psycopg[binary]" --with "PyJWT[crypto]" --with cryptography --with boto3 \
-            --with temporalio --with pytest --with pytest-asyncio \
-            python -m pytest tests/fdi_core/test_sprint45_live_integration.py -v
+            --with temporalio --with pypdf --with pytest --with pytest-asyncio \
+            python -m pytest \
+              tests/fdi_core/test_sprint45_live_integration.py \
+              tests/fdi_core/test_sprint5_live_integration.py -v
       - name: Dump Keycloak logs on failure
         if: failure()
         run: docker logs ci-keycloak || true

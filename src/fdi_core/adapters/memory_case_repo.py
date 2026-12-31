@@ -469,6 +469,7 @@ class InMemoryCaseRuntimeRepository:
                     dmn_xml_sha256=p.dmn_xml_sha256,
                     narrative_brief=p.narrative_brief,
                     field_provenance=prov_map,
+                    policy_overlay_ratios=dict(p.policy_overlay_ratios),
                 )
             )
         self._financials[(tenant_id, case_id)] = hydrated

@@ -125,6 +125,44 @@ def _actor_role_for(actor: ActorPrincipal, preferred: tuple[str, ...]) -> str:
     return min(actor.roles) if actor.roles else preferred[0]
 
 
+def resolve_active_materiality_policy(
+    container: AppContainer,
+    tenant_id: str,
+) -> tuple[float, frozenset[str], Literal["PLATFORM_DEFAULT_MVP", "POLICY_OVERLAY_DMN"], bool]:
+    """Read materiality threshold & BCR-sensitive fields from active Policy Overlay DMN (Q1/A1 + M5).
+
+    Fail-closed rule: if a tenant has an active POLICY_OVERLAY DMN whose evaluation/parsing fails,
+    return `(0.0, ..., 'POLICY_OVERLAY_DMN', True)` so EVERY manual edit requires peer review!
+    """
+    from src.fdi_core.validation.baseline_packs import (
+        extract_governance_config_from_xml,
+    )
+
+    gov_repo = getattr(container, "governance", None)
+    if gov_repo is None:
+        return (PLATFORM_DEFAULT_MATERIALITY_PCT, BCR_SENSITIVE_FIELD_IDS, "PLATFORM_DEFAULT_MVP", False)
+
+    overlay_dmn = gov_repo.get_active_policy_overlay_dmn(tenant_id)
+    if overlay_dmn is None:
+        return (PLATFORM_DEFAULT_MATERIALITY_PCT, BCR_SENSITIVE_FIELD_IDS, "PLATFORM_DEFAULT_MVP", False)
+
+    try:
+        ev = container.dmn_engine.evaluate_policy_overlay(inputs={}, dmn_xml=overlay_dmn.dmn_xml)
+        gov_cfg = dict(ev.governance or {})
+        if "materiality_threshold_pct" not in gov_cfg:
+            parsed = extract_governance_config_from_xml(overlay_dmn.dmn_xml)
+            gov_cfg = {
+                "materiality_threshold_pct": str(parsed["materiality_threshold_pct"]),
+                "bcr_sensitive_fields": list(parsed["bcr_sensitive_fields"]),
+            }
+        pct = float(Decimal(str(gov_cfg["materiality_threshold_pct"])))
+        bcr_fields = frozenset(str(x) for x in (gov_cfg.get("bcr_sensitive_fields") or ())) | BCR_SENSITIVE_FIELD_IDS
+        return (pct, bcr_fields, "POLICY_OVERLAY_DMN", False)
+    except Exception:  # noqa: BLE001
+        # Fail closed when active Policy Overlay DMN is unavailable or invalid
+        return (0.0, BCR_SENSITIVE_FIELD_IDS, "POLICY_OVERLAY_DMN", True)
+
+
 def evaluate_override_materiality(
     *,
     field_id: str,
@@ -132,12 +170,16 @@ def evaluate_override_materiality(
     new_value: str,
     failed_tier1_affected_fields: set[str],
     threshold_pct: float = PLATFORM_DEFAULT_MATERIALITY_PCT,
+    bcr_sensitive_fields: frozenset[str] = BCR_SENSITIVE_FIELD_IDS,
+    fail_closed: bool = False,
 ) -> tuple[bool, list[str]]:
     """Determine if a manual figure change requires peer Financial Specialist 4-eyes approval."""
     reasons: list[str] = []
+    if fail_closed:
+        reasons.append("OVERLAY_DMN_UNAVAILABLE_FAIL_CLOSED")
     if field_id in failed_tier1_affected_fields:
         reasons.append("FIELD_FEEDS_TIER1_CHECK")
-    if field_id in BCR_SENSITIVE_FIELD_IDS:
+    if field_id in bcr_sensitive_fields:
         reasons.append("BCR_SENSITIVE_INPUT")
     new_dec = _parse_decimal(new_value, field_label="new_value")
     if old_value is None:
@@ -784,13 +826,16 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
 
             protected_t1 = _tier1_protected_fields(target_period)
             all_reasons: list[str] = []
+            mat_pct, bcr_fields, _mat_src, fail_closed = resolve_active_materiality_policy(container, tenant.tenant_id)
             for chg in proposed_changes:
                 is_mat, f_reasons = evaluate_override_materiality(
                     field_id=str(chg["field_id"]),
                     old_value=chg["old_value"],
                     new_value=str(chg["new_value"]),
                     failed_tier1_affected_fields=protected_t1,
-                    threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
+                    threshold_pct=mat_pct,
+                    bcr_sensitive_fields=bcr_fields,
+                    fail_closed=fail_closed,
                 )
                 if is_mat:
                     for rsn in f_reasons:
@@ -1121,12 +1166,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             target_p = next((p for p in periods if p.period_label == card.period_label), None)
             old_val = target_p.extracted_fields.get(card.field_id) if target_p is not None else None
             protected_t1 = _tier1_protected_fields(target_p) if target_p is not None else set()
+            mat_pct, bcr_fields, _mat_src, fail_closed = resolve_active_materiality_policy(container, tenant.tenant_id)
             is_material, reasons = evaluate_override_materiality(
                 field_id=card.field_id,
                 old_value=old_val,
                 new_value=new_val,
                 failed_tier1_affected_fields=protected_t1,
-                threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
+                threshold_pct=mat_pct,
+                bcr_sensitive_fields=bcr_fields,
+                fail_closed=fail_closed,
             )
             who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
@@ -1297,11 +1345,13 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             tenant_slug=tenant.tenant_slug,
             correlation_id=request.state.correlation_id,
         )
+        mat_pct, bcr_fields, mat_src, _fc = resolve_active_materiality_policy(container, tenant.tenant_id)
         return MaterialityPolicyConfig(
-            materiality_threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
+            materiality_threshold_pct=mat_pct,
             require_peer_for_tier1_fields=True,
             require_peer_for_bcr_inputs=True,
-            source="PLATFORM_DEFAULT_MVP",
+            source=mat_src,
+            bcr_sensitive_fields=sorted(bcr_fields),
         )
 
     @app.post(
@@ -1356,12 +1406,15 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
 
             old_val = target_p.extracted_fields.get(payload.field_id)
             protected_t1 = _tier1_protected_fields(target_p)
+            mat_pct, bcr_fields, _mat_src, fail_closed = resolve_active_materiality_policy(container, tenant.tenant_id)
             is_material, reasons = evaluate_override_materiality(
                 field_id=payload.field_id,
                 old_value=old_val,
                 new_value=payload.new_value,
                 failed_tier1_affected_fields=protected_t1,
-                threshold_pct=PLATFORM_DEFAULT_MATERIALITY_PCT,
+                threshold_pct=mat_pct,
+                bcr_sensitive_fields=bcr_fields,
+                fail_closed=fail_closed,
             )
             who_role = _actor_role_for(actor, ("FINANCIAL_SPECIALIST",))
 
@@ -1812,15 +1865,6 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return ApprovalRequestResponse(**cached_body)
 
         try:
-            # A2/Q3: Reject SYNONYM_PROMOTE decide cleanly until Sprint 5 Governance Inbox lands
-            if appr.request_type == "SYNONYM_PROMOTE":
-                raise FdiProblemError(
-                    status=409,
-                    error_code="SYNONYM_GOVERNANCE_INBOX_PENDING",
-                    title="Conflict",
-                    detail="Synonym promotion DRAFT is recorded; CRO promotion approval activates in Sprint 5 Governance Inbox.",
-                )
-
             checker_role = _actor_role_for(actor, (appr.required_checker_role, "FINANCIAL_SPECIALIST", "CREDIT_RISK_OFFICER"))
 
             # Pre-load case state & check H1/R1 staleness BEFORE DB mutation (DMN calc runs outside tx — H3)
@@ -2131,6 +2175,154 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                             tx=tx,
                         )
                     )
+                elif decided.status == "APPROVED" and decided.request_type in {
+                    "DMN_NEUTRAL_EDIT",
+                    "POLICY_PACK_PROMOTE",
+                    "PROMPT_PROMOTE",
+                    "SYNONYM_PROMOTE",
+                    "CONFIG_CHANGE",
+                    "EXIT_EXPORT",
+                }:
+                    # S5-7 / Q3 / Item 5: Unified CRO 4-eyes governance activations inside the same ACID UoW!
+                    assert container.governance is not None
+                    activated_info: dict[str, Any] = {"request_type": decided.request_type, "target_entity_id": decided.target_entity_id}
+                    if decided.request_type == "DMN_NEUTRAL_EDIT":
+                        act_dmn = container.governance.activate_dmn_model(
+                            tenant.tenant_id, decided.target_entity_id, approved_by_actor_id=actor.sub, tx=tx
+                        )
+                        activated_info["activated_version"] = act_dmn.version
+                    elif decided.request_type == "POLICY_PACK_PROMOTE":
+                        if decided.target_entity_type == "DMN_MODEL":
+                            act_dmn = container.governance.activate_dmn_model(
+                                tenant.tenant_id, decided.target_entity_id, approved_by_actor_id=actor.sub, tx=tx
+                            )
+                            activated_info["activated_version"] = act_dmn.version
+                        else:
+                            act_pp = container.governance.activate_policy_pack(
+                                tenant.tenant_id, decided.target_entity_id, approved_by_actor_id=actor.sub, tx=tx
+                            )
+                            activated_info["activated_version"] = act_pp.version
+                    elif decided.request_type == "PROMPT_PROMOTE":
+                        act_pr = container.governance.activate_prompt(
+                            tenant.tenant_id, decided.target_entity_id, approved_by_actor_id=actor.sub, tx=tx
+                        )
+                        activated_info["activated_version"] = act_pr.version
+                    elif decided.request_type == "SYNONYM_PROMOTE":
+                        act_syn = container.governance.activate_canonical_field_draft(
+                            tenant.tenant_id, decided.target_entity_id, approved_by_actor_id=actor.sub, tx=tx
+                        )
+                        activated_info["field_id"] = act_syn.get("field_id")
+                    elif decided.request_type == "CONFIG_CHANGE":
+                        cfg_type = str(diff.get("target_entity_type") or decided.target_entity_type)
+                        cfg_act = str(diff.get("action") or "UPSERT")
+                        cfg_pay = dict(diff.get("payload") or {})
+                        if cfg_type == "STORAGE_CONFIG" and cfg_pay:
+                            container.tenants.save_storage_config(tenant.tenant_id, cfg_pay)
+                        elif cfg_type == "AI_ENDPOINT" and diff.get("role") and cfg_pay:
+                            container.tenants.save_ai_endpoint(tenant.tenant_id, str(diff["role"]), cfg_pay)
+                        elif cfg_type == "WEBHOOK_SUBSCRIPTION" and cfg_act == "DELETE" and diff.get("target_id"):
+                            container.analyst.deactivate_webhook(tenant.tenant_id, str(diff["target_id"]), tx=tx)
+                        elif cfg_type == "MACHINE_CLIENT" and cfg_act == "DISABLE" and diff.get("target_id"):
+                            container.idp.disable_integration_client(tenant.keycloak_realm, str(diff["target_id"]))
+                        activated_info["config_applied"] = f"{cfg_type}:{cfg_act}"
+                    elif decided.request_type == "EXIT_EXPORT":
+                        exit_job = container.cases.create_job(
+                            tenant.tenant_id,
+                            job_type="EXIT_EXPORT",
+                            case_id=None,
+                            document_id=None,
+                            temporal_workflow_id="pending",
+                            correlation_id=request.state.correlation_id,
+                            created_by=decided.maker_actor_id,
+                        )
+                        activated_info["exit_export_job_id"] = exit_job.job_id
+
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=decided.case_id,
+                        entity_type=f"{decided.request_type}_APPROVED",
+                        entity_id=decided.approval_id,
+                        who_actor_id=decided.maker_actor_id,
+                        who_role=decided.maker_role,
+                        old_value="PENDING_APPROVAL",
+                        new_value="ACTIVE",
+                        why_rationale=payload.rationale,
+                        where_provenance=activated_info,
+                        materiality_flag=True,
+                        dual_control_approver_actor_id=actor.sub,
+                        tx=tx,
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.decided",
+                            subject_id=decided.target_entity_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": decided.approval_id, "decision": "APPROVED", "checker": actor.sub, **activated_info},
+                            tx=tx,
+                        )
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.config.activated",
+                            subject_id=decided.target_entity_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": decided.approval_id, "checker": actor.sub, **activated_info},
+                            tx=tx,
+                        )
+                    )
+                elif decided.status == "REJECTED" and decided.request_type in {
+                    "DMN_NEUTRAL_EDIT",
+                    "POLICY_PACK_PROMOTE",
+                    "PROMPT_PROMOTE",
+                    "SYNONYM_PROMOTE",
+                    "CONFIG_CHANGE",
+                    "EXIT_EXPORT",
+                }:
+                    assert container.governance is not None
+                    if decided.request_type == "DMN_NEUTRAL_EDIT" or (
+                        decided.request_type == "POLICY_PACK_PROMOTE" and decided.target_entity_type == "DMN_MODEL"
+                    ):
+                        container.governance.set_dmn_model_status(
+                            tenant.tenant_id, decided.target_entity_id, status="DRAFT", tx=tx
+                        )
+                    elif decided.request_type == "POLICY_PACK_PROMOTE":
+                        container.governance.update_policy_pack_dmn_and_uris(
+                            tenant.tenant_id, decided.target_entity_id, status="DRAFT", tx=tx
+                        )
+                    elif decided.request_type == "PROMPT_PROMOTE":
+                        container.governance.set_prompt_status(
+                            tenant.tenant_id, decided.target_entity_id, status="DRAFT", tx=tx
+                        )
+                    container.analyst.append_audit_entry(
+                        tenant.tenant_id,
+                        case_id=decided.case_id,
+                        entity_type=f"{decided.request_type}_REJECTED",
+                        entity_id=decided.approval_id,
+                        who_actor_id=actor.sub,
+                        who_role=checker_role,
+                        old_value="PENDING_APPROVAL",
+                        new_value="REJECTED",
+                        why_rationale=payload.rationale,
+                        where_provenance={"approval_id": decided.approval_id, "request_type": decided.request_type},
+                        materiality_flag=True,
+                        dual_control_approver_actor_id=actor.sub,
+                        tx=tx,
+                    )
+                    outbox_batch.append(
+                        _queue_outbox_event_in_tx(
+                            container,
+                            tenant,
+                            event_type="fdi.approval.decided",
+                            subject_id=decided.target_entity_id,
+                            correlation_id=request.state.correlation_id,
+                            data={"approval_id": decided.approval_id, "decision": "REJECTED", "checker": actor.sub},
+                            tx=tx,
+                        )
+                    )
                 elif decided.status == "REJECTED" and decided.case_id is not None:
                     plabel = str(diff.get("period_label") or "")
                     if plabel:
@@ -2185,6 +2377,25 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
 
             decided, outbox_batch = container.analyst.run_in_uow(tenant.tenant_id, _uow_decide)
             _dispatch_outbox_after_commit(container, tenant, outbox_batch)
+
+            # Launch ExitExportWorkflow asynchronously after commit on CRO EXIT_EXPORT approval
+            if decided.status == "APPROVED" and decided.request_type == "EXIT_EXPORT" and container.governance_workflow is not None:
+                exit_job_id: str | None = None
+                for ev in outbox_batch:
+                    ev_data = ev.cloudevent.get("data") or {}
+                    if ev_data.get("exit_export_job_id"):
+                        exit_job_id = str(ev_data["exit_export_job_id"])
+                        break
+                if exit_job_id:
+                    container.governance_workflow.start_exit_export_workflow(
+                        tenant_id=tenant.tenant_id,
+                        tenant_slug=tenant.tenant_slug,
+                        approval_id=decided.approval_id,
+                        job_id=exit_job_id,
+                        include_documents=bool(diff.get("include_documents", True)),
+                        include_audit_chain=bool(diff.get("include_audit_chain", True)),
+                        correlation_id=request.state.correlation_id,
+                    )
 
             out = _to_approval_dto(decided)
             container.idempotency.complete(
@@ -3648,7 +3859,24 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             return MachineClientResponse(**cached_body)
 
         try:
-            spki_b64 = _validate_bank_public_key(payload.public_key_pem, payload.signing_alg)
+            spki_b64: str | None = None
+            resolved_jwks_url: str | None = None
+            key_res_mode: Literal["INLINE_SPKI_PEM", "REMOTE_JWKS_URL"]
+            if payload.jwks_url:
+                from src.fdi_core.security.validators import validate_egress_url
+
+                validate_egress_url(payload.jwks_url, allow_private_vpc=False)
+                # Q4/R5a: DNS-resolved SSRF check blocks private/loopback/IMDS/NAT64 targets before configuring Keycloak
+                container.events.validate_target_url(payload.jwks_url)
+                resolved_jwks_url = payload.jwks_url
+                key_res_mode = "REMOTE_JWKS_URL"
+                key_fp = hashlib.sha256(resolved_jwks_url.encode("utf-8")).hexdigest()
+            else:
+                assert payload.public_key_pem is not None
+                spki_b64 = _validate_bank_public_key(payload.public_key_pem, payload.signing_alg)
+                key_res_mode = "INLINE_SPKI_PEM"
+                key_fp = hashlib.sha256(spki_b64.encode("utf-8")).hexdigest()
+
             spec = IntegrationClientSpec(
                 realm=tenant.keycloak_realm,
                 tenant_slug=tenant.tenant_slug,
@@ -3657,9 +3885,9 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 allowed_portfolios=tuple(sorted(set(payload.allowed_portfolios))),
                 scopes=tuple(payload.scopes),
                 public_key_spki_b64=spki_b64,
+                jwks_url=resolved_jwks_url,
             )
             result = container.idp.upsert_integration_client(spec, replace_existing=payload.replace_existing_key)
-            key_fp = hashlib.sha256(spki_b64.encode("utf-8")).hexdigest()
             audit = container.analyst.append_audit_entry(
                 tenant.tenant_id,
                 case_id=None,
@@ -3672,6 +3900,8 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                     "client_id": payload.client_id,
                     "signing_alg": payload.signing_alg,
                     "key_source": "PUBLIC_KEY",
+                    "key_resolution_mode": key_res_mode,
+                    "jwks_url": resolved_jwks_url,
                     "key_sha256": key_fp,
                     "allowed_portfolios": list(spec.allowed_portfolios),
                     "scopes": list(spec.scopes),
@@ -3687,6 +3917,8 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 realm=result.realm,
                 signing_alg=payload.signing_alg,
                 key_source="PUBLIC_KEY",
+                key_resolution_mode=key_res_mode,
+                jwks_url=resolved_jwks_url,
                 allowed_portfolios=list(spec.allowed_portfolios),
                 scopes=list(spec.scopes),
                 token_endpoint=result.token_endpoint,

@@ -2252,6 +2252,1015 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
       x-fdi-permission: machine_client:manage
+  /fdi-core/v1/admin/baseline-packs:
+    get:
+      tags:
+      - Governance Baseline Packs
+      summary: List Baseline Packs
+      operationId: list_baseline_packs_fdi_core_v1_admin_baseline_packs_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BaselinePackListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:read
+  /fdi-core/v1/admin/baseline-packs/active/current:
+    get:
+      tags:
+      - Governance Baseline Packs
+      summary: Get Active Baseline Pack
+      operationId: get_active_baseline_pack_fdi_core_v1_admin_baseline_packs_active_current_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantActiveBaselineResponse'
+      x-fdi-permission: dmn:read
+  /fdi-core/v1/admin/baseline-packs/{template_key}:
+    get:
+      tags:
+      - Governance Baseline Packs
+      summary: Get Baseline Pack Detail
+      operationId: get_baseline_pack_detail_fdi_core_v1_admin_baseline_packs__template_key__get
+      parameters:
+      - name: template_key
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Template Key
+      - name: version
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 1
+          - type: 'null'
+          title: Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BaselinePackDetailResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:read
+  /fdi-core/v1/admin/baseline-packs/{template_key}/clone:
+    post:
+      tags:
+      - Governance Baseline Packs
+      summary: Clone Baseline Pack To Draft
+      operationId: clone_baseline_pack_to_draft_fdi_core_v1_admin_baseline_packs__template_key__clone_post
+      parameters:
+      - name: template_key
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Template Key
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BaselinePackCloneRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Clone Baseline Pack To Draft Fdi Core V1 Admin Baseline
+                  Packs  Template Key  Clone Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/baseline-packs/upgrade:
+    post:
+      tags:
+      - Governance Baseline Packs
+      summary: Upgrade Baseline Pack
+      operationId: upgrade_baseline_pack_fdi_core_v1_admin_baseline_packs_upgrade_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BaselinePackUpgradeRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BaselinePackUpgradeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:submit
+  /fdi-core/v1/admin/dmn-models/{model_id}/submit:
+    post:
+      tags:
+      - FDI Control Center DMN Studio
+      summary: Submit Dmn Model For Cro Approval
+      operationId: submit_dmn_model_for_cro_approval_fdi_core_v1_admin_dmn_models__model_id__submit_post
+      parameters:
+      - name: model_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Model Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DmnModelSubmitRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DmnModelSubmitResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:submit
+  /fdi-core/v1/admin/benchmark-suite:
+    get:
+      tags:
+      - Benchmark Suite
+      summary: Get Benchmark Suite
+      operationId: get_benchmark_suite_fdi_core_v1_admin_benchmark_suite_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenchmarkSuiteResponse'
+      x-fdi-permission: dmn:read
+  /fdi-core/v1/admin/benchmark-suite/config:
+    put:
+      tags:
+      - Benchmark Suite
+      summary: Update Benchmark Suite Config
+      operationId: update_benchmark_suite_config_fdi_core_v1_admin_benchmark_suite_config_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BenchmarkSuiteConfigRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenchmarkSuiteResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/benchmark-suite/profiles:
+    post:
+      tags:
+      - Benchmark Suite
+      summary: Add Custom Benchmark Profile
+      operationId: add_custom_benchmark_profile_fdi_core_v1_admin_benchmark_suite_profiles_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BenchmarkProfileCreateRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenchmarkTestCaseItem'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/benchmark-suite/synthesize:
+    post:
+      tags:
+      - Benchmark Suite
+      summary: Synthesize Benchmark Profiles
+      operationId: synthesize_benchmark_profiles_fdi_core_v1_admin_benchmark_suite_synthesize_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BenchmarkSynthesizeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenchmarkSynthesizeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/benchmark-suite/pin-snapshot:
+    post:
+      tags:
+      - Benchmark Suite
+      summary: Pin Verified Snapshot To Benchmark Suite
+      operationId: pin_verified_snapshot_to_benchmark_suite_fdi_core_v1_admin_benchmark_suite_pin_snapshot_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BenchmarkPinSnapshotRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenchmarkTestCaseItem'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/benchmark-suite/profiles/{profile_id}:
+    delete:
+      tags:
+      - Benchmark Suite
+      summary: Delete Benchmark Profile
+      operationId: delete_benchmark_profile_fdi_core_v1_admin_benchmark_suite_profiles__profile_id__delete
+      parameters:
+      - name: profile_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Profile Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Delete Benchmark Profile Fdi Core V1 Admin Benchmark
+                  Suite Profiles  Profile Id  Delete
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/policy-packs:
+    get:
+      tags:
+      - Policy Packs & RAG
+      summary: List Policy Packs
+      operationId: list_policy_packs_fdi_core_v1_admin_policy_packs_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPackListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_pack:read
+  /fdi-core/v1/admin/policy-packs/upload-intent:
+    post:
+      tags:
+      - Policy Packs & RAG
+      summary: Create Policy Pack Upload Intent
+      operationId: create_policy_pack_upload_intent_fdi_core_v1_admin_policy_packs_upload_intent_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyPackUploadIntentRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPackUploadIntentResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_pack:upload
+  /fdi-core/v1/admin/policy-packs/{policy_pack_id}/confirm:
+    post:
+      tags:
+      - Policy Packs & RAG
+      summary: Confirm Policy Pack Upload
+      operationId: confirm_policy_pack_upload_fdi_core_v1_admin_policy_packs__policy_pack_id__confirm_post
+      parameters:
+      - name: policy_pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Policy Pack Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyPackConfirmRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPackConfirmResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_pack:upload
+  /fdi-core/v1/admin/policy-packs/{policy_pack_id}/submit:
+    post:
+      tags:
+      - Policy Packs & RAG
+      summary: Submit Policy Pack For Cro Approval
+      operationId: submit_policy_pack_for_cro_approval_fdi_core_v1_admin_policy_packs__policy_pack_id__submit_post
+      parameters:
+      - name: policy_pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Policy Pack Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyPackSubmitRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPackSubmitResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_pack:upload
+  /fdi-core/v1/policy-packs/search:
+    post:
+      tags:
+      - Policy Packs & RAG
+      summary: Search Policy Rag
+      operationId: search_policy_rag_fdi_core_v1_policy_packs_search_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyRagSearchRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyRagSearchResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_rag:search
+  /fdi-core/v1/cases/{case_id}/overlay:
+    patch:
+      tags:
+      - Policy Overlay
+      summary: Patch Case Overlay
+      operationId: patch_case_overlay_fdi_core_v1_cases__case_id__overlay_patch
+      parameters:
+      - name: case_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Case Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaseOverlayPatchRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseOverlayAcceptedResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: overlay:toggle
+  /fdi-core/v1/admin/prompts:
+    get:
+      tags:
+      - Prompt Registry
+      summary: List Prompts
+      operationId: list_prompts_fdi_core_v1_admin_prompts_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: prompt:read
+  /fdi-core/v1/admin/prompts/draft:
+    post:
+      tags:
+      - Prompt Registry
+      summary: Create Prompt Draft
+      operationId: create_prompt_draft_fdi_core_v1_admin_prompts_draft_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromptDraftCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptRecordResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: prompt:draft
+  /fdi-core/v1/admin/prompts/{prompt_id}/evaluate:
+    post:
+      tags:
+      - Prompt Registry
+      summary: Evaluate Prompt Draft Route
+      operationId: evaluate_prompt_draft_route_fdi_core_v1_admin_prompts__prompt_id__evaluate_post
+      parameters:
+      - name: prompt_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Prompt Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptEvaluateResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: prompt:eval
+  /fdi-core/v1/admin/prompts/{prompt_id}/submit:
+    post:
+      tags:
+      - Prompt Registry
+      summary: Submit Prompt For Cro Approval
+      operationId: submit_prompt_for_cro_approval_fdi_core_v1_admin_prompts__prompt_id__submit_post
+      parameters:
+      - name: prompt_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Prompt Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromptSubmitRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptGovernanceSubmissionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: prompt:submit
+  /fdi-core/v1/admin/prompts/{prompt_id}/rollback:
+    post:
+      tags:
+      - Prompt Registry
+      summary: Rollback Prompt Version
+      operationId: rollback_prompt_version_fdi_core_v1_admin_prompts__prompt_id__rollback_post
+      parameters:
+      - name: prompt_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Prompt Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromptRollbackRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptGovernanceSubmissionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: prompt:submit
+  /fdi-core/v1/admin/config-changes:
+    post:
+      tags:
+      - Governance Config Changes
+      summary: Submit Governed Config Change
+      operationId: submit_governed_config_change_fdi_core_v1_admin_config_changes_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigChangeSubmitRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigChangePendingResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: config_change:submit
+  /fdi-core/v1/admin/security/vulnerabilities:
+    get:
+      tags:
+      - Security & Compliance
+      summary: Get Security Vulnerabilities
+      operationId: get_security_vulnerabilities_fdi_core_v1_admin_security_vulnerabilities_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityVulnerabilitiesResponse'
+      x-fdi-permission: security:read
+  /fdi-core/v1/admin/security/sbom:
+    get:
+      tags:
+      - Security & Compliance
+      summary: Get Security Sbom
+      operationId: get_security_sbom_fdi_core_v1_admin_security_sbom_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecuritySbomResponse'
+      x-fdi-permission: security:read
+  /fdi-core/v1/admin/metrics/kpis:
+    get:
+      tags:
+      - Security & Compliance
+      summary: Get Kpi Metrics
+      operationId: get_kpi_metrics_fdi_core_v1_admin_metrics_kpis_get
+      parameters:
+      - name: window_days
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 365
+          minimum: 1
+          default: 30
+          title: Window Days
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KpiMetricsResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: kpi:read
+  /fdi-core/v1/audit/export:
+    get:
+      tags:
+      - Audit & Compliance
+      summary: Export Worm Audit Chain
+      operationId: export_worm_audit_chain_fdi_core_v1_audit_export_get
+      parameters:
+      - name: from_utc
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From Utc
+      - name: to_utc
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: To Utc
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditExportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: audit:export
+  /fdi-core/v1/admin/exit-export:
+    post:
+      tags:
+      - Security & Compliance
+      summary: Request Dora Exit Export
+      operationId: request_dora_exit_export_fdi_core_v1_admin_exit_export_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExitExportRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExitExportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: exit_export:request
+  /fdi-platform/v1/tenants/{tenant_id}/offboard:
+    post:
+      tags:
+      - Platform Control Plane
+      summary: Offboard Tenant
+      operationId: offboard_tenant_fdi_platform_v1_tenants__tenant_id__offboard_post
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Tenant Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantLifecycleActionRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantLifecycleActionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: platform:tenant:offboard
+  /fdi-platform/v1/break-glass:
+    post:
+      tags:
+      - Platform Control Plane
+      summary: Start Break Glass Session
+      operationId: start_break_glass_session_fdi_platform_v1_break_glass_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BreakGlassRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BreakGlassResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: platform:break_glass
 components:
   schemas:
     ApprovalDecisionRequest:
@@ -2367,6 +3376,54 @@ components:
       - maker_role
       - status
       title: ApprovalRequestResponse
+    AuditExportResponse:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        exported_by:
+          type: string
+          title: Exported By
+        from_utc:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From Utc
+        to_utc:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: To Utc
+        entry_count:
+          type: integer
+          title: Entry Count
+        chain_verified:
+          type: boolean
+          title: Chain Verified
+        chain_head_hash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Chain Head Hash
+        export_sha256:
+          type: string
+          title: Export Sha256
+        entries:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Entries
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - exported_by
+      - entry_count
+      - chain_verified
+      - export_sha256
+      - entries
+      title: AuditExportResponse
     AuditLogEntryResponse:
       properties:
         audit_id:
@@ -2468,6 +3525,524 @@ components:
       required:
       - entries
       title: AuditLogListResponse
+    BaselinePackCloneRequest:
+      properties:
+        model_key:
+          anyOf:
+          - type: string
+            maxLength: 80
+            minLength: 3
+          - type: 'null'
+          title: Model Key
+      additionalProperties: false
+      type: object
+      title: BaselinePackCloneRequest
+    BaselinePackDetailResponse:
+      properties:
+        template_key:
+          type: string
+          title: Template Key
+        version:
+          type: integer
+          title: Version
+        release_tag:
+          type: string
+          title: Release Tag
+        country_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country Code
+        primary_gaap:
+          type: string
+          title: Primary Gaap
+        effective_from:
+          type: string
+          title: Effective From
+        effective_to:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Effective To
+        display_name:
+          type: string
+          title: Display Name
+        xml_sha256:
+          type: string
+          title: Xml Sha256
+        source_references:
+          items:
+            additionalProperties:
+              type: string
+            type: object
+          type: array
+          title: Source References
+        synonym_count:
+          type: integer
+          title: Synonym Count
+          default: 0
+        regulatory_notes:
+          type: string
+          title: Regulatory Notes
+          default: ''
+        dmn_xml:
+          type: string
+          title: Dmn Xml
+        synonym_pack:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+          title: Synonym Pack
+      additionalProperties: false
+      type: object
+      required:
+      - template_key
+      - version
+      - release_tag
+      - primary_gaap
+      - effective_from
+      - display_name
+      - xml_sha256
+      - dmn_xml
+      title: BaselinePackDetailResponse
+    BaselinePackListResponse:
+      properties:
+        packs:
+          items:
+            $ref: '#/components/schemas/BaselinePackSummary'
+          type: array
+          title: Packs
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      additionalProperties: false
+      type: object
+      required:
+      - packs
+      title: BaselinePackListResponse
+    BaselinePackSummary:
+      properties:
+        template_key:
+          type: string
+          title: Template Key
+        version:
+          type: integer
+          title: Version
+        release_tag:
+          type: string
+          title: Release Tag
+        country_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country Code
+        primary_gaap:
+          type: string
+          title: Primary Gaap
+        effective_from:
+          type: string
+          title: Effective From
+        effective_to:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Effective To
+        display_name:
+          type: string
+          title: Display Name
+        xml_sha256:
+          type: string
+          title: Xml Sha256
+        source_references:
+          items:
+            additionalProperties:
+              type: string
+            type: object
+          type: array
+          title: Source References
+        synonym_count:
+          type: integer
+          title: Synonym Count
+          default: 0
+        regulatory_notes:
+          type: string
+          title: Regulatory Notes
+          default: ''
+      additionalProperties: false
+      type: object
+      required:
+      - template_key
+      - version
+      - release_tag
+      - primary_gaap
+      - effective_from
+      - display_name
+      - xml_sha256
+      title: BaselinePackSummary
+    BaselinePackUpgradeRequest:
+      properties:
+        target_template_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Template Key
+        target_version:
+          anyOf:
+          - type: integer
+            minimum: 1.0
+          - type: 'null'
+          title: Target Version
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      title: BaselinePackUpgradeRequest
+    BaselinePackUpgradeResponse:
+      properties:
+        draft_model_id:
+          type: string
+          title: Draft Model Id
+        approval_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approval Id
+        status:
+          type: string
+          title: Status
+        target_template_key:
+          type: string
+          title: Target Template Key
+        target_version:
+          type: integer
+          title: Target Version
+        target_release_tag:
+          type: string
+          title: Target Release Tag
+        diff_summary:
+          additionalProperties: true
+          type: object
+          title: Diff Summary
+        has_conflicts:
+          type: boolean
+          title: Has Conflicts
+      additionalProperties: false
+      type: object
+      required:
+      - draft_model_id
+      - status
+      - target_template_key
+      - target_version
+      - target_release_tag
+      - diff_summary
+      - has_conflicts
+      title: BaselinePackUpgradeResponse
+    BenchmarkPinSnapshotRequest:
+      properties:
+        snapshot_id:
+          type: string
+          maxLength: 64
+          minLength: 8
+          title: Snapshot Id
+        label:
+          type: string
+          maxLength: 120
+          title: Label
+          default: ''
+      additionalProperties: false
+      type: object
+      required:
+      - snapshot_id
+      title: BenchmarkPinSnapshotRequest
+    BenchmarkProfileCreateRequest:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 3
+          title: Name
+        segment:
+          type: string
+          enum:
+          - SME_GENERAL
+          - FOOD_AGRI
+          - COMMERCIAL_REAL_ESTATE
+          - STARTER
+          - FACTORING
+          - CUSTOM
+          title: Segment
+          default: CUSTOM
+        country_code:
+          anyOf:
+          - type: string
+            pattern: ^[A-Z]{2}$
+          - type: 'null'
+          title: Country Code
+        description:
+          type: string
+          maxLength: 500
+          title: Description
+          default: ''
+        inputs:
+          additionalProperties: true
+          type: object
+          title: Inputs
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - inputs
+      title: BenchmarkProfileCreateRequest
+    BenchmarkSuiteConfigRequest:
+      properties:
+        target_segments:
+          items:
+            type: string
+            enum:
+            - SME_GENERAL
+            - FOOD_AGRI
+            - COMMERCIAL_REAL_ESTATE
+            - STARTER
+            - FACTORING
+            - CUSTOM
+          type: array
+          maxItems: 6
+          minItems: 1
+          title: Target Segments
+        dry_run_tolerance_pct:
+          type: string
+          pattern: ^\d+(\.\d{1,4})?$
+          title: Dry Run Tolerance Pct
+          default: '2.0'
+      additionalProperties: false
+      type: object
+      required:
+      - target_segments
+      title: BenchmarkSuiteConfigRequest
+    BenchmarkSuiteResponse:
+      properties:
+        target_segments:
+          items:
+            type: string
+          type: array
+          title: Target Segments
+        dry_run_tolerance_pct:
+          type: string
+          title: Dry Run Tolerance Pct
+        auto_assigned_golden_count:
+          type: integer
+          title: Auto Assigned Golden Count
+        profiles:
+          items:
+            $ref: '#/components/schemas/BenchmarkTestCaseItem'
+          type: array
+          title: Profiles
+      additionalProperties: false
+      type: object
+      required:
+      - target_segments
+      - dry_run_tolerance_pct
+      - auto_assigned_golden_count
+      - profiles
+      title: BenchmarkSuiteResponse
+    BenchmarkSynthesizeRequest:
+      properties:
+        segment:
+          type: string
+          enum:
+          - SME_GENERAL
+          - FOOD_AGRI
+          - COMMERCIAL_REAL_ESTATE
+          - STARTER
+          - FACTORING
+          - CUSTOM
+          title: Segment
+          default: SME_GENERAL
+        country_code:
+          anyOf:
+          - type: string
+            pattern: ^[A-Z]{2}$
+          - type: 'null'
+          title: Country Code
+        scenario_hint:
+          type: string
+          maxLength: 400
+          title: Scenario Hint
+          default: ''
+        count:
+          type: integer
+          maximum: 5.0
+          minimum: 1.0
+          title: Count
+          default: 1
+        auto_pin:
+          type: boolean
+          title: Auto Pin
+          default: false
+      additionalProperties: false
+      type: object
+      title: BenchmarkSynthesizeRequest
+    BenchmarkSynthesizeResponse:
+      properties:
+        candidates:
+          items:
+            $ref: '#/components/schemas/BenchmarkTestCaseItem'
+          type: array
+          title: Candidates
+        rejected_count:
+          type: integer
+          title: Rejected Count
+        auto_repaired_count:
+          type: integer
+          title: Auto Repaired Count
+        deterministic_engine:
+          type: string
+          title: Deterministic Engine
+          default: kie-dmn-1.5
+      additionalProperties: false
+      type: object
+      required:
+      - candidates
+      - rejected_count
+      - auto_repaired_count
+      title: BenchmarkSynthesizeResponse
+    BenchmarkTestCaseItem:
+      properties:
+        profile_id:
+          type: string
+          title: Profile Id
+        source:
+          type: string
+          enum:
+          - BUILT_IN_GOLDEN
+          - CUSTOM
+          - LLM_SYNTHESIZED
+          - PINNED_SNAPSHOT
+          title: Source
+        name:
+          type: string
+          title: Name
+        segment:
+          type: string
+          title: Segment
+        country_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country Code
+        checks_passed:
+          type: boolean
+          title: Checks Passed
+        failed_check_ids:
+          items:
+            type: string
+          type: array
+          title: Failed Check Ids
+        inputs:
+          additionalProperties: true
+          type: object
+          title: Inputs
+        expected_ratios:
+          additionalProperties: true
+          type: object
+          title: Expected Ratios
+        snapshot_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Snapshot Id
+        created_at:
+          type: string
+          title: Created At
+      additionalProperties: false
+      type: object
+      required:
+      - profile_id
+      - source
+      - name
+      - segment
+      - checks_passed
+      - created_at
+      title: BenchmarkTestCaseItem
+    BreakGlassRequest:
+      properties:
+        tenant_slug:
+          type: string
+          maxLength: 32
+          minLength: 3
+          title: Tenant Slug
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 10
+          title: Rationale
+        co_authorizer_actor_id:
+          type: string
+          maxLength: 120
+          minLength: 3
+          title: Co Authorizer Actor Id
+        duration_minutes:
+          type: integer
+          maximum: 120.0
+          minimum: 5.0
+          title: Duration Minutes
+          default: 30
+        access_mode:
+          type: string
+          const: READ_ONLY
+          title: Access Mode
+          default: READ_ONLY
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_slug
+      - rationale
+      - co_authorizer_actor_id
+      title: BreakGlassRequest
+    BreakGlassResponse:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        tenant_slug:
+          type: string
+          title: Tenant Slug
+        operator_actor_id:
+          type: string
+          title: Operator Actor Id
+        co_authorizer_actor_id:
+          type: string
+          title: Co Authorizer Actor Id
+        access_mode:
+          type: string
+          const: READ_ONLY
+          title: Access Mode
+          default: READ_ONLY
+        expires_at:
+          type: string
+          title: Expires At
+        auditor_notified:
+          type: boolean
+          title: Auditor Notified
+      additionalProperties: false
+      type: object
+      required:
+      - session_id
+      - tenant_slug
+      - operator_actor_id
+      - co_authorizer_actor_id
+      - expires_at
+      - auditor_notified
+      title: BreakGlassResponse
     CarryOverApplyRequest:
       properties:
         periods:
@@ -2608,6 +4183,63 @@ components:
       required:
       - cases
       title: CaseListResponse
+    CaseOverlayAcceptedResponse:
+      properties:
+        status:
+          type: string
+          const: ACCEPTED
+          title: Status
+          default: ACCEPTED
+        case_id:
+          type: string
+          title: Case Id
+        case_row_version:
+          type: integer
+          title: Case Row Version
+        overlay_enabled:
+          type: boolean
+          title: Overlay Enabled
+        policy_pack_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Policy Pack Id
+        job_id:
+          type: string
+          title: Job Id
+        temporal_workflow_id:
+          type: string
+          title: Temporal Workflow Id
+      additionalProperties: false
+      type: object
+      required:
+      - case_id
+      - case_row_version
+      - overlay_enabled
+      - job_id
+      - temporal_workflow_id
+      title: CaseOverlayAcceptedResponse
+    CaseOverlayPatchRequest:
+      properties:
+        overlay_enabled:
+          type: boolean
+          title: Overlay Enabled
+        policy_pack_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Policy Pack Id
+        case_inputs:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Case Inputs
+      additionalProperties: false
+      type: object
+      required:
+      - overlay_enabled
+      title: CaseOverlayPatchRequest
     CaseResponse:
       properties:
         case_id:
@@ -2725,6 +4357,79 @@ components:
       - embedding_model
       - hits
       title: CaseSearchResponse
+    ConfigChangePendingResponse:
+      properties:
+        status:
+          type: string
+          const: PENDING_APPROVAL
+          title: Status
+          default: PENDING_APPROVAL
+        approval_id:
+          type: string
+          title: Approval Id
+        request_type:
+          type: string
+          const: CONFIG_CHANGE
+          title: Request Type
+          default: CONFIG_CHANGE
+        required_checker_role:
+          type: string
+          const: CREDIT_RISK_OFFICER
+          title: Required Checker Role
+          default: CREDIT_RISK_OFFICER
+        target_entity_type:
+          type: string
+          title: Target Entity Type
+        detail:
+          type: string
+          title: Detail
+      additionalProperties: false
+      type: object
+      required:
+      - approval_id
+      - target_entity_type
+      - detail
+      title: ConfigChangePendingResponse
+    ConfigChangeSubmitRequest:
+      properties:
+        target_entity_type:
+          type: string
+          enum:
+          - STORAGE_CONFIG
+          - AI_ENDPOINT
+          - WEBHOOK_SUBSCRIPTION
+          - MACHINE_CLIENT
+          title: Target Entity Type
+        action:
+          type: string
+          enum:
+          - UPSERT
+          - DELETE
+          - ROTATE_SECRET
+          - DISABLE
+          title: Action
+        target_id:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Target Id
+        payload:
+          additionalProperties: true
+          type: object
+          title: Payload
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - target_entity_type
+      - action
+      - rationale
+      title: ConfigChangeSubmitRequest
     ConfirmUploadResponse:
       properties:
         document_id:
@@ -3237,6 +4942,49 @@ components:
       required:
       - models
       title: DmnModelListResponse
+    DmnModelSubmitRequest:
+      properties:
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      title: DmnModelSubmitRequest
+    DmnModelSubmitResponse:
+      properties:
+        model_id:
+          type: string
+          title: Model Id
+        approval_id:
+          type: string
+          title: Approval Id
+        status:
+          type: string
+          const: PENDING_APPROVAL
+          title: Status
+          default: PENDING_APPROVAL
+        request_type:
+          type: string
+          enum:
+          - DMN_NEUTRAL_EDIT
+          - POLICY_PACK_PROMOTE
+          title: Request Type
+        required_checker_role:
+          type: string
+          const: CREDIT_RISK_OFFICER
+          title: Required Checker Role
+          default: CREDIT_RISK_OFFICER
+      additionalProperties: false
+      type: object
+      required:
+      - model_id
+      - approval_id
+      - request_type
+      title: DmnModelSubmitResponse
     DmnModelSummary:
       properties:
         model_id:
@@ -3451,6 +5199,51 @@ components:
       required:
       - endpoints
       title: EndpointStatusListResponse
+    ExitExportRequest:
+      properties:
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+        include_documents:
+          type: boolean
+          title: Include Documents
+          default: true
+        include_audit_chain:
+          type: boolean
+          title: Include Audit Chain
+          default: true
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      title: ExitExportRequest
+    ExitExportResponse:
+      properties:
+        approval_id:
+          type: string
+          title: Approval Id
+        status:
+          type: string
+          const: PENDING_APPROVAL
+          title: Status
+          default: PENDING_APPROVAL
+        required_checker_role:
+          type: string
+          const: CREDIT_RISK_OFFICER
+          title: Required Checker Role
+          default: CREDIT_RISK_OFFICER
+        request_type:
+          type: string
+          const: EXIT_EXPORT
+          title: Request Type
+          default: EXIT_EXPORT
+      additionalProperties: false
+      type: object
+      required:
+      - approval_id
+      title: ExitExportResponse
     ExtractedRowItem:
       properties:
         table_row_id:
@@ -3644,6 +5437,66 @@ components:
       - step_name
       - status
       title: JobStepResponse
+    KpiMetricSummary:
+      properties:
+        metric_name:
+          type: string
+          title: Metric Name
+        count:
+          type: integer
+          title: Count
+        avg_value:
+          type: string
+          title: Avg Value
+        min_value:
+          type: string
+          title: Min Value
+        max_value:
+          type: string
+          title: Max Value
+        latest_value:
+          type: string
+          title: Latest Value
+        latest_recorded_at:
+          type: string
+          title: Latest Recorded At
+      additionalProperties: false
+      type: object
+      required:
+      - metric_name
+      - count
+      - avg_value
+      - min_value
+      - max_value
+      - latest_value
+      - latest_recorded_at
+      title: KpiMetricSummary
+    KpiMetricsResponse:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        window_days:
+          type: integer
+          title: Window Days
+        metrics:
+          items:
+            $ref: '#/components/schemas/KpiMetricSummary'
+          type: array
+          title: Metrics
+        recent_events:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Recent Events
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - window_days
+      - metrics
+      title: KpiMetricsResponse
     MachineClientCreateRequest:
       properties:
         client_id:
@@ -3660,10 +5513,19 @@ components:
           title: Signing Alg
           default: RS256
         public_key_pem:
-          type: string
-          maxLength: 8192
-          minLength: 32
+          anyOf:
+          - type: string
+            maxLength: 8192
+            minLength: 32
+          - type: 'null'
           title: Public Key Pem
+        jwks_url:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 12
+          - type: 'null'
+          title: Jwks Url
         allowed_portfolios:
           items:
             type: string
@@ -3684,17 +5546,16 @@ components:
       type: object
       required:
       - client_id
-      - public_key_pem
       - allowed_portfolios
       title: MachineClientCreateRequest
       description: 'Register a bank system (e.g. Pega / LOS) as a confidential client
         in the tenant''s Keycloak realm.
 
 
-        MVP accepts SPKI PEM public keys only (`RSA >= 2048` for RS256 or `EC P-256`
-        for ES256);
+        Accepts either an inline SPKI PEM public key (`public_key_pem`) OR an SSRF-validated
+        HTTPS
 
-        remote `jwks_url` with SSRF resolution pinning is scheduled for Sprint 5.'
+        `jwks_url` (mutually exclusive).'
     MachineClientDisableResponse:
       properties:
         client_id:
@@ -3800,6 +5661,18 @@ components:
           const: PUBLIC_KEY
           title: Key Source
           default: PUBLIC_KEY
+        key_resolution_mode:
+          type: string
+          enum:
+          - INLINE_SPKI_PEM
+          - REMOTE_JWKS_URL
+          title: Key Resolution Mode
+          default: INLINE_SPKI_PEM
+        jwks_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Jwks Url
         allowed_portfolios:
           items:
             type: string
@@ -3859,11 +5732,16 @@ components:
           - POLICY_OVERLAY_DMN
           title: Source
           default: PLATFORM_DEFAULT_MVP
+        bcr_sensitive_fields:
+          items:
+            type: string
+          type: array
+          title: Bcr Sensitive Fields
       additionalProperties: false
       type: object
       title: MaterialityPolicyConfig
       description: Read-only active materiality policy (fixed 5.0% platform default
-        in Sprint 4.5; governed Policy Overlay DMN in Sprint 5).
+        or governed Policy Overlay DMN).
     MeResponse:
       properties:
         sub:
@@ -4028,6 +5906,11 @@ components:
             const: PASS
           type: object
           title: Checks
+        temporal_workflow_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Temporal Workflow Id
       additionalProperties: false
       type: object
       required:
@@ -4153,6 +6036,18 @@ components:
           - CUSTOM
           title: Fiscal Year Convention
           default: CALENDAR
+        target_segments:
+          items:
+            type: string
+          type: array
+          maxItems: 6
+          minItems: 1
+          title: Target Segments
+        dry_run_tolerance_pct:
+          type: string
+          pattern: ^\d+(\.\d{1,4})?$
+          title: Dry Run Tolerance Pct
+          default: '2.0'
       additionalProperties: false
       type: object
       title: OnboardingDefaultsRequest
@@ -4167,6 +6062,18 @@ components:
         prompt_pack_version:
           type: integer
           title: Prompt Pack Version
+        baseline_pack_key:
+          type: string
+          title: Baseline Pack Key
+          default: neutral-health-ifrs
+        baseline_release_tag:
+          type: string
+          title: Baseline Release Tag
+          default: v1.0.0
+        assigned_golden_vectors:
+          type: integer
+          title: Assigned Golden Vectors
+          default: 22
       additionalProperties: false
       type: object
       required:
@@ -4568,6 +6475,10 @@ components:
           - type: string
           - type: 'null'
           title: Narrative Brief
+        policy_overlay_ratios:
+          additionalProperties: true
+          type: object
+          title: Policy Overlay Ratios
       additionalProperties: false
       type: object
       required:
@@ -4583,6 +6494,583 @@ components:
       - dmn_model_name
       - dmn_xml_sha256
       title: PeriodFinancialsResponse
+    PolicyPackConfirmRequest:
+      properties:
+        storage_object_key:
+          type: string
+          maxLength: 500
+          minLength: 5
+          title: Storage Object Key
+        sha256:
+          type: string
+          pattern: ^[0-9a-fA-F]{64}$
+          title: Sha256
+        file_name:
+          type: string
+          maxLength: 240
+          minLength: 3
+          title: File Name
+        dmn_xml:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dmn Xml
+        inline_text_pages:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Inline Text Pages
+      additionalProperties: false
+      type: object
+      required:
+      - storage_object_key
+      - sha256
+      - file_name
+      title: PolicyPackConfirmRequest
+    PolicyPackConfirmResponse:
+      properties:
+        policy_pack_id:
+          type: string
+          title: Policy Pack Id
+        job_id:
+          type: string
+          title: Job Id
+        temporal_workflow_id:
+          type: string
+          title: Temporal Workflow Id
+        status:
+          type: string
+          title: Status
+        chunk_count:
+          type: integer
+          title: Chunk Count
+          default: 0
+        dmn_model_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dmn Model Id
+      additionalProperties: false
+      type: object
+      required:
+      - policy_pack_id
+      - job_id
+      - temporal_workflow_id
+      - status
+      title: PolicyPackConfirmResponse
+    PolicyPackListResponse:
+      properties:
+        policy_packs:
+          items:
+            $ref: '#/components/schemas/PolicyPackSummary'
+          type: array
+          title: Policy Packs
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      additionalProperties: false
+      type: object
+      required:
+      - policy_packs
+      title: PolicyPackListResponse
+    PolicyPackSubmitRequest:
+      properties:
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      title: PolicyPackSubmitRequest
+    PolicyPackSubmitResponse:
+      properties:
+        policy_pack_id:
+          type: string
+          title: Policy Pack Id
+        approval_id:
+          type: string
+          title: Approval Id
+        status:
+          type: string
+          const: PENDING_APPROVAL
+          title: Status
+          default: PENDING_APPROVAL
+        required_checker_role:
+          type: string
+          const: CREDIT_RISK_OFFICER
+          title: Required Checker Role
+          default: CREDIT_RISK_OFFICER
+      additionalProperties: false
+      type: object
+      required:
+      - policy_pack_id
+      - approval_id
+      title: PolicyPackSubmitResponse
+    PolicyPackSummary:
+      properties:
+        policy_pack_id:
+          type: string
+          title: Policy Pack Id
+        pack_code:
+          type: string
+          title: Pack Code
+        version:
+          type: integer
+          title: Version
+        document_language:
+          type: string
+          title: Document Language
+        effective_from:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Effective From
+        dmn_model_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dmn Model Id
+        source_document_uris:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Source Document Uris
+        chunk_count:
+          type: integer
+          title: Chunk Count
+          default: 0
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - PENDING_APPROVAL
+          - ACTIVE
+          - RETIRED
+          title: Status
+        row_version:
+          type: integer
+          title: Row Version
+          default: 1
+        created_by_actor_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created By Actor Id
+        approved_by_actor_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Approved By Actor Id
+      additionalProperties: false
+      type: object
+      required:
+      - policy_pack_id
+      - pack_code
+      - version
+      - document_language
+      - status
+      title: PolicyPackSummary
+    PolicyPackUploadIntentRequest:
+      properties:
+        pack_code:
+          type: string
+          maxLength: 80
+          minLength: 2
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{1,79}$
+          title: Pack Code
+        file_name:
+          type: string
+          maxLength: 240
+          minLength: 3
+          title: File Name
+        size_bytes:
+          type: integer
+          maximum: 262144000.0
+          minimum: 1.0
+          title: Size Bytes
+        sha256:
+          type: string
+          pattern: ^[0-9a-fA-F]{64}$
+          title: Sha256
+        mime_type:
+          type: string
+          const: application/pdf
+          title: Mime Type
+          default: application/pdf
+        document_language:
+          type: string
+          maxLength: 10
+          minLength: 2
+          title: Document Language
+          default: en
+        effective_from:
+          anyOf:
+          - type: string
+            pattern: ^\d{4}-\d{2}-\d{2}$
+          - type: 'null'
+          title: Effective From
+        dmn_xml:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dmn Xml
+      additionalProperties: false
+      type: object
+      required:
+      - pack_code
+      - file_name
+      - size_bytes
+      - sha256
+      title: PolicyPackUploadIntentRequest
+    PolicyPackUploadIntentResponse:
+      properties:
+        policy_pack_id:
+          type: string
+          title: Policy Pack Id
+        pack_code:
+          type: string
+          title: Pack Code
+        version:
+          type: integer
+          title: Version
+        storage_object_key:
+          type: string
+          title: Storage Object Key
+        presigned_post:
+          additionalProperties: true
+          type: object
+          title: Presigned Post
+        max_size_bytes:
+          type: integer
+          title: Max Size Bytes
+          default: 262144000
+        expires_in_seconds:
+          type: integer
+          title: Expires In Seconds
+          default: 600
+      additionalProperties: false
+      type: object
+      required:
+      - policy_pack_id
+      - pack_code
+      - version
+      - storage_object_key
+      - presigned_post
+      title: PolicyPackUploadIntentResponse
+    PolicyRagSearchHit:
+      properties:
+        chunk_id:
+          type: string
+          title: Chunk Id
+        policy_pack_id:
+          type: string
+          title: Policy Pack Id
+        source_file_name:
+          type: string
+          title: Source File Name
+        document_language:
+          type: string
+          title: Document Language
+        section_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Section Path
+        page_no:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Page No
+        chunk_index:
+          type: integer
+          title: Chunk Index
+        score:
+          type: number
+          title: Score
+        vector_score:
+          type: number
+          title: Vector Score
+        fts_score:
+          type: number
+          title: Fts Score
+        snippet:
+          type: string
+          title: Snippet
+        citation_label:
+          type: string
+          title: Citation Label
+      additionalProperties: false
+      type: object
+      required:
+      - chunk_id
+      - policy_pack_id
+      - source_file_name
+      - document_language
+      - chunk_index
+      - score
+      - vector_score
+      - fts_score
+      - snippet
+      - citation_label
+      title: PolicyRagSearchHit
+    PolicyRagSearchRequest:
+      properties:
+        query:
+          type: string
+          maxLength: 500
+          minLength: 2
+          title: Query
+        policy_pack_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Policy Pack Id
+        document_language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Language
+        include_regulatory_reference:
+          type: boolean
+          title: Include Regulatory Reference
+          default: false
+        top_k:
+          type: integer
+          maximum: 50.0
+          minimum: 1.0
+          title: Top K
+          default: 10
+      additionalProperties: false
+      type: object
+      required:
+      - query
+      title: PolicyRagSearchRequest
+    PolicyRagSearchResponse:
+      properties:
+        query:
+          type: string
+          title: Query
+        hits:
+          items:
+            $ref: '#/components/schemas/PolicyRagSearchHit'
+          type: array
+          title: Hits
+        total_hits:
+          type: integer
+          title: Total Hits
+      additionalProperties: false
+      type: object
+      required:
+      - query
+      - hits
+      - total_hits
+      title: PolicyRagSearchResponse
+    PromptDraftCreateRequest:
+      properties:
+        prompt_key:
+          type: string
+          maxLength: 120
+          minLength: 3
+          pattern: ^[a-z0-9][a-z0-9._-]{2,119}$
+          title: Prompt Key
+        tier:
+          type: string
+          enum:
+          - COUNTRY_GAAP
+          - TENANT_APPENDIX
+          title: Tier
+        template_text:
+          type: string
+          maxLength: 16000
+          minLength: 10
+          title: Template Text
+      additionalProperties: false
+      type: object
+      required:
+      - prompt_key
+      - tier
+      - template_text
+      title: PromptDraftCreateRequest
+    PromptEvaluateResponse:
+      properties:
+        eval_id:
+          type: string
+          title: Eval Id
+        prompt_id:
+          type: string
+          title: Prompt Id
+        linter_passed:
+          type: boolean
+          title: Linter Passed
+        linter_errors:
+          items:
+            type: string
+          type: array
+          title: Linter Errors
+        golden_precision:
+          type: string
+          title: Golden Precision
+        golden_recall:
+          type: string
+          title: Golden Recall
+        redteam_passed:
+          type: boolean
+          title: Redteam Passed
+        redteam_findings:
+          items:
+            type: string
+          type: array
+          title: Redteam Findings
+        eligible_for_submission:
+          type: boolean
+          title: Eligible For Submission
+        report:
+          additionalProperties: true
+          type: object
+          title: Report
+      additionalProperties: false
+      type: object
+      required:
+      - eval_id
+      - prompt_id
+      - linter_passed
+      - golden_precision
+      - golden_recall
+      - redteam_passed
+      - eligible_for_submission
+      title: PromptEvaluateResponse
+    PromptGovernanceSubmissionResponse:
+      properties:
+        prompt_id:
+          type: string
+          title: Prompt Id
+        approval_id:
+          type: string
+          title: Approval Id
+        status:
+          type: string
+          const: PENDING_APPROVAL
+          title: Status
+          default: PENDING_APPROVAL
+        required_checker_role:
+          type: string
+          const: CREDIT_RISK_OFFICER
+          title: Required Checker Role
+          default: CREDIT_RISK_OFFICER
+      additionalProperties: false
+      type: object
+      required:
+      - prompt_id
+      - approval_id
+      title: PromptGovernanceSubmissionResponse
+    PromptListResponse:
+      properties:
+        locked_prompts:
+          items:
+            $ref: '#/components/schemas/PromptRecordResponse'
+          type: array
+          title: Locked Prompts
+        tenant_prompts:
+          items:
+            $ref: '#/components/schemas/PromptRecordResponse'
+          type: array
+          title: Tenant Prompts
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      additionalProperties: false
+      type: object
+      required:
+      - locked_prompts
+      - tenant_prompts
+      title: PromptListResponse
+    PromptRecordResponse:
+      properties:
+        prompt_id:
+          type: string
+          title: Prompt Id
+        prompt_key:
+          type: string
+          title: Prompt Key
+        tier:
+          type: string
+          title: Tier
+        version:
+          type: integer
+          title: Version
+        template_text:
+          type: string
+          title: Template Text
+        sha256:
+          type: string
+          title: Sha256
+        status:
+          type: string
+          title: Status
+        is_platform_locked:
+          type: boolean
+          title: Is Platform Locked
+          default: false
+        row_version:
+          type: integer
+          title: Row Version
+          default: 1
+        latest_eval:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Latest Eval
+      additionalProperties: false
+      type: object
+      required:
+      - prompt_id
+      - prompt_key
+      - tier
+      - version
+      - template_text
+      - sha256
+      - status
+      title: PromptRecordResponse
+    PromptRollbackRequest:
+      properties:
+        target_version:
+          type: integer
+          minimum: 1.0
+          title: Target Version
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - target_version
+      - rationale
+      title: PromptRollbackRequest
+    PromptSubmitRequest:
+      properties:
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      title: PromptSubmitRequest
     RowRemapAllocation:
       properties:
         field_id:
@@ -4713,6 +7201,66 @@ components:
       - affected_fields
       - case_row_version
       title: RowRemapResponse
+    SecuritySbomResponse:
+      properties:
+        bom_format:
+          type: string
+          title: Bom Format
+          default: CycloneDX
+        spec_version:
+          type: string
+          title: Spec Version
+          default: '1.5'
+        generated_at:
+          type: string
+          title: Generated At
+        components:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Components
+        ai_bom:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Ai Bom
+      additionalProperties: false
+      type: object
+      required:
+      - generated_at
+      - components
+      - ai_bom
+      title: SecuritySbomResponse
+    SecurityVulnerabilitiesResponse:
+      properties:
+        generated_at:
+          type: string
+          title: Generated At
+        sla_policy:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Sla Policy
+        summary:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Summary
+        items:
+          items:
+            $ref: '#/components/schemas/VulnerabilityItem'
+          type: array
+          title: Items
+      additionalProperties: false
+      type: object
+      required:
+      - generated_at
+      - sla_policy
+      - summary
+      - items
+      title: SecurityVulnerabilitiesResponse
     SnapshotExportResponse:
       properties:
         snapshot_id:
@@ -4846,6 +7394,65 @@ components:
       - retention_until
       - sealed_by_actor_id
       title: SnapshotResponse
+    TenantActiveBaselineResponse:
+      properties:
+        model_id:
+          type: string
+          title: Model Id
+        model_key:
+          type: string
+          title: Model Key
+        version:
+          type: integer
+          title: Version
+        xml_sha256:
+          type: string
+          title: Xml Sha256
+        status:
+          type: string
+          title: Status
+        platform_template_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Platform Template Key
+        platform_template_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Platform Template Version
+        platform_release_tag:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Platform Release Tag
+        latest_platform_version:
+          type: integer
+          title: Latest Platform Version
+          default: 1
+        latest_platform_release_tag:
+          type: string
+          title: Latest Platform Release Tag
+          default: v1.0.0
+        upgrade_available:
+          type: boolean
+          title: Upgrade Available
+          default: false
+        diff_preview:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Diff Preview
+      additionalProperties: false
+      type: object
+      required:
+      - model_id
+      - model_key
+      - version
+      - xml_sha256
+      - status
+      title: TenantActiveBaselineResponse
     TenantCreatedResponse:
       properties:
         tenant_id:
@@ -4881,6 +7488,61 @@ components:
       - temporal_namespace
       - first_admin_invite_issued
       title: TenantCreatedResponse
+    TenantLifecycleActionRequest:
+      properties:
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 5
+          title: Rationale
+        second_operator_actor_id:
+          type: string
+          maxLength: 120
+          minLength: 3
+          title: Second Operator Actor Id
+      additionalProperties: false
+      type: object
+      required:
+      - rationale
+      - second_operator_actor_id
+      title: TenantLifecycleActionRequest
+    TenantLifecycleActionResponse:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        tenant_slug:
+          type: string
+          title: Tenant Slug
+        status:
+          type: string
+          enum:
+          - SUSPENDED
+          - OFFBOARDED
+          title: Status
+        previous_status:
+          type: string
+          title: Previous Status
+        keycloak_disabled:
+          type: boolean
+          title: Keycloak Disabled
+        dek_crypto_shredded:
+          type: boolean
+          title: Dek Crypto Shredded
+        audit_ref:
+          type: string
+          title: Audit Ref
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - tenant_slug
+      - status
+      - previous_status
+      - keycloak_disabled
+      - dek_crypto_shredded
+      - audit_ref
+      title: TenantLifecycleActionResponse
     TenantLifecycleRequest:
       properties:
         rationale:
@@ -4888,6 +7550,13 @@ components:
           maxLength: 1000
           minLength: 10
           title: Rationale
+        second_operator_actor_id:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 3
+          - type: 'null'
+          title: Second Operator Actor Id
       additionalProperties: false
       type: object
       required:
@@ -5108,6 +7777,49 @@ components:
       - viewer_url
       - expires_in_s
       title: ViewerUrlResponse
+    VulnerabilityItem:
+      properties:
+        cve_id:
+          type: string
+          title: Cve Id
+        component:
+          type: string
+          title: Component
+        version:
+          type: string
+          title: Version
+        severity:
+          type: string
+          enum:
+          - CRITICAL
+          - HIGH
+          - MEDIUM
+          - LOW
+          title: Severity
+        sla_days:
+          type: integer
+          title: Sla Days
+        days_remaining:
+          type: integer
+          title: Days Remaining
+        sla_breached:
+          type: boolean
+          title: Sla Breached
+        status:
+          type: string
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - cve_id
+      - component
+      - version
+      - severity
+      - sla_days
+      - days_remaining
+      - sla_breached
+      - status
+      title: VulnerabilityItem
     WarmupAcceptedResponse:
       properties:
         status:

@@ -67,6 +67,8 @@ class CaseRecord:
     overlay_enabled: bool = False
     row_version: int = 1
     created_by_actor_id: str = ""
+    pinned_policy_pack_id: str | None = None
+    case_inputs: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,7 @@ class PeriodFinancialState:
     dmn_xml_sha256: str
     narrative_brief: str | None = None
     field_provenance: dict[str, FieldProvenanceMeta] = field(default_factory=dict)
+    policy_overlay_ratios: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

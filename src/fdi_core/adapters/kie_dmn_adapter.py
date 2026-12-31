@@ -233,6 +233,49 @@ class ApacheKieDmnAdapter:
             input_trace=dict(data.get("input_trace") or {}),
             elapsed_ms=float(data.get("elapsed_ms") or 0.0),
             messages=tuple(data.get("messages") or ()),
+            regulatory_metadata=dict(data.get("regulatory_metadata") or {}),
+            governance=dict(data.get("governance") or {}),
+        )
+
+    def evaluate_policy_overlay(
+        self,
+        *,
+        inputs: dict[str, Any],
+        dmn_xml: str | None = None,
+        model_key: str = "policy-overlay-template",
+        correlation_id: str | None = None,
+    ) -> DmnEvaluationResult:
+        if dmn_xml is not None:
+            validate_dmn_xml_safe(dmn_xml)
+        payload: dict[str, Any] = {
+            "inputs": inputs,
+            "decision_name": "policyOverlayResult",
+        }
+        if dmn_xml is not None:
+            payload["dmn_xml"] = dmn_xml
+        else:
+            payload["model_key"] = model_key
+
+        data = self._post("/dmn/evaluate", payload, correlation_id)
+        if data.get("status") != "OK":
+            raise FdiProblemError(
+                status=422,
+                error_code="DMN_EVALUATION_FAILED",
+                title="Policy Overlay DMN Evaluation Failed",
+                detail="Policy overlay decision model evaluation failed validation or runtime checks.",
+            )
+        return DmnEvaluationResult(
+            status=str(data["status"]),
+            model_name=str(data.get("model_name") or model_key),
+            model_namespace=str(data.get("model_namespace") or ""),
+            xml_sha256=str(data.get("xml_sha256") or ""),
+            derived=dict(data.get("derived") or {}),
+            ratios=dict(data.get("ratios") or {}),
+            input_trace=dict(data.get("input_trace") or {}),
+            elapsed_ms=float(data.get("elapsed_ms") or 0.0),
+            messages=tuple(data.get("messages") or ()),
+            regulatory_metadata=dict(data.get("regulatory_metadata") or {}),
+            governance=dict(data.get("governance") or {}),
         )
 
 
@@ -279,24 +322,62 @@ class LocalReferenceDmnAdapter:
         dmn_xml: str | None = None,
         correlation_id: str | None = None,
     ) -> DmnEvaluationResult:
-        from src.fdi_core.validation.neutral_reference import (
-            compute_neutral_health_reference,
+        from src.fdi_core.validation.baseline_packs import (
+            BASELINE_PACKS_BY_KEY,
+            compute_regional_baseline_reference,
         )
 
         t0 = time.perf_counter()
-        xml = dmn_xml if dmn_xml is not None else self._baseline_xml
+        if dmn_xml is not None:
+            xml = dmn_xml
+        elif model_key and model_key in BASELINE_PACKS_BY_KEY:
+            xml = BASELINE_PACKS_BY_KEY[model_key].load_xml()
+        else:
+            xml = self._baseline_xml
         xml_sha, name, ns, _, _ = validate_dmn_xml_safe(xml)
-        res = compute_neutral_health_reference(inputs)
+        effective_key = name or (model_key or "neutral-health-ifrs")
+        res = compute_regional_baseline_reference(effective_key, inputs)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         return DmnEvaluationResult(
             status="OK",
-            model_name=name or (model_key or "neutral-health-ifrs"),
+            model_name=effective_key,
             model_namespace=ns or "",
             xml_sha256=xml_sha,
             derived=res["derived"],
             ratios=res["ratios"],
             input_trace=dict(inputs),
             elapsed_ms=elapsed_ms,
+            regulatory_metadata=dict(res.get("regulatory_metadata") or {}),
+        )
+
+    def evaluate_policy_overlay(
+        self,
+        *,
+        inputs: dict[str, Any],
+        dmn_xml: str | None = None,
+        model_key: str = "policy-overlay-template",
+        correlation_id: str | None = None,
+    ) -> DmnEvaluationResult:
+        from src.fdi_core.validation.baseline_packs import (
+            POLICY_OVERLAY_TEMPLATE_PATH,
+            compute_policy_overlay_reference,
+        )
+
+        t0 = time.perf_counter()
+        xml = dmn_xml if dmn_xml is not None else POLICY_OVERLAY_TEMPLATE_PATH.read_text(encoding="utf-8")
+        xml_sha, name, ns, _, _ = validate_dmn_xml_safe(xml)
+        res = compute_policy_overlay_reference(inputs, dmn_xml=xml)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        return DmnEvaluationResult(
+            status="OK",
+            model_name=name or model_key,
+            model_namespace=ns or "",
+            xml_sha256=xml_sha,
+            derived={},
+            ratios=res["ratios"],
+            input_trace=dict(inputs),
+            elapsed_ms=elapsed_ms,
+            governance=dict(res.get("governance") or {}),
         )
 
 

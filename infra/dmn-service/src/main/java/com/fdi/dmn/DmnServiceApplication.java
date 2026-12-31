@@ -53,17 +53,29 @@ import java.util.concurrent.Executors;
 public final class DmnServiceApplication {
 
     private static final int MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
-    private static final int MAX_CACHE_ENTRIES = 32;
+    private static final int MAX_CACHE_ENTRIES = 64;
     private static final String BASELINE_KEY = "neutral-health-ifrs";
-    private static final String BASELINE_RESOURCE = "/neutral-health-ifrs.dmn";
+    private static final Map<String, String> BUNDLED_RESOURCES = Map.of(
+        "neutral-health-ifrs", "/neutral-health-ifrs.dmn",
+        "nl-bw2-sbr", "/nl-bw2-sbr.dmn",
+        "uk-frs102", "/uk-frs102.dmn",
+        "de-hgb", "/de-hgb.dmn",
+        "policy-overlay-template", "/policy-overlay-template.dmn"
+    );
 
     private static final Set<String> BOOLEAN_INPUTS = Set.of(
         "include_subordinated_in_debt",
         "wc_days_vat_adjust",
-        "subordinated_to_bank"
+        "subordinated_to_bank",
+        "goingConcernParagraph",
+        "isCyclicalSector",
+        "isFactoringOnly",
+        "recourse"
     );
     private static final Set<String> STRING_INPUTS = Set.of(
-        "interest_cover_basis"
+        "interest_cover_basis",
+        "assuranceType",
+        "auditOpinion"
     );
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -80,19 +92,27 @@ public final class DmnServiceApplication {
     );
 
     private final CompiledModel baselineModel;
+    private final Map<String, CompiledModel> bundledModels = new LinkedHashMap<>();
     private final DMNValidator dmnValidator;
 
     public DmnServiceApplication() throws Exception {
-        byte[] xmlBytes;
-        try (InputStream is = DmnServiceApplication.class.getResourceAsStream(BASELINE_RESOURCE)) {
-            if (is == null) {
-                throw new IllegalStateException("Missing classpath DMN resource: " + BASELINE_RESOURCE);
+        for (Map.Entry<String, String> entry : BUNDLED_RESOURCES.entrySet()) {
+            byte[] xmlBytes;
+            try (InputStream is = DmnServiceApplication.class.getResourceAsStream(entry.getValue())) {
+                if (is == null) {
+                    throw new IllegalStateException("Missing classpath DMN resource: " + entry.getValue());
+                }
+                xmlBytes = is.readAllBytes();
             }
-            xmlBytes = is.readAllBytes();
+            String xml = new String(xmlBytes, StandardCharsets.UTF_8);
+            CompiledModel compiled = compileXml(xml);
+            this.bundledModels.put(entry.getKey(), compiled);
+            this.runtimeCache.put(compiled.xmlSha256(), compiled);
         }
-        String xml = new String(xmlBytes, StandardCharsets.UTF_8);
-        this.baselineModel = compileXml(xml);
-        this.runtimeCache.put(this.baselineModel.xmlSha256(), this.baselineModel);
+        this.baselineModel = this.bundledModels.get(BASELINE_KEY);
+        if (this.baselineModel == null) {
+            throw new IllegalStateException("Missing mandatory baseline model: " + BASELINE_KEY);
+        }
         this.dmnValidator = DMNValidatorFactory.newValidator();
     }
 
@@ -119,12 +139,17 @@ public final class DmnServiceApplication {
             sendJson(ex, 405, corrId, Map.of("error", "Method Not Allowed"));
             return;
         }
+        Map<String, String> bundledHashes = new LinkedHashMap<>();
+        for (Map.Entry<String, CompiledModel> e : bundledModels.entrySet()) {
+            bundledHashes.put(e.getKey(), e.getValue().xmlSha256());
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "UP");
         body.put("engine", "apache-kie-dmn-1.5");
         body.put("baseline_model", baselineModel.model().getName());
         body.put("baseline_namespace", baselineModel.model().getNamespace());
         body.put("baseline_sha256", baselineModel.xmlSha256());
+        body.put("bundled_models", bundledHashes);
         sendJson(ex, 200, corrId, body);
     }
 
@@ -237,8 +262,10 @@ public final class DmnServiceApplication {
                     target = compileXml(dmnXml);
                     runtimeCache.put(sha, target);
                 }
-            } else if (modelKey == null || modelKey.isBlank() || BASELINE_KEY.equals(modelKey)) {
+            } else if (modelKey == null || modelKey.isBlank()) {
                 target = baselineModel;
+            } else if (bundledModels.containsKey(modelKey)) {
+                target = bundledModels.get(modelKey);
             } else {
                 sendJson(ex, 404, corrId, Map.of("error_code", "DMN_MODEL_NOT_FOUND", "detail", "Unknown model_key: " + modelKey));
                 return;
@@ -278,10 +305,20 @@ public final class DmnServiceApplication {
 
             Object derivedObj = null;
             Object ratiosObj = null;
+            Object regMetaObj = null;
+            Object govObj = null;
             Object agg = decisionsOut.get("neutralHealthResult");
             if (agg instanceof Map<?, ?> aggMap) {
                 derivedObj = aggMap.get("derived");
                 ratiosObj = aggMap.get("ratios");
+                regMetaObj = aggMap.get("regulatory_metadata");
+            }
+            Object poAgg = decisionsOut.get("policyOverlayResult");
+            if (poAgg instanceof Map<?, ?> poMap) {
+                if (ratiosObj == null) {
+                    ratiosObj = poMap.get("ratios");
+                }
+                govObj = poMap.get("governance");
             }
 
             double elapsedMs = (System.nanoTime() - t0) / 1_000_000.0;
@@ -293,6 +330,8 @@ public final class DmnServiceApplication {
             resp.put("xml_sha256", target.xmlSha256());
             resp.put("derived", derivedObj);
             resp.put("ratios", ratiosObj);
+            resp.put("regulatory_metadata", regMetaObj);
+            resp.put("governance", govObj);
             resp.put("decisions", decisionsOut);
             resp.put("input_trace", inputTrace);
             resp.put("messages", msgs);

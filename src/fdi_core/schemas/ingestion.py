@@ -169,6 +169,7 @@ class PeriodFinancialsResponse(StrictModel):
     dmn_model_name: str
     dmn_xml_sha256: str
     narrative_brief: str | None = None
+    policy_overlay_ratios: dict[str, Any] = Field(default_factory=dict)
 
 
 class CaseFinancialsResponse(StrictModel):

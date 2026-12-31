@@ -253,7 +253,7 @@ def test_openapi_permissions_extra_forbid_and_row_remap_validators() -> None:
     mat_path = spec["paths"].get("/fdi-core/v1/admin/materiality-policy", {})
     assert "get" in mat_path and "put" not in mat_path
     mc_props = spec["components"]["schemas"]["MachineClientCreateRequest"]["properties"]
-    assert "public_key_pem" in mc_props and "jwks_url" not in mc_props
+    assert "public_key_pem" in mc_props and "jwks_url" in mc_props
 
     # 2. 100% of Sprint 4/4.5 operations declare `x-fdi-permission`
     sprint4_tags = {"Analyst Trust", "Approvals", "Carry-Over", "Snapshots", "Webhooks", "Machine Auth"}
@@ -823,7 +823,7 @@ def test_h8_exclude_row_deduction_unmapped_audit_and_a2_synonym_promote_draft() 
     syn_appr_id = r_map.json()["synonym_approval_id"]
     assert syn_appr_id is not None
 
-    # A2/Q3: Canonical field DRAFT row created with real UUID; CRO sees it in pending inbox; decide -> 409!
+    # A2/Q3 (Activated in Sprint 5): Canonical field DRAFT row created with real UUID; CRO approves & activates!
     cro_pend = client.get("/fdi-core/v1/approvals/pending", headers=h_cro).json()["approvals"]
     assert any(a["approval_id"] == syn_appr_id and a["request_type"] == "SYNONYM_PROMOTE" for a in cro_pend)
     syn_detail = client.get(f"/fdi-core/v1/approvals/{syn_appr_id}", headers=h_cro).json()
@@ -831,9 +831,9 @@ def test_h8_exclude_row_deduction_unmapped_audit_and_a2_synonym_promote_draft() 
     r_syn_dec = client.post(
         f"/fdi-core/v1/approvals/{syn_appr_id}/decide",
         headers={**h_cro, "Idempotency-Key": str(uuid.uuid4())},
-        json={"decision": "APPROVE", "rationale": "Try approving synonym in Sprint 4.5"},
+        json={"decision": "APPROVE", "rationale": "Approve synonym promotion in Sprint 5 Governance Inbox"},
     )
-    assert r_syn_dec.status_code == 409 and r_syn_dec.json()["error_code"] == "SYNONYM_GOVERNANCE_INBOX_PENDING"
+    assert r_syn_dec.status_code == 200 and r_syn_dec.json()["status"] == "APPROVED"
 
     # 2. H8: EXCLUDE previously mapped row r1 -> deducts 40,000 (100% delta -> material -> 202 peer approval)!
     cur_ver = container.cases.get_case(tid, case_id).row_version  # type: ignore[union-attr]

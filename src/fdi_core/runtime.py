@@ -17,7 +17,9 @@ from src.fdi_core.adapters.live_infra_adapters import (
 )
 from src.fdi_core.adapters.memory_analyst_repo import InMemoryAnalystTrustRepository
 from src.fdi_core.adapters.memory_case_repo import InMemoryCaseRuntimeRepository
+from src.fdi_core.adapters.memory_governance_repo import InMemoryGovernanceRepository
 from src.fdi_core.adapters.postgres_analyst_repo import PostgresAnalystTrustRepository
+from src.fdi_core.adapters.postgres_governance_repo import PostgresGovernanceRepository
 from src.fdi_core.adapters.postgres_repos import (
     PostgresCaseRuntimeRepository,
     PostgresDmnModelRepository,
@@ -42,6 +44,10 @@ from src.fdi_core.ports.memory_adapters import (
 from src.fdi_core.security.auth import evaluate_policy_local
 from src.fdi_core.security.live_auth import HttpOpaAuthorizer, KeycloakJwksActorResolver
 from src.fdi_core.workflows.activities import InMemoryIngestionWorkflowAdapter
+from src.fdi_core.workflows.governance_workflows import (
+    GovernanceActivities,
+    InMemoryGovernanceWorkflowAdapter,
+)
 
 if TYPE_CHECKING:
     from src.fdi_core.main import AppContainer
@@ -51,11 +57,32 @@ def build_memory_container() -> AppContainer:
     """Build deterministic zero-network in-memory container for fast offline unit tests."""
     from src.fdi_core.main import AppContainer, _default_actor_resolver
 
+    tenants_repo = InMemoryTenantRepository()
     cases_repo = InMemoryCaseRuntimeRepository()
     analyst_repo = InMemoryAnalystTrustRepository(case_repo=cases_repo)
+    dmn_models_repo = InMemoryDmnModelRepository()
+    dmn_engine = LocalReferenceDmnAdapter()
+    presigned_storage = InMemoryPresignedStorageAdapter()
+    gov_repo = InMemoryGovernanceRepository(
+        dmn_models=dmn_models_repo,
+        cases=cases_repo,
+        analyst=analyst_repo,
+    )
+    gov_acts = GovernanceActivities(
+        tenants=tenants_repo,
+        cases=cases_repo,
+        analyst=analyst_repo,
+        governance=gov_repo,
+        dmn_engine=dmn_engine,
+        presigned_storage=presigned_storage,
+        bucket_resolver=lambda tid: (
+            str((tenants_repo.get_storage_config(tid) or {}).get("repository_name") or settings.s3_default_bucket)
+        ),
+    )
+    gov_wf = InMemoryGovernanceWorkflowAdapter(activities=gov_acts)
 
     return AppContainer(
-        tenants=InMemoryTenantRepository(),
+        tenants=tenants_repo,
         secrets=InMemorySecretStore(),
         storage=InMemoryStorageAdapter(),
         idp=InMemoryIdentityProviderAdapter(),
@@ -63,15 +90,17 @@ def build_memory_container() -> AppContainer:
         idempotency=InMemoryIdempotencyStore(),
         actor_resolver=_default_actor_resolver,
         policy_authorizer=evaluate_policy_local,
-        dmn_engine=LocalReferenceDmnAdapter(),
-        dmn_models=InMemoryDmnModelRepository(),
+        dmn_engine=dmn_engine,
+        dmn_models=dmn_models_repo,
         cases=cases_repo,
-        presigned_storage=InMemoryPresignedStorageAdapter(),
+        presigned_storage=presigned_storage,
         ingestion_workflow=InMemoryIngestionWorkflowAdapter(),
         default_bucket=settings.s3_default_bucket,
         analyst=analyst_repo,
         events=StandardWebhookEventDeliveryAdapter(),
         webhook_workflow=InMemoryWebhookWorkflowAdapter(),
+        governance=gov_repo,
+        governance_workflow=gov_wf,
     )
 
 
@@ -134,4 +163,6 @@ def build_live_container(cfg: Settings | None = None) -> AppContainer:
         analyst=PostgresAnalystTrustRepository(app_dsn=active_cfg.database_app_url),
         events=StandardWebhookEventDeliveryAdapter(),
         webhook_workflow=temporal_adapter,
+        governance=PostgresGovernanceRepository(app_dsn=active_cfg.database_app_url),
+        governance_workflow=temporal_adapter,
     )

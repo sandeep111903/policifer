@@ -139,12 +139,13 @@ class ConflictResolveRequest(_StrictModel):
 
 
 class MaterialityPolicyConfig(_StrictModel):
-    """Read-only active materiality policy (fixed 5.0% platform default in Sprint 4.5; governed Policy Overlay DMN in Sprint 5)."""
+    """Read-only active materiality policy (fixed 5.0% platform default or governed Policy Overlay DMN)."""
 
     materiality_threshold_pct: float = Field(default=5.0, ge=0.0, le=100.0)
     require_peer_for_tier1_fields: bool = True
     require_peer_for_bcr_inputs: bool = True
     source: Literal["PLATFORM_DEFAULT_MVP", "POLICY_OVERLAY_DMN"] = "PLATFORM_DEFAULT_MVP"
+    bcr_sensitive_fields: list[str] = Field(default_factory=list)
 
 
 class OverrideCreateRequest(_StrictModel):
@@ -438,18 +439,27 @@ class OutboxRedeliverResponse(_StrictModel):
 class MachineClientCreateRequest(_StrictModel):
     """Register a bank system (e.g. Pega / LOS) as a confidential client in the tenant's Keycloak realm.
 
-    MVP accepts SPKI PEM public keys only (`RSA >= 2048` for RS256 or `EC P-256` for ES256);
-    remote `jwks_url` with SSRF resolution pinning is scheduled for Sprint 5.
+    Accepts either an inline SPKI PEM public key (`public_key_pem`) OR an SSRF-validated HTTPS
+    `jwks_url` (mutually exclusive).
     """
 
     client_id: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]{2,63}$")
     signing_alg: Literal["RS256", "ES256"] = "RS256"
-    public_key_pem: str = Field(..., min_length=32, max_length=8192)
+    public_key_pem: str | None = Field(default=None, min_length=32, max_length=8192)
+    jwks_url: str | None = Field(default=None, min_length=12, max_length=1024)
     allowed_portfolios: list[str] = Field(..., min_length=1, max_length=100)
     scopes: list[str] = Field(
         default_factory=lambda: ["cases:write", "cases:read", "documents:upload", "snapshots:read"]
     )
     replace_existing_key: bool = False
+
+    @model_validator(mode="after")
+    def _require_exclusive_key_source(self) -> MachineClientCreateRequest:
+        has_pem = bool(self.public_key_pem and self.public_key_pem.strip())
+        has_jwks = bool(self.jwks_url and self.jwks_url.strip())
+        if has_pem == has_jwks:
+            raise ValueError("Provide exactly one of public_key_pem or jwks_url.")
+        return self
 
 
 class MachineClientResponse(_StrictModel):
@@ -460,6 +470,8 @@ class MachineClientResponse(_StrictModel):
     client_authentication: Literal["private_key_jwt"] = "private_key_jwt"
     signing_alg: Literal["RS256", "ES256"]
     key_source: Literal["PUBLIC_KEY"] = "PUBLIC_KEY"
+    key_resolution_mode: Literal["INLINE_SPKI_PEM", "REMOTE_JWKS_URL"] = "INLINE_SPKI_PEM"
+    jwks_url: str | None = None
     allowed_portfolios: list[str]
     scopes: list[str]
     token_endpoint: str

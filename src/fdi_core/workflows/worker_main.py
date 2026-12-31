@@ -22,6 +22,13 @@ from temporalio.worker import Worker
 from src.fdi_core.config import settings
 from src.fdi_core.ports.ai_ports import AiEndpointConfig, EndpointRole
 from src.fdi_core.workflows.activities import IngestionActivities
+from src.fdi_core.workflows.governance_workflows import (
+    ExitExportWorkflow,
+    GovernanceActivities,
+    OnboardingGoLiveWorkflow,
+    OverlayRecalcWorkflow,
+    PolicyRagIngestionWorkflow,
+)
 from src.fdi_core.workflows.ingestion_workflow import DocumentIngestionWorkflow
 from src.fdi_core.workflows.webhook_workflow import (
     WebhookActivities,
@@ -92,7 +99,29 @@ def build_webhook_activities(container: AppContainer) -> WebhookActivities:
     )
 
 
-def _activity_list(acts: IngestionActivities, wh_acts: WebhookActivities | None = None) -> list[Any]:
+def build_governance_activities(container: AppContainer) -> GovernanceActivities:
+    def _resolve_bucket(tenant_id: str) -> str:
+        cfg = container.tenants.get_storage_config(tenant_id)
+        if cfg and cfg.get("repository_name"):
+            return str(cfg["repository_name"])
+        return container.default_bucket
+
+    return GovernanceActivities(
+        tenants=container.tenants,
+        cases=container.cases,
+        analyst=container.analyst,
+        governance=container.governance,
+        dmn_engine=container.dmn_engine,
+        presigned_storage=container.presigned_storage,
+        bucket_resolver=_resolve_bucket,
+    )
+
+
+def _activity_list(
+    acts: IngestionActivities,
+    wh_acts: WebhookActivities | None = None,
+    gov_acts: GovernanceActivities | None = None,
+) -> list[Any]:
     items: list[Any] = [
         acts.preflight_warmup_activity,
         acts.mark_job_failed_activity,
@@ -107,6 +136,14 @@ def _activity_list(acts: IngestionActivities, wh_acts: WebhookActivities | None 
             wh_acts.deliver_webhook_activity,
             wh_acts.mark_outbox_dead_letter_activity,
             wh_acts.clear_previous_webhook_secret_activity,
+        ])
+    if gov_acts is not None:
+        items.extend([
+            gov_acts.parse_and_index_policy_rag_activity,
+            gov_acts.recalculate_policy_overlay_activity,
+            gov_acts.execute_go_live_probes_activity,
+            gov_acts.generate_exit_export_bundle_activity,
+            gov_acts.mark_governance_job_failed_activity,
         ])
     return items
 
@@ -172,6 +209,7 @@ class EmbeddedTemporalWorkerRegistry:
                 async def _run_once(cur_restarts: int = restarts) -> None:
                     acts = build_ingestion_activities(self.container)
                     wh_acts = build_webhook_activities(self.container)
+                    gov_acts = build_governance_activities(self.container)
                     client = await Client.connect(self.temporal_address, namespace=temporal_namespace)
                     with ThreadPoolExecutor(max_workers=self.max_activity_workers) as executor:
                         worker = Worker(
@@ -181,8 +219,12 @@ class EmbeddedTemporalWorkerRegistry:
                                 DocumentIngestionWorkflow,
                                 WebhookDeliveryWorkflow,
                                 WebhookSecretExpiryWorkflow,
+                                PolicyRagIngestionWorkflow,
+                                OverlayRecalcWorkflow,
+                                OnboardingGoLiveWorkflow,
+                                ExitExportWorkflow,
                             ],
-                            activities=_activity_list(acts, wh_acts),
+                            activities=_activity_list(acts, wh_acts, gov_acts),
                             activity_executor=executor,
                         )
                         async with worker:
@@ -222,6 +264,7 @@ async def run_standalone_worker(namespace: str) -> None:
     container = build_live_container(settings)
     acts = build_ingestion_activities(container)
     wh_acts = build_webhook_activities(container)
+    gov_acts = build_governance_activities(container)
     client = await Client.connect(settings.temporal_address, namespace=namespace)
     with ThreadPoolExecutor(max_workers=8) as executor:
         worker = Worker(
@@ -231,8 +274,12 @@ async def run_standalone_worker(namespace: str) -> None:
                 DocumentIngestionWorkflow,
                 WebhookDeliveryWorkflow,
                 WebhookSecretExpiryWorkflow,
+                PolicyRagIngestionWorkflow,
+                OverlayRecalcWorkflow,
+                OnboardingGoLiveWorkflow,
+                ExitExportWorkflow,
             ],
-            activities=_activity_list(acts, wh_acts),
+            activities=_activity_list(acts, wh_acts, gov_acts),
             activity_executor=executor,
         )
         await worker.run()

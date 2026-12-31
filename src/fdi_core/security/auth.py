@@ -229,15 +229,18 @@ def evaluate_policy_local(
         return False
 
     if "ADMIN" in actor.roles and action in {
-        "onboarding:configure", "dmn:draft", "dmn:dry_run", "dmn:submit",
-        "policy_pack:upload", "prompt:draft", "prompt:eval", "prompt:submit",
+        "onboarding:configure", "dmn:read", "dmn:draft", "dmn:dry_run", "dmn:submit",
+        "policy_pack:read", "policy_pack:upload", "policy_rag:search",
+        "prompt:read", "prompt:draft", "prompt:eval", "prompt:submit",
         "ai_endpoint:warmup", "security:read", "kpi:read",
         "webhook:read", "machine_client:read", "materiality:read",
     }:
         return True
 
-    # Balanced step-up MFA (H7 Option B): credential/egress mutations require fresh MFA
-    if "ADMIN" in actor.roles and action in {"webhook:manage", "machine_client:manage"}:
+    # Balanced step-up MFA (H7 Option B): credential/egress/exit-export mutations require fresh MFA
+    if "ADMIN" in actor.roles and action in {
+        "webhook:manage", "machine_client:manage", "exit_export:request", "config_change:submit",
+    }:
         return mfa_ok
 
     if "FINANCIAL_SPECIALIST" in actor.roles and action in {
@@ -245,14 +248,17 @@ def evaluate_policy_local(
         "spread:read", "job:read", "job:manage", "row:remap",
         "conflict:resolve", "override:submit", "overlay:toggle", "carry_over:apply",
         "missing_doc:manage", "snapshot:read", "approval:read", "audit:read",
-        "materiality:read",
+        "materiality:read", "policy_rag:search",
     }:
         return True
 
     if "FINANCIAL_SPECIALIST" in actor.roles and action == "snapshot:freeze":
         return mfa_ok
 
-    if "CREDIT_RISK_OFFICER" in actor.roles and action in {"approval:read", "materiality:read"}:
+    if "CREDIT_RISK_OFFICER" in actor.roles and action in {
+        "approval:read", "materiality:read", "dmn:read", "policy_pack:read",
+        "prompt:read", "policy_rag:search", "security:read", "kpi:read",
+    }:
         return True
 
     if "INTEGRATION_CLIENT" in actor.roles and (actor.roles & FDI_TENANT_ROLES) == {"INTEGRATION_CLIENT"}:
@@ -292,6 +298,8 @@ def evaluate_policy_local(
             "security:read",
             "config:read_redacted",
             "materiality:read",
+            "policy_rag:search",
+            "kpi:read",
         }
     )
 

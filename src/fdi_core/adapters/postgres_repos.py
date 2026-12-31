@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import random
 import re
 import time
@@ -201,6 +202,8 @@ def _row_to_tenant_ctx(row: dict[str, Any]) -> TenantContext:
         sod_enforced=bool(row.get("sod_enforced", True)),
         default_language=str(row.get("default_language") or "en"),
         supported_languages=tuple(str(x) for x in langs),
+        country_code=str(row.get("country_code") or "NL").strip().upper(),
+        primary_gaap=str(row.get("primary_gaap") or "IFRS").strip().upper(),
     )
 
 
@@ -232,6 +235,22 @@ class PostgresTenantRepository:
             cur.execute("SELECT * FROM fdi_core.resolve_tenant(%s)", (slug,))
             row = cur.fetchone()
             return _row_to_tenant_ctx(row) if row else None
+
+    def get_by_id(self, tenant_id: str) -> TenantContext | None:
+        try:
+            tid = str(uuid.UUID(str(tenant_id)))
+        except ValueError:
+            return None
+        with plain_tx(self.onboarding_dsn) as cur:
+            cur.execute("SELECT * FROM fdi_core.tenants WHERE id = %s", (tid,))
+            row = cur.fetchone()
+            return _row_to_tenant_ctx(row) if row else None
+
+    def delete_tenant_rollback(self, tenant_id: str) -> None:
+        """Compensating saga rollback deleting newly created ONBOARDING tenant on external provisioning failure."""
+        tid = str(uuid.UUID(str(tenant_id)))
+        with plain_tx(self.onboarding_dsn) as cur:
+            cur.execute("DELETE FROM fdi_core.tenants WHERE id = %s AND status = 'ONBOARDING'", (tid,))
 
     def create_tenant(self, data: dict[str, Any]) -> TenantContext:
         slug = str(data["tenant_slug"])
@@ -526,41 +545,107 @@ class PostgresTenantRepository:
                 cnt_row = cur.fetchone()
                 seeded_cnt = int(cnt_row["cnt"]) if cnt_row else len(PLATFORM_CANONICAL_FIELDS)
 
-            # Seed tenant's active v1 NEUTRAL_HEALTH DMN model from fdi_platform.default_dmn_templates
+            # Resolve matching (country_code, primary_gaap) baseline pack from Tab 1 + Tab 4
+            from src.fdi_core.validation.baseline_packs import resolve_baseline_pack
+            from src.fdi_core.validation.benchmark_and_prompts import (
+                auto_assign_golden_vectors,
+            )
+
+            country_code = str(data.get("country_code") or "NL").upper()
+            primary_gaap = str(data.get("primary_gaap", "IFRS")).upper()
+            pack_spec = resolve_baseline_pack(country_code, primary_gaap)
+
             cur.execute(
                 """
-                SELECT template_key, version, dmn_xml, xml_sha256
+                SELECT template_key, version, dmn_xml, xml_sha256, release_tag, synonym_pack
                 FROM fdi_platform.default_dmn_templates
-                WHERE template_key = 'neutral-health-ifrs'
+                WHERE template_key = %s
                 ORDER BY version DESC
                 LIMIT 1
-                """
+                """,
+                (pack_spec.template_key,),
             )
             tpl = cur.fetchone()
             if tpl is not None:
                 dmn_xml = str(tpl["dmn_xml"])
                 xml_sha = str(tpl["xml_sha256"])
                 dmn_ver = int(tpl["version"])
+                rel_tag = str(tpl.get("release_tag") or pack_spec.release_tag)
+                syn_pack = dict(tpl.get("synonym_pack") or {})
             else:
-                dmn_xml = self._baseline_xml_path.read_text(encoding="utf-8")
+                dmn_xml = pack_spec.load_xml()
                 xml_sha = hashlib.sha256(dmn_xml.encode("utf-8")).hexdigest()
-                dmn_ver = 1
+                dmn_ver = pack_spec.version
+                rel_tag = pack_spec.release_tag
+                syn_pack = {k: list(v) for k, v in pack_spec.synonym_pack.items()}
+
+            # Merge regional GAAP synonym_pack terms into seeded canonical_fields
+            for fid, extra_syns in syn_pack.items():
+                if not extra_syns:
+                    continue
+                cur.execute(
+                    """
+                    UPDATE fdi_core.canonical_fields
+                    SET synonyms = jsonb_set(
+                        COALESCE(synonyms, '{}'::jsonb),
+                        '{synonyms}',
+                        (
+                            SELECT jsonb_agg(DISTINCT val)
+                            FROM jsonb_array_elements_text(
+                                COALESCE(synonyms->'synonyms', '[]'::jsonb) || CAST(%s AS jsonb)
+                            ) AS val
+                        )
+                    )
+                    WHERE tenant_id = %s AND field_id = %s AND status = 'ACTIVE'
+                    """,
+                    (json.dumps(list(extra_syns)), tenant_id, fid),
+                )
+
+            target_segments = list(data.get("target_segments") or ["SME_GENERAL"])
+            tolerance_pct = str(data.get("dry_run_tolerance_pct") or "2.0")
+            assigned_vecs = auto_assign_golden_vectors(target_segments)
+            initial_report = {
+                "benchmark_suite": {
+                    "target_segments": target_segments,
+                    "dry_run_tolerance_pct": tolerance_pct,
+                    "profiles": [],
+                }
+            }
 
             cur.execute(
                 """
                 INSERT INTO fdi_core.dmn_models (
                     tenant_id, model_key, layer, version, dmn_xml, xml_sha256,
-                    platform_template_key, status, created_by_actor_id, approved_by_actor_id, activated_at
+                    platform_template_key, platform_template_version, platform_release_tag,
+                    golden_vector_report, status, created_by_actor_id, approved_by_actor_id, activated_at
                 ) VALUES (
-                    %s, 'neutral-health-ifrs', 'NEUTRAL_HEALTH', %s, %s, %s,
-                    'neutral-health-ifrs', 'ACTIVE', 'platform:seed', 'platform:seed', now()
+                    %s, %s, 'NEUTRAL_HEALTH', %s, %s, %s,
+                    %s, %s, %s,
+                    %s, 'ACTIVE', 'platform:seed', 'platform:seed', now()
                 )
                 ON CONFLICT (tenant_id, model_key, version) DO NOTHING
                 """,
-                (tenant_id, dmn_ver, dmn_xml, xml_sha),
+                (
+                    tenant_id,
+                    pack_spec.template_key,
+                    dmn_ver,
+                    dmn_xml,
+                    xml_sha,
+                    pack_spec.template_key,
+                    dmn_ver,
+                    rel_tag,
+                    Jsonb(initial_report),
+                ),
             )
 
-        return {"seeded_fields": seeded_cnt, "neutral_dmn_version": dmn_ver, "prompt_pack_version": 1}
+        return {
+            "seeded_fields": seeded_cnt,
+            "neutral_dmn_version": dmn_ver,
+            "prompt_pack_version": 1,
+            "baseline_pack_key": pack_spec.template_key,
+            "baseline_release_tag": rel_tag,
+            "assigned_golden_vectors": len(assigned_vecs),
+        }
 
     def activate_tenant(self, tenant_id: str) -> dict[str, Any]:
         """Execute 4 REAL live smoke probes before flipping `fdi_core.tenants.status = 'ACTIVE'`."""
@@ -899,6 +984,9 @@ class PostgresDmnModelRepository:
             created_by_actor_id=row.get("created_by_actor_id"),
             golden_vector_report=row.get("golden_vector_report"),
             row_version=int(row.get("row_version", 1)),
+            platform_template_key=row.get("platform_template_key"),
+            platform_template_version=row.get("platform_template_version"),
+            platform_release_tag=row.get("platform_release_tag"),
         )
 
     def list_models(self, tenant_id: str) -> list[DmnModelRecord]:
@@ -1042,6 +1130,8 @@ class PostgresCaseRuntimeRepository:
             overlay_enabled=bool(r.get("overlay_enabled", False)),
             row_version=int(r.get("row_version", 1)),
             created_by_actor_id=str(r.get("created_by_actor_id") or ""),
+            pinned_policy_pack_id=str(r["pinned_policy_pack_id"]) if r.get("pinned_policy_pack_id") else None,
+            case_inputs=dict(r.get("case_inputs") or {}),
         )
 
     @staticmethod
@@ -2338,16 +2428,27 @@ class PostgresCaseRuntimeRepository:
 
                 cur.execute(
                     """
-                    SELECT ratio_id, value, status, dmn_xml_sha256, input_trace, narrative
+                    SELECT layer, ratio_id, value, status, threshold_verdict, uwc_clause,
+                           dmn_xml_sha256, input_trace, narrative
                     FROM fdi_core.case_ratios
-                    WHERE tenant_id = %s AND case_id = %s AND period_id = %s AND layer = 'NEUTRAL_HEALTH'
+                    WHERE tenant_id = %s AND case_id = %s AND period_id = %s
                     """,
                     (tenant_id, cid, pid),
                 )
                 ratios: dict[str, Any] = {}
+                overlay_ratios: dict[str, Any] = {}
                 dmn_name = "neutral-health-ifrs"
                 dmn_sha = ""
                 for cr in cur.fetchall():
+                    layer_val = str(cr.get("layer") or "NEUTRAL_HEALTH")
+                    if layer_val == "POLICY_OVERLAY":
+                        overlay_ratios[str(cr["ratio_id"])] = {
+                            "value": _fmt_dec_str(cr.get("value")),
+                            "status": str(cr["status"]),
+                            "threshold_verdict": str(cr.get("threshold_verdict") or "NONE"),
+                            "uwc_clause": cr.get("uwc_clause"),
+                        }
+                        continue
                     dmn_sha = str(cr["dmn_xml_sha256"])
                     trace = dict(cr.get("input_trace") or {})
                     if trace.get("dmn_model_name"):
@@ -2418,6 +2519,7 @@ class PostgresCaseRuntimeRepository:
                         dmn_xml_sha256=dmn_sha,
                         narrative_brief=narrative,
                         field_provenance=provenance,
+                        policy_overlay_ratios=overlay_ratios,
                     )
                 )
             return out

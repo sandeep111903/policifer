@@ -26,6 +26,9 @@ class InMemoryTenantRepository:
     def resolve_by_slug(self, slug: str) -> TenantContext | None:
         return self.tenants_by_slug.get(slug)
 
+    def get_by_id(self, tenant_id: str) -> TenantContext | None:
+        return self.tenants_by_id.get(tenant_id)
+
     def list_active_tenants(self) -> list[TenantContext]:
         return [t for t in self.tenants_by_id.values() if t.status == "ACTIVE"]
 
@@ -49,10 +52,17 @@ class InMemoryTenantRepository:
             sod_enforced=data.get("sod_enforced", True),
             default_language=data.get("default_language", "en"),
             supported_languages=tuple(data.get("supported_languages", ["en"])),
+            country_code=str(data.get("country_code", "NL")).upper(),
+            primary_gaap=str(data.get("primary_gaap", "IFRS")).upper(),
         )
         self.tenants_by_slug[slug] = ctx
         self.tenants_by_id[ctx.tenant_id] = ctx
         return ctx
+
+    def delete_tenant_rollback(self, tenant_id: str) -> None:
+        cur = self.tenants_by_id.pop(tenant_id, None)
+        if cur is not None:
+            self.tenants_by_slug.pop(cur.tenant_slug, None)
 
     def update_tenant_status(self, tenant_id: str, status: str) -> TenantContext:
         cur = self.tenants_by_id.get(tenant_id)
@@ -85,8 +95,29 @@ class InMemoryTenantRepository:
         return [cfg for (tid, _role), cfg in self.ai_endpoints.items() if tid == tenant_id]
 
     def save_defaults(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        from src.fdi_core.validation.baseline_packs import resolve_baseline_pack
+        from src.fdi_core.validation.benchmark_and_prompts import (
+            auto_assign_golden_vectors,
+        )
+
         self.defaults[tenant_id] = dict(data)
-        return {"seeded_fields": 53, "neutral_dmn_version": 1, "prompt_pack_version": 1}
+        cur = self.tenants_by_id.get(tenant_id)
+        cc = cur.country_code if cur else "NL"
+        gaap = str(data.get("primary_gaap", "IFRS")).upper()
+        if cur is not None:
+            updated = TenantContext(**{**cur.__dict__, "primary_gaap": gaap})
+            self.tenants_by_id[tenant_id] = updated
+            self.tenants_by_slug[updated.tenant_slug] = updated
+        pack = resolve_baseline_pack(cc, gaap)
+        assigned = auto_assign_golden_vectors(list(data.get("target_segments") or ["SME_GENERAL"]))
+        return {
+            "seeded_fields": 53,
+            "neutral_dmn_version": pack.version,
+            "prompt_pack_version": 1,
+            "baseline_pack_key": pack.template_key,
+            "baseline_release_tag": pack.release_tag,
+            "assigned_golden_vectors": len(assigned),
+        }
 
     def activate_tenant(self, tenant_id: str) -> dict[str, Any]:
         missing: list[str] = []
@@ -130,8 +161,19 @@ class InMemorySecretStore:
 
 
 class InMemoryStorageAdapter:
+    def __init__(self) -> None:
+        self.created_buckets: list[str] = []
+
     def test_connection(self, config: dict[str, Any]) -> bool:
         return bool(config.get("repository_name"))
+
+    def ensure_bucket_and_prefix(self, config: dict[str, Any]) -> bool:
+        bucket = str(config.get("repository_name") or "").strip()
+        if not bucket:
+            return False
+        if bucket not in self.created_buckets:
+            self.created_buckets.append(bucket)
+        return True
 
 
 class InMemoryIdentityProviderAdapter:
@@ -139,9 +181,21 @@ class InMemoryIdentityProviderAdapter:
         self.integration_clients: dict[tuple[str, str], IntegrationClientSpec] = {}
         self.client_enabled: dict[tuple[str, str], bool] = {}
         self.disabled_users: set[tuple[str, str]] = set()
+        self.disabled_realms: set[str] = set()
+        self.deleted_realms: list[str] = []
 
     def provision_realm(self, tenant_slug: str, admin_email: str) -> dict[str, str]:
+        self.disabled_realms.discard(tenant_slug)
         return {"realm": tenant_slug, "invite_sent_to": admin_email}
+
+    def disable_realm(self, realm: str) -> bool:
+        self.disabled_realms.add(realm)
+        return True
+
+    def delete_realm_rollback(self, realm: str) -> bool:
+        self.deleted_realms.append(realm)
+        self.disabled_realms.discard(realm)
+        return True
 
     def upsert_integration_client(
         self,

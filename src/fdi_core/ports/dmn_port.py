@@ -29,6 +29,8 @@ class DmnEvaluationResult:
     input_trace: dict[str, Any]
     elapsed_ms: float
     messages: tuple[str, ...] = ()
+    regulatory_metadata: dict[str, Any] = field(default_factory=dict)
+    governance: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,9 @@ class DmnModelRecord:
     created_by_actor_id: str | None = None
     golden_vector_report: dict[str, Any] | None = None
     row_version: int = 1
+    platform_template_key: str | None = None
+    platform_template_version: int | None = None
+    platform_release_tag: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -64,6 +69,15 @@ class DecisionAndFormulaPort(Protocol):
         inputs: dict[str, Any],
         model_key: str | None = None,
         dmn_xml: str | None = None,
+        correlation_id: str | None = None,
+    ) -> DmnEvaluationResult: ...
+
+    def evaluate_policy_overlay(
+        self,
+        *,
+        inputs: dict[str, Any],
+        dmn_xml: str | None = None,
+        model_key: str = "policy-overlay-template",
         correlation_id: str | None = None,
     ) -> DmnEvaluationResult: ...
 

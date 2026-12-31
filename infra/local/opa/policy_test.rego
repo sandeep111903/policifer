@@ -149,3 +149,30 @@ test_integration_client_fdi_scopes_enforced if {
         "resource": {"tenant_slug": "acme-nl", "portfolio_id": "sme-nl"}
     }
 }
+
+test_sprint5_policy_rag_and_exit_export_mfa if {
+    allow with input as {
+        "plane": "tenant",
+        "action": "policy_rag:search",
+        "actor": {"sub": "u-fs1", "tenant_slug": "acme-nl", "roles": ["FINANCIAL_SPECIALIST"], "allowed_portfolios": ["sme-nl"]},
+        "resource": {"tenant_slug": "acme-nl"}
+    }
+    not allow with input as {
+        "plane": "tenant",
+        "action": "exit_export:request",
+        "actor": {"sub": "u-admin", "tenant_slug": "acme-nl", "roles": ["ADMIN"], "acr": "pwd", "auth_age_seconds": 10},
+        "resource": {"tenant_slug": "acme-nl"}
+    }
+    allow with input as {
+        "plane": "tenant",
+        "action": "exit_export:request",
+        "actor": {"sub": "u-admin", "tenant_slug": "acme-nl", "roles": ["ADMIN"], "acr": "mfa", "auth_age_seconds": 10},
+        "resource": {"tenant_slug": "acme-nl"}
+    }
+    allow with input as {
+        "plane": "tenant",
+        "action": "approval:decide",
+        "actor": {"sub": "u-cro", "tenant_slug": "acme-nl", "roles": ["CREDIT_RISK_OFFICER"], "acr": "mfa", "auth_age_seconds": 10},
+        "resource": {"tenant_slug": "acme-nl", "request_type": "EXIT_EXPORT", "maker_actor_id": "u-admin"}
+    }
+}

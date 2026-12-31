@@ -36,6 +36,7 @@ class TenantCreatedResponse(StrictModel):
 
 class TenantLifecycleRequest(StrictModel):
     rationale: str = Field(..., min_length=10, max_length=1000)
+    second_operator_actor_id: str | None = Field(default=None, min_length=3, max_length=120)
 
 
 class TenantLifecycleResponse(StrictModel):
@@ -101,18 +102,24 @@ class OnboardingDefaultsRequest(StrictModel):
     primary_gaap: Literal["DUTCH_GAAP", "IFRS", "UK_GAAP", "HGB"] = "IFRS"
     default_currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$")
     fiscal_year_convention: Literal["CALENDAR", "CUSTOM"] = "CALENDAR"
+    target_segments: list[str] = Field(default_factory=lambda: ["SME_GENERAL"], min_length=1, max_length=6)
+    dry_run_tolerance_pct: str = Field(default="2.0", pattern=r"^\d+(\.\d{1,4})?$")
 
 
 class OnboardingDefaultsResponse(StrictModel):
     seeded_fields: int
     neutral_dmn_version: int
     prompt_pack_version: int
+    baseline_pack_key: str = "neutral-health-ifrs"
+    baseline_release_tag: str = "v1.0.0"
+    assigned_golden_vectors: int = 22
 
 
 class OnboardingActivateResponse(StrictModel):
     tenant_id: str
     status: Literal["ACTIVE"]
     checks: dict[str, Literal["PASS"]]
+    temporal_workflow_id: str | None = None
 
 
 # --- Identity & Health ---

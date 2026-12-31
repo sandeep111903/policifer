@@ -23,10 +23,11 @@ RUN groupadd --gid 10001 fdi && \
       "defusedxml>=0.7.1,<1.0" \
       "pyyaml>=6.0,<7.0" \
       "boto3>=1.35,<2.0" \
-      "temporalio>=1.7,<2.0"
+      "temporalio>=1.7,<2.0" \
+      "pypdf>=5.0,<6.0"
 
 COPY src/fdi_core /app/src/fdi_core
-COPY infra/dmn-service/src/main/resources/neutral-health-ifrs.dmn /app/infra/dmn-service/src/main/resources/neutral-health-ifrs.dmn
+COPY infra/dmn-service/src/main/resources /app/infra/dmn-service/src/main/resources
 COPY tests/fdi_core/golden_vectors/neutral_health_vectors.json /app/tests/fdi_core/golden_vectors/neutral_health_vectors.json
 
 RUN chown -R fdi:fdi /app

@@ -29,6 +29,7 @@ from src.fdi_core.adapters.kie_dmn_adapter import (
 )
 from src.fdi_core.adapters.memory_analyst_repo import InMemoryAnalystTrustRepository
 from src.fdi_core.adapters.memory_case_repo import InMemoryCaseRuntimeRepository
+from src.fdi_core.adapters.memory_governance_repo import InMemoryGovernanceRepository
 from src.fdi_core.adapters.presigned_storage import (
     MAX_CASE_DOCUMENT_BYTES,
     InMemoryPresignedStorageAdapter,
@@ -56,6 +57,10 @@ from src.fdi_core.ports.case_ports import (
 from src.fdi_core.ports.dmn_port import (
     DecisionAndFormulaPort,
     DmnModelRepositoryPort,
+)
+from src.fdi_core.ports.governance_ports import (
+    GovernanceRepositoryPort,
+    GovernanceWorkflowPort,
 )
 from src.fdi_core.ports.interfaces import (
     ActorPrincipal,
@@ -131,6 +136,10 @@ from src.fdi_core.security.validators import (
     validate_tenant_slug,
 )
 from src.fdi_core.workflows.activities import InMemoryIngestionWorkflowAdapter
+from src.fdi_core.workflows.governance_workflows import (
+    GovernanceActivities,
+    InMemoryGovernanceWorkflowAdapter,
+)
 
 
 @dataclass
@@ -158,6 +167,40 @@ class AppContainer:
     analyst: AnalystTrustRepositoryPort = field(default_factory=InMemoryAnalystTrustRepository)
     events: EventDeliveryPort = field(default_factory=StandardWebhookEventDeliveryAdapter)
     webhook_workflow: WebhookWorkflowPort = field(default_factory=InMemoryWebhookWorkflowAdapter)
+    governance: GovernanceRepositoryPort = field(default=None)  # type: ignore[assignment]
+    governance_workflow: GovernanceWorkflowPort = field(default=None)  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.governance is None:
+            if (
+                isinstance(self.dmn_models, InMemoryDmnModelRepository)
+                and isinstance(self.cases, InMemoryCaseRuntimeRepository)
+                and isinstance(self.analyst, InMemoryAnalystTrustRepository)
+            ):
+                self.governance = InMemoryGovernanceRepository(
+                    dmn_models=self.dmn_models,
+                    cases=self.cases,
+                    analyst=self.analyst,
+                )
+            else:
+                self.governance = InMemoryGovernanceRepository(
+                    dmn_models=InMemoryDmnModelRepository(),
+                    cases=InMemoryCaseRuntimeRepository(),
+                    analyst=InMemoryAnalystTrustRepository(),
+                )
+        if self.governance_workflow is None:
+            acts = GovernanceActivities(
+                tenants=self.tenants,
+                cases=self.cases,
+                analyst=self.analyst,
+                governance=self.governance,
+                dmn_engine=self.dmn_engine,
+                presigned_storage=self.presigned_storage,
+                bucket_resolver=lambda tid: str(
+                    (self.tenants.get_storage_config(tid) or {}).get("repository_name") or self.default_bucket
+                ),
+            )
+            self.governance_workflow = InMemoryGovernanceWorkflowAdapter(activities=acts)
 
 
 def _hash_payload(obj: Any) -> str:
@@ -339,9 +382,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         if state == "REPLAY" and cached_status is not None and cached_body is not None:
             return JSONResponse(status_code=cached_status, content=cached_body)
 
+        created_tenant = None
+        realm_created = False
         try:
             ctx = container.tenants.create_tenant(body.model_dump())
+            created_tenant = ctx
             container.idp.provision_realm(ctx.tenant_slug, body.first_admin_email)
+            realm_created = True
             container.workflow.provision_namespace(ctx.temporal_namespace)
             resp = TenantCreatedResponse(
                 tenant_id=ctx.tenant_id,
@@ -357,11 +404,23 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             )
             return JSONResponse(status_code=201, content=resp)
         except FdiProblemError:
+            if realm_created and created_tenant is not None:
+                with contextlib.suppress(Exception):
+                    container.idp.delete_realm_rollback(created_tenant.keycloak_realm)
+            if created_tenant is not None:
+                with contextlib.suppress(Exception):
+                    container.tenants.delete_tenant_rollback(created_tenant.tenant_id)
             container.idempotency.release_on_server_error(
                 tenant_id="platform", principal=actor.sub, endpoint="POST:/fdi-platform/v1/tenants", key=key
             )
             raise
         except Exception as exc:
+            if realm_created and created_tenant is not None:
+                with contextlib.suppress(Exception):
+                    container.idp.delete_realm_rollback(created_tenant.keycloak_realm)
+            if created_tenant is not None:
+                with contextlib.suppress(Exception):
+                    container.tenants.delete_tenant_rollback(created_tenant.tenant_id)
             container.idempotency.release_on_server_error(
                 tenant_id="platform", principal=actor.sub, endpoint="POST:/fdi-platform/v1/tenants", key=key
             )
@@ -397,7 +456,33 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             if state == "REPLAY" and cached_status is not None and cached_body is not None:
                 return JSONResponse(status_code=cached_status, content=cached_body)
         try:
+            if body.second_operator_actor_id and body.second_operator_actor_id == actor.sub:
+                raise FdiProblemError(
+                    status=403,
+                    error_code="FOUR_EYES_SOD_VIOLATION",
+                    title="Separation of Duties Violation",
+                    detail="second_operator_actor_id must differ from executing operator.",
+                )
+            cur = container.tenants.get_by_id(tenant_id)
+            if cur is not None:
+                with contextlib.suppress(Exception):
+                    container.idp.disable_realm(cur.keycloak_realm)
             updated = container.tenants.update_tenant_status(tenant_id, "SUSPENDED")
+            with contextlib.suppress(Exception):
+                container.analyst.append_audit_entry(
+                    updated.tenant_id,
+                    case_id=None,
+                    entity_type="TENANT_SUSPENDED",
+                    entity_id=updated.tenant_id,
+                    who_actor_id=actor.sub,
+                    who_role="PLATFORM_OPERATOR",
+                    old_value=cur.status if cur else None,
+                    new_value="SUSPENDED",
+                    why_rationale=body.rationale,
+                    where_provenance={"second_operator_actor_id": body.second_operator_actor_id},
+                    materiality_flag=True,
+                    dual_control_approver_actor_id=body.second_operator_actor_id,
+                )
             resp = TenantLifecycleResponse(tenant_id=updated.tenant_id, status="SUSPENDED").model_dump()
             if idem_k is not None:
                 container.idempotency.complete(
@@ -470,9 +555,35 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         secret_path = derive_secret_path(tenant.tenant_id, "storage", "credentials")
         cred_ref = container.secrets.put_secret(secret_path, body.credential_secret)
         cfg = body.model_dump(exclude={"credential_secret"}) | {"credential_ref": cred_ref}
+        if body.provision_mode == "AUTO_CREATE" and not container.storage.ensure_bucket_and_prefix(cfg):
+            raise FdiProblemError(status=422, error_code="STORAGE_PROVISION_FAILED", title="Storage Provisioning Failed", detail="Unable to auto-create tenant bucket or prefix.")
         ok = container.storage.test_connection(cfg)
         if not ok:
             raise FdiProblemError(status=422, error_code="STORAGE_PROBE_FAILED", title="Storage Verification Failed", detail="Unable to verify document repository connectivity.")
+        if tenant.status == "ACTIVE" and tenant.sod_enforced:
+            appr = container.analyst.create_approval_request(
+                tenant.tenant_id,
+                case_id=None,
+                portfolio_id=None,
+                request_type="CONFIG_CHANGE",
+                required_checker_role="CREDIT_RISK_OFFICER",
+                target_entity_type="STORAGE_CONFIG",
+                target_entity_id=str(uuid.uuid4()),
+                diff_summary={"target_entity_type": "STORAGE_CONFIG", "action": "UPSERT", "payload": cfg},
+                maker_actor_id=actor.sub,
+                maker_role="ADMIN",
+            )
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "PENDING_APPROVAL",
+                    "approval_id": appr.approval_id,
+                    "request_type": "CONFIG_CHANGE",
+                    "required_checker_role": "CREDIT_RISK_OFFICER",
+                    "target_entity_type": "STORAGE_CONFIG",
+                    "detail": "Post-go-live storage change staged for Credit Risk Officer 4-eyes approval.",
+                },
+            )  # type: ignore[return-value]
         saved = container.tenants.save_storage_config(tenant.tenant_id, cfg)
         return OnboardingStorageResponse(
             storage_config_id=saved["storage_config_id"],
@@ -506,11 +617,38 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             if body.hmac_secret
             else None
         )
+        ai_payload = (
+            body.model_dump(exclude={"api_key", "hmac_secret"})
+            | {"api_key_ref": key_ref, "hmac_secret_ref": hmac_ref, "egress_check_status": "PASSED", "license_check_status": "PASSED"}
+        )
+        if tenant.status == "ACTIVE" and tenant.sod_enforced:
+            appr = container.analyst.create_approval_request(
+                tenant.tenant_id,
+                case_id=None,
+                portfolio_id=None,
+                request_type="CONFIG_CHANGE",
+                required_checker_role="CREDIT_RISK_OFFICER",
+                target_entity_type="AI_ENDPOINT",
+                target_entity_id=str(uuid.uuid4()),
+                diff_summary={"target_entity_type": "AI_ENDPOINT", "action": "UPSERT", "role": role, "payload": ai_payload},
+                maker_actor_id=actor.sub,
+                maker_role="ADMIN",
+            )
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "PENDING_APPROVAL",
+                    "approval_id": appr.approval_id,
+                    "request_type": "CONFIG_CHANGE",
+                    "required_checker_role": "CREDIT_RISK_OFFICER",
+                    "target_entity_type": "AI_ENDPOINT",
+                    "detail": f"Post-go-live AI endpoint ({role}) change staged for Credit Risk Officer 4-eyes approval.",
+                },
+            )  # type: ignore[return-value]
         saved = container.tenants.save_ai_endpoint(
             tenant.tenant_id,
             role,
-            body.model_dump(exclude={"api_key", "hmac_secret"})
-            | {"api_key_ref": key_ref, "hmac_secret_ref": hmac_ref, "egress_check_status": "PASSED", "license_check_status": "PASSED"},
+            ai_payload,
         )
         ep_cfg = AiEndpointConfig(
             tenant_id=tenant.tenant_id,
@@ -545,7 +683,32 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         actor: ActorDep,
     ) -> OnboardingDefaultsResponse:
         tenant = _require_tenant_admin(request, actor)
-        res = container.tenants.save_defaults(tenant.tenant_id, body.model_dump())
+        res = container.tenants.save_defaults(
+            tenant.tenant_id, {**body.model_dump(), "country_code": tenant.country_code}
+        )
+        assert container.governance is not None
+        pack_key = str(res.get("baseline_pack_key") or "neutral-health-ifrs")
+        if isinstance(container.dmn_models, InMemoryDmnModelRepository):
+            tpl = container.governance.get_platform_template(pack_key)
+            if tpl is not None:
+                draft = container.governance.create_dmn_draft_with_lineage(
+                    tenant.tenant_id,
+                    model_key=tpl.template_key,
+                    layer="NEUTRAL_HEALTH",
+                    dmn_xml=tpl.dmn_xml,
+                    xml_sha256=tpl.xml_sha256,
+                    created_by_actor_id="platform:seed",
+                    platform_template_key=tpl.template_key,
+                    platform_template_version=tpl.version,
+                    platform_release_tag=tpl.release_tag,
+                )
+                container.governance.activate_dmn_model(
+                    tenant.tenant_id, draft.model_id, approved_by_actor_id="platform:seed"
+                )
+        suite = container.governance.get_benchmark_suite(tenant.tenant_id)
+        suite["target_segments"] = list(body.target_segments)
+        suite["dry_run_tolerance_pct"] = str(body.dry_run_tolerance_pct)
+        container.governance.save_benchmark_suite(tenant.tenant_id, suite)
         return OnboardingDefaultsResponse(**res)
 
     @app.post(
@@ -577,7 +740,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             return JSONResponse(status_code=cached_status, content=cached_body)
 
         try:
-            res = container.tenants.activate_tenant(tenant.tenant_id)
+            assert container.governance_workflow is not None
+            corr_id = str(getattr(request.state, "correlation_id", str(uuid.uuid4())))
+            _wf_id, res = container.governance_workflow.start_go_live_workflow(
+                tenant_id=tenant.tenant_id,
+                tenant_slug=tenant.tenant_slug,
+                correlation_id=corr_id,
+            )
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id, principal=actor.sub, endpoint="POST:/fdi-core/v1/admin/onboarding/activate",
                 key=key, status_code=200, body=res,
@@ -727,6 +896,27 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             baseline_xml=baseline.dmn_xml,
             correlation_id=corr_id,
         )
+        assert container.governance is not None
+        suite = container.governance.get_benchmark_suite(tenant.tenant_id)
+        if suite.get("profiles") and report["validation"]["valid"]:
+            from src.fdi_core.validation.benchmark_and_prompts import (
+                run_champion_vs_challenger,
+            )
+
+            champ_xml = baseline.dmn_xml
+            if target.layer == "POLICY_OVERLAY":
+                act_ovl = container.governance.get_active_policy_overlay_dmn(tenant.tenant_id)
+                if act_ovl is not None:
+                    champ_xml = act_ovl.dmn_xml
+            report["benchmark_diff"] = run_champion_vs_challenger(
+                champion_xml=champ_xml,
+                challenger_xml=target.dmn_xml,
+                dmn_engine=container.dmn_engine,
+                profiles=list(suite["profiles"]),
+                tolerance_pct=str(suite.get("dry_run_tolerance_pct") or "2.0"),
+                layer=target.layer,
+                correlation_id=corr_id,
+            )
         container.dmn_models.save_dry_run_report(tenant.tenant_id, target.model_id, report)
 
         return DmnDryRunResponse(
@@ -1419,6 +1609,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                     dmn_model_name=p.dmn_model_name,
                     dmn_xml_sha256=p.dmn_xml_sha256,
                     narrative_brief=p.narrative_brief,
+                    policy_overlay_ratios=dict(getattr(p, "policy_overlay_ratios", {}) or {}),
                 )
                 for p in periods
             ],
@@ -1555,8 +1746,10 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         )
 
     from src.fdi_core.routes_sprint4 import register_sprint4_routes
+    from src.fdi_core.routes_sprint5 import register_sprint5_routes
 
     register_sprint4_routes(app, container)
+    register_sprint5_routes(app, container)
     return app
 
 
