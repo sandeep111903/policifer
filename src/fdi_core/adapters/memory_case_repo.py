@@ -87,6 +87,7 @@ class InMemoryCaseRuntimeRepository:
             requested_periods=tuple(data.get("requested_periods") or ()),
             external_case_ref=data.get("external_case_ref"),
             overlay_enabled=False,
+            pinned_policy_pack_id=data.get("pinned_policy_pack_id"),
             row_version=1,
             created_by_actor_id=created_by,
         )
@@ -144,6 +145,8 @@ class InMemoryCaseRuntimeRepository:
         mime_type: str,
         doc_category: str | None,
         scenario: str | None,
+        doc_class: str | None = None,
+        assurance_type: str | None = None,
     ) -> tuple[DocumentRecord, bool]:
         for (tid, _), existing in self._docs.items():
             if tid == tenant_id and existing.case_id == case.case_id and existing.sha256 == sha256:
@@ -192,7 +195,9 @@ class InMemoryCaseRuntimeRepository:
             mime_type=mime_type,
             upload_status="PENDING_UPLOAD",
             doc_category=doc_category,
+            doc_class=doc_class,
             scenario=scenario,
+            assurance_type=assurance_type,
         )
         self._docs[(tenant_id, doc_id)] = rec
         return rec, False
@@ -407,6 +412,15 @@ class InMemoryCaseRuntimeRepository:
                 if fin_p is not None and fin_p.field_provenance.get(fid) and fin_p.field_provenance[fid].is_override_locked:
                     continue
                 merged_bboxes[fid] = bb
+            merged_conf = dict(prev_entry.get("field_confidence") or {})
+            merged_band = dict(prev_entry.get("field_confidence_band") or {})
+            merged_method = dict(prev_entry.get("field_mapping_method") or {})
+            for fid, cval in (pdata.get("field_confidence") or {}).items():
+                merged_conf[fid] = cval
+            for fid, bval in (pdata.get("field_confidence_band") or {}).items():
+                merged_band[fid] = bval
+            for fid, mval in (pdata.get("field_mapping_method") or {}).items():
+                merged_method[fid] = mval
             stored[plabel] = {
                 "scenario": scenario,
                 "currency": pdata.get("currency", "EUR"),
@@ -414,6 +428,10 @@ class InMemoryCaseRuntimeRepository:
                 "extracted_fields": merged_fields,
                 "field_bboxes": merged_bboxes,
                 "field_source_docs": merged_docs,
+                "field_confidence": merged_conf,
+                "field_confidence_band": merged_band,
+                "field_mapping_method": merged_method,
+                "unmapped_residuals": dict(pdata.get("unmapped_residuals") or {}),
             }
         self._extracted_periods[(tenant_id, case_id)] = stored
 

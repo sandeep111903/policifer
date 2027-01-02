@@ -7,20 +7,27 @@
              expressionLanguage="https://www.omg.org/spec/DMN/20230324/FEEL/"
              typeLanguage="https://www.omg.org/spec/DMN/20230324/FEEL/"
              exporter="Standalone FDI Platform"
-             exporterVersion="1.0.0">
+             exporterVersion="1.1.0">
 
   <!-- ===================================================================== -->
   <!-- Layer 2: Bank Policy Overlay Reference Template                       -->
   <!-- Authoritative Policy_v1.63.pdf BCR structure:                         -->
   <!--   BCR_HISTORICAL = (NW + AS_H + R_H - PO + C_H) / (R_N + AL_N + O)    -->
+  <!--   BCR_PROJECTED  = (NW_P + AS_P + R_P - PO + C_H) / (R_N + AL_N + O)  -->
+  <!-- Neutral Reference Bands ONLY (Product Plan §1.4 / EU AI Act):         -->
+  <!--   WITHIN_REFERENCE | ADVISORY_REFERENCE | OUTSIDE_REFERENCE |         -->
+  <!--   NOT_APPLICABLE_EXEMPT | POLICY_UNDEFINED                            -->
   <!-- Tenant-governed materiality_threshold_pct & bcr_sensitive_fields      -->
   <!-- controlled exclusively via DMN draft -> dry-run -> CRO 4-eyes.        -->
   <!-- ===================================================================== -->
 
-  <!-- Authoritative Policy_v1.63.pdf BCR inputs (NW, AS_H, R_H, PO, C_H, R_N, AL_N, O) -->
+  <!-- Authoritative Policy_v1.63.pdf BCR inputs (NW, AS_H, R_H, PO, C_H, R_N, AL_N, O + Projected) -->
   <inputData id="_in_netResult" name="netResult"><variable name="netResult" typeRef="number"/></inputData>
   <inputData id="_in_depreciation" name="depreciation"><variable name="depreciation" typeRef="number"/></inputData>
   <inputData id="_in_interestExpense" name="interestExpense"><variable name="interestExpense" typeRef="number"/></inputData>
+  <inputData id="_in_projectedNetResult" name="projectedNetResult"><variable name="projectedNetResult" typeRef="number"/></inputData>
+  <inputData id="_in_projectedDepreciation" name="projectedDepreciation"><variable name="projectedDepreciation" typeRef="number"/></inputData>
+  <inputData id="_in_projectedInterestExpense" name="projectedInterestExpense"><variable name="projectedInterestExpense" typeRef="number"/></inputData>
   <inputData id="_in_privateWithdrawals" name="privateWithdrawals"><variable name="privateWithdrawals" typeRef="number"/></inputData>
   <inputData id="_in_profitNormalizationCorrection" name="profitNormalizationCorrection"><variable name="profitNormalizationCorrection" typeRef="number"/></inputData>
   <inputData id="_in_postFinancingInterest" name="postFinancingInterest"><variable name="postFinancingInterest" typeRef="number"/></inputData>
@@ -51,6 +58,9 @@
             "netResult",
             "depreciation",
             "interestExpense",
+            "projectedNetResult",
+            "projectedDepreciation",
+            "projectedInterestExpense",
             "privateWithdrawals",
             "profitNormalizationCorrection",
             "postFinancingInterest",
@@ -98,7 +108,7 @@
         if isFactoringOnly = true then {
           value: null,
           status: "EXEMPT",
-          threshold_verdict: "EXEMPT",
+          threshold_verdict: "NOT_APPLICABLE_EXEMPT",
           uwc_clause: "POL-FACTORING-EXEMPT"
         } else if netResult = null or depreciation = null or interestExpense = null or postFinancingInterest = null or postFinancingPrincipalRepayments = null then {
           value: null,
@@ -121,18 +131,18 @@
                  } else if val < 1.10 then {
                    value: val,
                    status: "OK",
-                   threshold_verdict: "BREACH",
+                   threshold_verdict: "OUTSIDE_REFERENCE",
                    uwc_clause: "UWC-BCR-110"
                  } else if val < 1.20 then {
                    value: val,
                    status: "OK",
-                   threshold_verdict: "ADVISORY",
+                   threshold_verdict: "ADVISORY_REFERENCE",
                    uwc_clause: "UWC-BCR-120"
                  } else {
                    value: val,
                    status: "OK",
-                   threshold_verdict: "PASS",
-                   uwc_clause: "UWC-BCR-PASS"
+                   threshold_verdict: "WITHIN_REFERENCE",
+                   uwc_clause: "UWC-BCR-REF-120"
                  }
           }.res
         )
@@ -140,7 +150,66 @@
     </literalExpression>
   </decision>
 
-  <!-- Overlay Ratio 2: DEBT_TO_EBITDA_POLICY (Cyclical vs Non-Cyclical Bands) -->
+  <!-- Overlay Ratio 2: BCR_PROJECTED (Authoritative Policy_v1.63.pdf pp. 20-21, 63-64) -->
+  <decision id="_dec_BCR_PROJECTED" name="BCR_PROJECTED">
+    <variable name="BCR_PROJECTED" typeRef="Any"/>
+    <informationRequirement id="_ir_bcrp1"><requiredInput href="#_in_isFactoringOnly"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp2"><requiredInput href="#_in_projectedNetResult"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp3"><requiredInput href="#_in_projectedDepreciation"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp4"><requiredInput href="#_in_projectedInterestExpense"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp5"><requiredInput href="#_in_privateWithdrawals"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp6"><requiredInput href="#_in_profitNormalizationCorrection"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp7"><requiredInput href="#_in_postFinancingInterest"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp8"><requiredInput href="#_in_postFinancingPrincipalRepayments"/></informationRequirement>
+    <informationRequirement id="_ir_bcrp9"><requiredInput href="#_in_otherAnnualObligations"/></informationRequirement>
+    <literalExpression id="_le_BCR_PROJECTED">
+      <text><![CDATA[
+        if isFactoringOnly = true then {
+          value: null,
+          status: "EXEMPT",
+          threshold_verdict: "NOT_APPLICABLE_EXEMPT",
+          uwc_clause: "POL-FACTORING-EXEMPT"
+        } else if projectedNetResult = null or projectedDepreciation = null or projectedInterestExpense = null or postFinancingInterest = null or postFinancingPrincipalRepayments = null then {
+          value: null,
+          status: "MISSING_INPUTS",
+          threshold_verdict: "POLICY_UNDEFINED",
+          uwc_clause: null
+        } else (
+          {
+            num: projectedNetResult + projectedDepreciation + projectedInterestExpense
+                 - (if privateWithdrawals != null then privateWithdrawals else 0)
+                 + (if profitNormalizationCorrection != null then profitNormalizationCorrection else 0),
+            den: postFinancingInterest + postFinancingPrincipalRepayments
+                 + (if otherAnnualObligations != null then otherAnnualObligations else 0),
+            val: if den <= 0 then null else decimal(num / den, 4),
+            res: if den <= 0 then {
+                   value: null,
+                   status: "DIVISION_BY_ZERO",
+                   threshold_verdict: "POLICY_UNDEFINED",
+                   uwc_clause: null
+                 } else if val < 1.10 then {
+                   value: val,
+                   status: "OK",
+                   threshold_verdict: "OUTSIDE_REFERENCE",
+                   uwc_clause: "UWC-BCRP-110"
+                 } else if val < 1.20 then {
+                   value: val,
+                   status: "OK",
+                   threshold_verdict: "ADVISORY_REFERENCE",
+                   uwc_clause: "UWC-BCRP-120"
+                 } else {
+                   value: val,
+                   status: "OK",
+                   threshold_verdict: "WITHIN_REFERENCE",
+                   uwc_clause: "UWC-BCRP-REF-120"
+                 }
+          }.res
+        )
+      ]]></text>
+    </literalExpression>
+  </decision>
+
+  <!-- Overlay Ratio 3: DEBT_TO_EBITDA_POLICY (Cyclical vs Non-Cyclical Reference Bands) -->
   <decision id="_dec_DEBT_TO_EBITDA_POLICY" name="DEBT_TO_EBITDA_POLICY">
     <variable name="DEBT_TO_EBITDA_POLICY" typeRef="Any"/>
     <informationRequirement id="_ir_dtep1"><requiredInput href="#_in_grossDebt"/></informationRequirement>
@@ -156,28 +225,28 @@
         } else if effectiveEbitda <= 0 then {
           value: null,
           status: "NEGATIVE_OR_ZERO_EBITDA",
-          threshold_verdict: "BREACH",
+          threshold_verdict: "OUTSIDE_REFERENCE",
           uwc_clause: "UWC-LEV-NEG-EBITDA"
         } else (
           {
             val: decimal(grossDebt / effectiveEbitda, 4),
-            passLimit: if isCyclicalSector = true then 3.0 else 4.0,
-            advLimit: if isCyclicalSector = true then 4.0 else 5.0,
+            withinLimit: if isCyclicalSector = true then 3.0 else 4.0,
+            advisoryLimit: if isCyclicalSector = true then 4.0 else 5.0,
             clausePrefix: if isCyclicalSector = true then "UWC-LEV-CYC" else "UWC-LEV-STD",
-            res: if val <= passLimit then {
+            res: if val <= withinLimit then {
                    value: val,
                    status: "OK",
-                   threshold_verdict: "PASS",
+                   threshold_verdict: "WITHIN_REFERENCE",
                    uwc_clause: clausePrefix
-                 } else if val <= advLimit then {
+                 } else if val <= advisoryLimit then {
                    value: val,
                    status: "OK",
-                   threshold_verdict: "ADVISORY",
+                   threshold_verdict: "ADVISORY_REFERENCE",
                    uwc_clause: clausePrefix
                  } else {
                    value: val,
                    status: "OK",
-                   threshold_verdict: "BREACH",
+                   threshold_verdict: "OUTSIDE_REFERENCE",
                    uwc_clause: clausePrefix
                  }
           }.res
@@ -186,7 +255,7 @@
     </literalExpression>
   </decision>
 
-  <!-- Overlay Ratio 3: DEBTOR_CONCENTRATION (UWC-06 <= 25%) -->
+  <!-- Overlay Ratio 4: DEBTOR_CONCENTRATION (UWC-06 <= 25%) -->
   <decision id="_dec_DEBTOR_CONCENTRATION" name="DEBTOR_CONCENTRATION">
     <variable name="DEBTOR_CONCENTRATION" typeRef="Any"/>
     <informationRequirement id="_ir_dc1"><requiredInput href="#_in_largestDebtorExposure"/></informationRequirement>
@@ -196,7 +265,7 @@
         if largestDebtorExposure = null or debtorBookTotal = null then {
           value: null,
           status: "MISSING_INPUTS",
-          threshold_verdict: "NOT_APPLICABLE",
+          threshold_verdict: "NOT_APPLICABLE_EXEMPT",
           uwc_clause: null
         } else if debtorBookTotal <= 0 then {
           value: null,
@@ -209,7 +278,7 @@
             res: {
               value: val,
               status: "OK",
-              threshold_verdict: if val <= 0.25 then "PASS" else "BREACH",
+              threshold_verdict: if val <= 0.25 then "WITHIN_REFERENCE" else "OUTSIDE_REFERENCE",
               uwc_clause: "UWC-06"
             }
           }.res
@@ -218,7 +287,7 @@
     </literalExpression>
   </decision>
 
-  <!-- Overlay Ratio 4: FIGURES_TIMELINESS_MONTHS (Policy_v1.63 24m Aging Rule) -->
+  <!-- Overlay Ratio 5: FIGURES_TIMELINESS_MONTHS (Policy_v1.63 24m Aging Rule) -->
   <decision id="_dec_FIGURES_TIMELINESS_MONTHS" name="FIGURES_TIMELINESS_MONTHS">
     <variable name="FIGURES_TIMELINESS_MONTHS" typeRef="Any"/>
     <informationRequirement id="_ir_ft1"><requiredInput href="#_in_figuresAgeMonths"/></informationRequirement>
@@ -227,29 +296,29 @@
         if figuresAgeMonths = null then {
           value: null,
           status: "MISSING_INPUTS",
-          threshold_verdict: "NOT_APPLICABLE",
+          threshold_verdict: "NOT_APPLICABLE_EXEMPT",
           uwc_clause: null
         } else if figuresAgeMonths <= 18 then {
           value: decimal(figuresAgeMonths, 2),
           status: "OK",
-          threshold_verdict: "PASS",
+          threshold_verdict: "WITHIN_REFERENCE",
           uwc_clause: "POL-AGE-24M"
         } else if figuresAgeMonths <= 24 then {
           value: decimal(figuresAgeMonths, 2),
           status: "OK",
-          threshold_verdict: "ADVISORY",
+          threshold_verdict: "ADVISORY_REFERENCE",
           uwc_clause: "POL-AGE-24M"
         } else {
           value: decimal(figuresAgeMonths, 2),
           status: "OK",
-          threshold_verdict: "BREACH",
+          threshold_verdict: "OUTSIDE_REFERENCE",
           uwc_clause: "POL-AGE-24M"
         }
       ]]></text>
     </literalExpression>
   </decision>
 
-  <!-- Overlay Ratio 5: OPERATING_HISTORY_YEARS -->
+  <!-- Overlay Ratio 6: OPERATING_HISTORY_YEARS -->
   <decision id="_dec_OPERATING_HISTORY_YEARS" name="OPERATING_HISTORY_YEARS">
     <variable name="OPERATING_HISTORY_YEARS" typeRef="Any"/>
     <informationRequirement id="_ir_oh1"><requiredInput href="#_in_operatingHistoryYears"/></informationRequirement>
@@ -258,22 +327,22 @@
         if operatingHistoryYears = null then {
           value: null,
           status: "MISSING_INPUTS",
-          threshold_verdict: "NOT_APPLICABLE",
+          threshold_verdict: "NOT_APPLICABLE_EXEMPT",
           uwc_clause: null
         } else if operatingHistoryYears >= 3 then {
           value: decimal(operatingHistoryYears, 2),
           status: "OK",
-          threshold_verdict: "PASS",
+          threshold_verdict: "WITHIN_REFERENCE",
           uwc_clause: "POL-HIST-3Y"
         } else if operatingHistoryYears >= 1 then {
           value: decimal(operatingHistoryYears, 2),
           status: "OK",
-          threshold_verdict: "ADVISORY",
+          threshold_verdict: "ADVISORY_REFERENCE",
           uwc_clause: "STARTER_MONITOR"
         } else {
           value: decimal(operatingHistoryYears, 2),
           status: "OK",
-          threshold_verdict: "BREACH",
+          threshold_verdict: "OUTSIDE_REFERENCE",
           uwc_clause: "POL-HIST-1Y"
         }
       ]]></text>
@@ -285,16 +354,18 @@
     <variable name="policyOverlayResult" typeRef="Any"/>
     <informationRequirement id="_ir_po_agg0"><requiredDecision href="#_dec_governanceConfig"/></informationRequirement>
     <informationRequirement id="_ir_po_agg1"><requiredDecision href="#_dec_BCR_HISTORICAL"/></informationRequirement>
-    <informationRequirement id="_ir_po_agg2"><requiredDecision href="#_dec_DEBT_TO_EBITDA_POLICY"/></informationRequirement>
-    <informationRequirement id="_ir_po_agg3"><requiredDecision href="#_dec_DEBTOR_CONCENTRATION"/></informationRequirement>
-    <informationRequirement id="_ir_po_agg4"><requiredDecision href="#_dec_FIGURES_TIMELINESS_MONTHS"/></informationRequirement>
-    <informationRequirement id="_ir_po_agg5"><requiredDecision href="#_dec_OPERATING_HISTORY_YEARS"/></informationRequirement>
+    <informationRequirement id="_ir_po_agg2"><requiredDecision href="#_dec_BCR_PROJECTED"/></informationRequirement>
+    <informationRequirement id="_ir_po_agg3"><requiredDecision href="#_dec_DEBT_TO_EBITDA_POLICY"/></informationRequirement>
+    <informationRequirement id="_ir_po_agg4"><requiredDecision href="#_dec_DEBTOR_CONCENTRATION"/></informationRequirement>
+    <informationRequirement id="_ir_po_agg5"><requiredDecision href="#_dec_FIGURES_TIMELINESS_MONTHS"/></informationRequirement>
+    <informationRequirement id="_ir_po_agg6"><requiredDecision href="#_dec_OPERATING_HISTORY_YEARS"/></informationRequirement>
     <literalExpression id="_le_policyOverlayResult">
       <text><![CDATA[
         {
           governance: governanceConfig,
           ratios: {
             BCR_HISTORICAL: BCR_HISTORICAL,
+            BCR_PROJECTED: BCR_PROJECTED,
             DEBT_TO_EBITDA_POLICY: DEBT_TO_EBITDA_POLICY,
             DEBTOR_CONCENTRATION: DEBTOR_CONCENTRATION,
             FIGURES_TIMELINESS_MONTHS: FIGURES_TIMELINESS_MONTHS,
@@ -304,4 +375,5 @@
       ]]></text>
     </literalExpression>
   </decision>
+
 </definitions>

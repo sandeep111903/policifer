@@ -81,7 +81,18 @@ class UploadIntentRequest(StrictModel):
         "CAT4_TAX_REGISTRY",
         "CAT5_RISK_COLLATERAL",
     ] = "CAT1_STATUTORY_ACCOUNTS"
+    doc_class: Literal[
+        "ANNUAL_REPORT",
+        "MGMT_ACCOUNTS",
+        "LE",
+        "PROJECTION",
+        "BUSINESS_PLAN",
+        "TRANSACTION_DATA",
+        "TAX_RETURN",
+        "SUPPORTING_DOCUMENT",
+    ] | None = None
     scenario: Literal["ACTUAL", "INTERIM", "FORECAST", "PRO_FORMA"] = "ACTUAL"
+    assurance_type: Literal["AUDITED", "REVIEWED", "COMPILED", "UNAUDITED", "INTERNAL"] | None = None
 
 
 class UploadIntentResponse(StrictModel):
@@ -109,7 +120,9 @@ class DocumentSummary(StrictModel):
     mime_type: str
     upload_status: str
     doc_category: str | None = None
+    doc_class: str | None = None
     scenario: str | None = None
+    assurance_type: str | None = None
     page_count: int | None = None
     integrity_status: str
 

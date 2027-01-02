@@ -513,9 +513,9 @@ def test_s5_4_s5_5_policy_v163_rag_overlay_dynamic_materiality_and_fail_closed()
     r_fin = client.get(f"/fdi-core/v1/cases/{case.case_id}/financials", headers=h_fs1)
     assert r_fin.status_code == 200
     po_ratios = r_fin.json()["periods"][0]["policy_overlay_ratios"]
-    # (120 + 80 + 40) / (50 + 100 + 30) = 240 / 180 = 1.3333 => PASS
+    # (120 + 80 + 40) / (50 + 100 + 30) = 240 / 180 = 1.3333 => WITHIN_REFERENCE (G-06 neutral bands)
     assert po_ratios["BCR_HISTORICAL"]["value"] == "1.3333"
-    assert po_ratios["BCR_HISTORICAL"]["threshold_verdict"] == "PASS"
+    assert po_ratios["BCR_HISTORICAL"]["threshold_verdict"] == "WITHIN_REFERENCE"
 
     # Toggle overlay OFF clears overlay ratios
     cur_v = container.cases.get_case(tid, case.case_id).row_version
@@ -669,6 +669,7 @@ def test_carried_forward_jwks_ssrf_config_change_4eyes_and_p1_5_platform_lifecyc
         )
         assert r_ssrf_dns.status_code == 422
 
+    # G-14: Post-go-live ACTIVE tenant stages machine-client registration through CRO 4-eyes CONFIG_CHANGE (202)
     with patch("src.fdi_core.adapters.webhooks.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]):
         r_jwks = client.post(
             "/fdi-core/v1/admin/machine-clients",
@@ -680,9 +681,15 @@ def test_carried_forward_jwks_ssrf_config_change_4eyes_and_p1_5_platform_lifecyc
                 "allowed_portfolios": ["SME_NL"],
             },
         )
-    assert r_jwks.status_code == 201
-    assert r_jwks.json()["key_resolution_mode"] == "REMOTE_JWKS_URL"
-    assert r_jwks.json()["jwks_url"] == "https://auth.nlbank.example/.well-known/jwks.json"
+    assert r_jwks.status_code == 202 and r_jwks.json()["request_type"] == "CONFIG_CHANGE"
+    mc_appr = r_jwks.json()["approval_id"]
+    assert client.post(
+        f"/fdi-core/v1/approvals/{mc_appr}/decide",
+        headers={**h_cro, "Idempotency-Key": str(uuid.uuid4())},
+        json={"decision": "APPROVE", "rationale": "CRO approved JWKS machine client"},
+    ).status_code == 200
+    clients_created = client.get("/fdi-core/v1/admin/machine-clients", headers=h_adm).json()["clients"]
+    assert any(c["client_id"] == "pega-jwks" and c["enabled"] is True for c in clients_created)
 
     # 2. Item 5: Post-go-live Storage & Config Change routes stage CONFIG_CHANGE for CRO 4-eyes!
     r_post_st = client.put(
@@ -805,4 +812,5 @@ def test_carried_forward_jwks_ssrf_config_change_4eyes_and_p1_5_platform_lifecyc
     )
     assert r_off_ok.status_code == 200
     assert r_off_ok.json()["status"] == "OFFBOARDED"
-    assert r_off_ok.json()["dek_crypto_shredded"] is True
+    assert r_off_ok.json()["dek_crypto_shredded"] is False
+    assert r_off_ok.json()["crypto_shred_status"] == "PENDING_SPRINT7_TENANT_DEK"

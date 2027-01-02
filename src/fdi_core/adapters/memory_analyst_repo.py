@@ -577,6 +577,7 @@ class InMemoryAnalystTrustRepository:
         sealed_by_actor_id: str,
         signoff_note: str | None = None,
         prev_snapshot_sha256: str | None = None,
+        policy_pack_id: str | None = None,
         tx: Any = None,
     ) -> VerifiedSnapshotRecord:
         with self._lock:
@@ -603,6 +604,7 @@ class InMemoryAnalystTrustRepository:
                 sealed_by_actor_id=sealed_by_actor_id,
                 signoff_note=signoff_note,
                 prev_snapshot_sha256=prev_snapshot_sha256 or payload.get("prev_snapshot_sha256"),
+                policy_pack_id=policy_pack_id or payload.get("pinned_policy_pack_id"),
             )
             self._snapshots[(tenant_id, rec.snapshot_id)] = rec
             return rec

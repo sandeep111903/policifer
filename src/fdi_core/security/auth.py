@@ -292,6 +292,8 @@ def evaluate_policy_local(
             "spread:read",
             "document:read",
             "job:read",
+            "snapshot:read",
+            "policy_pack:read",
             "approval:read",
             "audit:read",
             "audit:export",

@@ -151,6 +151,7 @@ class VerifiedSnapshotRecord:
     sealed_by_actor_id: str
     signoff_note: str | None = None
     prev_snapshot_sha256: str | None = None
+    policy_pack_id: str | None = None
 
 
 @dataclass
@@ -342,6 +343,7 @@ class AnalystTrustRepositoryPort(Protocol):
         sealed_by_actor_id: str,
         signoff_note: str | None = None,
         prev_snapshot_sha256: str | None = None,
+        policy_pack_id: str | None = None,
         tx: Any = None,
     ) -> VerifiedSnapshotRecord: ...
     def get_snapshot(self, tenant_id: str, snapshot_id: str, *, tx: Any = None) -> VerifiedSnapshotRecord | None: ...

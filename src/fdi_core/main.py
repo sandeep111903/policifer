@@ -610,6 +610,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             endpoint_url=body.endpoint_url,
             provider_type=body.provider_type,
             data_residency_mode=tenant.data_residency_mode,
+            zero_retention_attested=body.zero_retention_attested,
+            eu_region_verified=body.eu_region_verified,
         )
         key_ref = container.secrets.put_secret(derive_secret_path(tenant.tenant_id, "ai", f"{role}_api_key"), body.api_key)
         hmac_ref = (
@@ -669,6 +671,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             model_id=body.model_id,
             egress_check="PASSED",
             license_check="APACHE_2_0_OR_MIT",
+            zero_retention_attested=body.zero_retention_attested,
+            eu_region_verified=body.eu_region_verified,
         )
 
     @app.put(
@@ -1150,7 +1154,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         if state == "REPLAY" and cached_status is not None and cached_body is not None:
             return JSONResponse(status_code=cached_status, content=cached_body)
         try:
-            rec = container.cases.create_case(tenant.tenant_id, body.model_dump(), created_by=actor.sub)
+            case_payload = body.model_dump()
+            # G-13: Automatically pin the tenant's single ACTIVE policy pack at case creation
+            if container.governance is not None:
+                active_pp = container.governance.get_active_policy_pack(tenant.tenant_id)
+                if active_pp is not None:
+                    case_payload["pinned_policy_pack_id"] = active_pp.policy_pack_id
+            rec = container.cases.create_case(tenant.tenant_id, case_payload, created_by=actor.sub)
             resp = CaseResponse(
                 case_id=rec.case_id,
                 counterparty_id=rec.counterparty_id,
@@ -1199,6 +1209,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             return JSONResponse(status_code=cached_status, content=cached_body)
 
         try:
+            from src.fdi_core.extraction.doc_metadata import classify_doc_class
+
+            resolved_doc_class = body.doc_class or classify_doc_class(body.file_name)
             doc, reused = container.cases.create_or_reuse_document_intent(
                 tenant.tenant_id,
                 tenant_slug=tenant.tenant_slug,
@@ -1208,7 +1221,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                 sha256=body.sha256,
                 mime_type=body.mime_type,
                 doc_category=body.doc_category,
+                doc_class=resolved_doc_class,
                 scenario=body.scenario,
+                assurance_type=body.assurance_type,
             )
             policy = container.presigned_storage.create_presigned_post(
                 bucket=_tenant_bucket(tenant.tenant_id),
@@ -1371,7 +1386,9 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
                     mime_type=d.mime_type,
                     upload_status=d.upload_status,
                     doc_category=d.doc_category,
+                    doc_class=d.doc_class,
                     scenario=d.scenario,
+                    assurance_type=d.assurance_type,
                     page_count=d.page_count,
                     integrity_status=d.integrity_status,
                 )
@@ -1747,20 +1764,27 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
 
     from src.fdi_core.routes_sprint4 import register_sprint4_routes
     from src.fdi_core.routes_sprint5 import register_sprint5_routes
+    from src.fdi_core.routes_sprint57 import register_sprint57_routes
 
     register_sprint4_routes(app, container)
     register_sprint5_routes(app, container)
+    register_sprint57_routes(app, container)
     return app
 
 
 def _build_default_app() -> FastAPI:
+    import os
+
     from src.fdi_core.config import settings
     from src.fdi_core.runtime import build_memory_container
 
     if settings.runtime_mode == "live" and (not settings.database_app_url or not settings.database_onboarding_url):
-        # Avoid import-time crash when tools import `src.fdi_core.main` without live DB credentials;
-        # Docker/production uses `uvicorn --factory src.fdi_core.main:create_app`.
-        return create_app(build_memory_container())
+        if os.getenv("FDI_ALLOW_OFFLINE_IMPORT") == "1":
+            return create_app(build_memory_container())
+        raise RuntimeError(
+            "FDI_DATABASE_APP_URL and FDI_DATABASE_ONBOARDING_URL are required when FDI_RUNTIME_MODE=live "
+            "(fail-fast guard G-22; set FDI_ALLOW_OFFLINE_IMPORT=1 only for offline tooling)."
+        )
     return create_app()
 
 

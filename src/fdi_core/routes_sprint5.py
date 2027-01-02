@@ -80,6 +80,7 @@ from src.fdi_core.validation.baseline_packs import (
     BASELINE_PACK_SPECS,
     BASELINE_PACKS_BY_KEY,
     diff_dmn_xml,
+    merge_dmn_xml_preserving_tenant_edits,
 )
 from src.fdi_core.validation.benchmark_and_prompts import (
     auto_assign_golden_vectors,
@@ -98,6 +99,7 @@ class ConfigChangeSubmitRequest(BaseModel):
     target_entity_type: Literal["STORAGE_CONFIG", "AI_ENDPOINT", "WEBHOOK_SUBSCRIPTION", "MACHINE_CLIENT"]
     action: Literal["UPSERT", "DELETE", "ROTATE_SECRET", "DISABLE"]
     target_id: str | None = Field(default=None, max_length=120)
+    role: Literal["PARSER", "LLM", "VLM", "EMBEDDING"] | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     rationale: str = Field(..., min_length=5, max_length=1000)
 
@@ -384,20 +386,61 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                 target.dmn_xml,
                 original_base_xml=orig_tpl.dmn_xml if orig_tpl else None,
             )
+            # G-19: Preserve non-conflicting tenant decision edits on top of the upgraded platform XML
+            merged_xml, preserved_decisions = merge_dmn_xml_preserving_tenant_edits(
+                active.dmn_xml,
+                target.dmn_xml,
+                original_base_xml=orig_tpl.dmn_xml if orig_tpl else None,
+            )
+            merged_sha = hashlib.sha256(merged_xml.encode("utf-8")).hexdigest()
+            val_res = container.dmn_engine.validate_dmn(merged_xml, correlation_id=request.state.correlation_id)
+            if not val_res.valid:
+                raise FdiProblemError(
+                    status=422,
+                    error_code="UPGRADE_DMN_VALIDATION_FAILED",
+                    title="Invalid Merged Upgrade DMN",
+                    detail="Merged baseline upgrade DMN failed FEEL/XML validation.",
+                )
 
-            def _uow_upgrade(tx: Any) -> tuple[Any, Any, list[Any]]:
+            # G-19: Run mandatory Golden-Vector dry-run before submitting to CRO
+            from src.fdi_core.adapters.kie_dmn_adapter import run_golden_dry_run
+
+            dry_run_report = run_golden_dry_run(
+                engine=container.dmn_engine,
+                candidate_xml=merged_xml,
+                baseline_xml=active.dmn_xml,
+                correlation_id=request.state.correlation_id,
+            )
+            dry_run_passed = bool(
+                dry_run_report.get("passed", dry_run_report.get("golden_summary", {}).get("failed_vectors", 0) == 0)
+            )
+            if not dry_run_passed:
+                raise FdiProblemError(
+                    status=422,
+                    error_code="UPGRADE_DRY_RUN_FAILED",
+                    title="Baseline Upgrade Dry-Run Failed",
+                    detail="Upgraded baseline DMN failed Golden Test-Vector verification.",
+                )
+
+            has_conflicts = bool(diff_summary["has_conflicts"])
+
+            def _uow_upgrade(tx: Any) -> tuple[Any, Any | None, list[Any]]:
                 draft = container.governance.create_dmn_draft_with_lineage(
                     tenant.tenant_id,
                     model_key=target.template_key,
                     layer="NEUTRAL_HEALTH",
-                    dmn_xml=target.dmn_xml,
-                    xml_sha256=target.xml_sha256,
+                    dmn_xml=merged_xml,
+                    xml_sha256=merged_sha,
                     created_by_actor_id=actor.sub,
                     platform_template_key=target.template_key,
                     platform_template_version=target.version,
                     platform_release_tag=target.release_tag,
                     tx=tx,
                 )
+                container.dmn_models.save_dry_run_report(tenant.tenant_id, draft.model_id, dry_run_report)
+                if has_conflicts:
+                    # Keep in DRAFT so Admin resolves conflicting decisions before submitting to CRO
+                    return draft, None, []
                 container.governance.set_dmn_model_status(
                     tenant.tenant_id, draft.model_id, status="PENDING_APPROVAL", tx=tx
                 )
@@ -415,6 +458,8 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                         "target_template_key": target.template_key,
                         "target_version": target.version,
                         "target_release_tag": target.release_tag,
+                        "preserved_tenant_decisions": preserved_decisions,
+                        "dry_run_passed": dry_run_passed,
                         "rationale": payload.rationale,
                         **diff_summary,
                     },
@@ -434,17 +479,20 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                 return draft, appr, [ev]
 
             draft, appr, events = container.analyst.run_in_uow(tenant.tenant_id, _uow_upgrade)
-            _dispatch_outbox_after_commit(container, tenant, events)
+            if events:
+                _dispatch_outbox_after_commit(container, tenant, events)
 
             out = BaselinePackUpgradeResponse(
                 draft_model_id=draft.model_id,
-                approval_id=appr.approval_id,
-                status="PENDING_APPROVAL",
+                approval_id=appr.approval_id if appr is not None else None,
+                status="DRAFT" if has_conflicts else "PENDING_APPROVAL",
                 target_template_key=target.template_key,
                 target_version=target.version,
                 target_release_tag=target.release_tag,
                 diff_summary=diff_summary,
-                has_conflicts=bool(diff_summary["has_conflicts"]),
+                has_conflicts=has_conflicts,
+                preserved_tenant_decisions=preserved_decisions,
+                dry_run_passed=dry_run_passed,
             )
             container.idempotency.complete(
                 tenant_id=tenant.tenant_id, principal=actor.sub, endpoint=endpoint, key=idem, status_code=202, body=out.model_dump()
@@ -959,6 +1007,44 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
             pack = container.governance.get_policy_pack(tenant.tenant_id, policy_pack_id)
             if pack is None:
                 raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Policy pack not found.")
+            # G-07: Immutable Policy Packs — only DRAFT packs can be confirmed or have DMN/source docs attached
+            if pack.status != "DRAFT":
+                raise FdiProblemError(
+                    status=409,
+                    error_code="POLICY_PACK_IMMUTABLE",
+                    title="Policy Pack Immutable",
+                    detail=f"Policy pack '{pack.pack_code}' v{pack.version} is {pack.status}; create a new DRAFT version instead of modifying an approved or pending pack.",
+                )
+
+            # G-15: Verify uploaded S3 object & SHA-256 when confirming a stored policy PDF
+            if not payload.inline_text_pages:
+                bucket = _tenant_bucket(tenant.tenant_id)
+                try:
+                    raw_obj = container.presigned_storage.get_object_bytes(
+                        bucket=bucket, object_key=payload.storage_object_key
+                    )
+                except Exception as exc:
+                    raise FdiProblemError(
+                        status=404,
+                        error_code="POLICY_OBJECT_NOT_FOUND",
+                        title="Uploaded Policy Object Missing",
+                        detail="Confirmed storage_object_key was not found in tenant object storage.",
+                    ) from exc
+                if not raw_obj:
+                    raise FdiProblemError(
+                        status=422,
+                        error_code="POLICY_OBJECT_EMPTY",
+                        title="Empty Policy Document",
+                        detail="Uploaded policy document is empty.",
+                    )
+                actual_sha = hashlib.sha256(raw_obj).hexdigest().lower()
+                if actual_sha != payload.sha256.lower():
+                    raise FdiProblemError(
+                        status=422,
+                        error_code="POLICY_OBJECT_SHA_MISMATCH",
+                        title="Checksum Mismatch",
+                        detail="Uploaded S3 object SHA-256 does not match confirmed sha256.",
+                    )
 
             dmn_model_id = pack.dmn_model_id
             if payload.dmn_xml:
@@ -1228,20 +1314,76 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                 raise FdiProblemError(status=409, error_code="CASE_ALREADY_FROZEN", title="Conflict", detail="Frozen cases cannot toggle policy overlay.")
             require_if_match_version(if_match, case.row_version)
 
-            resolved_pack_id = payload.policy_pack_id
-            if payload.overlay_enabled and not resolved_pack_id:
-                active_pp = container.governance.get_active_policy_pack(tenant.tenant_id)
-                if active_pp is not None:
-                    resolved_pack_id = active_pp.policy_pack_id
+            # G-07 + G-13: Enforce ACTIVE-only policy pack & forbid Specialist policy shopping
+            pinned_on_case = getattr(case, "pinned_policy_pack_id", None)
+            resolved_pack_id: str | None = pinned_on_case
+            if payload.policy_pack_id is not None:
+                req_pack = container.governance.get_policy_pack(tenant.tenant_id, payload.policy_pack_id)
+                if req_pack is None:
+                    raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Policy pack not found.")
+                if req_pack.status != "ACTIVE":
+                    raise FdiProblemError(
+                        status=409,
+                        error_code="POLICY_PACK_NOT_ACTIVE",
+                        title="Policy Pack Not Active",
+                        detail=f"Cannot run overlay with policy pack in status '{req_pack.status}'; only CRO-approved ACTIVE packs are permitted.",
+                    )
+                if pinned_on_case and payload.policy_pack_id != pinned_on_case:
+                    raise FdiProblemError(
+                        status=403,
+                        error_code="POLICY_PACK_SHOPPING_FORBIDDEN",
+                        title="Policy Pack Pinned",
+                        detail="Specialists cannot switch away from the case's pinned active Policy Pack; only toggling Neutral vs. pinned active Policy Overlay is allowed.",
+                    )
+                resolved_pack_id = req_pack.policy_pack_id
+            elif payload.overlay_enabled:
+                if pinned_on_case:
+                    pinned_rec = container.governance.get_policy_pack(tenant.tenant_id, pinned_on_case)
+                    if pinned_rec is not None and pinned_rec.status != "ACTIVE":
+                        raise FdiProblemError(
+                            status=409,
+                            error_code="POLICY_PACK_NOT_ACTIVE",
+                            title="Pinned Policy Pack Not Active",
+                            detail=f"Case pinned policy pack is '{pinned_rec.status}', not ACTIVE.",
+                        )
+                else:
+                    active_pp = container.governance.get_active_policy_pack(tenant.tenant_id)
+                    if active_pp is not None:
+                        resolved_pack_id = active_pp.policy_pack_id
 
-            updated = container.governance.update_case_overlay_state(
-                tenant.tenant_id,
-                case_id,
-                overlay_enabled=payload.overlay_enabled,
-                pinned_policy_pack_id=resolved_pack_id,
-                case_inputs=payload.case_inputs,
-                expected_row_version=case.row_version,
-            )
+            prev_overlay = bool(case.overlay_enabled)
+            prev_inputs = dict(getattr(case, "case_inputs", {}) or {})
+
+            def _uow_overlay(tx: Any) -> dict[str, Any]:
+                upd = container.governance.update_case_overlay_state(
+                    tenant.tenant_id,
+                    case_id,
+                    overlay_enabled=payload.overlay_enabled,
+                    pinned_policy_pack_id=resolved_pack_id,
+                    case_inputs=payload.case_inputs,
+                    expected_row_version=case.row_version,
+                    tx=tx,
+                )
+                container.analyst.append_audit_entry(
+                    tenant.tenant_id,
+                    case_id=case_id,
+                    entity_type="CASE_OVERLAY_TOGGLED",
+                    entity_id=case_id,
+                    who_actor_id=actor.sub,
+                    who_role=_actor_role_for(actor, ("FINANCIAL_SPECIALIST",)),
+                    old_value=json.dumps({"overlay_enabled": prev_overlay, "case_inputs_keys": sorted(prev_inputs.keys())}),
+                    new_value=json.dumps({
+                        "overlay_enabled": payload.overlay_enabled,
+                        "pinned_policy_pack_id": resolved_pack_id,
+                        "case_inputs_updated": sorted((payload.case_inputs or {}).keys()),
+                    }),
+                    why_rationale=f"Specialist toggled Policy Overlay {'ON' if payload.overlay_enabled else 'OFF'}.",
+                    where_provenance={"pinned_policy_pack_id": resolved_pack_id},
+                    tx=tx,
+                )
+                return upd
+
+            updated = container.analyst.run_in_uow(tenant.tenant_id, _uow_overlay)
             new_row_ver = updated.row_version if hasattr(updated, "row_version") else int(updated["row_version"])
             job = container.cases.create_job(
                 tenant.tenant_id,
@@ -1688,6 +1830,37 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
             return ConfigChangePendingResponse(**cached_body)
 
         try:
+            # G-14: Enforce SSRF / egress validation & required AI_ENDPOINT role on generic CONFIG_CHANGE payloads
+            from src.fdi_core.security.validators import (
+                validate_ai_endpoint_policy,
+                validate_egress_url,
+            )
+
+            ai_role = payload.role or (str(payload.payload.get("role")) if payload.payload.get("role") else None)
+            if payload.target_entity_type == "AI_ENDPOINT":
+                if not ai_role or ai_role not in {"PARSER", "LLM", "VLM", "EMBEDDING"}:
+                    raise FdiProblemError(
+                        status=422,
+                        error_code="AI_ENDPOINT_ROLE_REQUIRED",
+                        title="Validation Error",
+                        detail="AI_ENDPOINT config changes must specify a valid role (PARSER, LLM, VLM, EMBEDDING).",
+                    )
+                if payload.payload.get("endpoint_url") and payload.payload.get("model_id"):
+                    validate_ai_endpoint_policy(
+                        role=ai_role,
+                        model_id=str(payload.payload["model_id"]),
+                        endpoint_url=str(payload.payload["endpoint_url"]),
+                        provider_type=str(payload.payload.get("provider_type") or "MODAL_HTTPS"),
+                        data_residency_mode=tenant.data_residency_mode,
+                    )
+                elif payload.payload.get("endpoint_url"):
+                    validate_egress_url(str(payload.payload["endpoint_url"]), allow_private_vpc=False)
+            elif payload.target_entity_type == "WEBHOOK_SUBSCRIPTION" and payload.payload.get("target_url"):
+                container.events.validate_target_url(str(payload.payload["target_url"]))
+            elif payload.target_entity_type == "MACHINE_CLIENT" and payload.payload.get("jwks_url"):
+                validate_egress_url(str(payload.payload["jwks_url"]), allow_private_vpc=False)
+                container.events.validate_target_url(str(payload.payload["jwks_url"]))
+
             target_uuid = str(uuid.uuid4())
             if payload.target_id:
                 try:
@@ -1708,6 +1881,7 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                         "target_entity_type": payload.target_entity_type,
                         "action": payload.action,
                         "target_id": payload.target_id,
+                        "role": ai_role,
                         "payload": payload.payload,
                         "rationale": payload.rationale,
                     },
@@ -1771,6 +1945,8 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
             sla_policy={"CRITICAL": 7, "HIGH": 30, "MEDIUM": 90, "LOW": 180},
             summary={"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "SLA_BREACHED": 0},
             items=items,
+            source_mode="STATIC_BASELINE",
+            scanner_connected=False,
         )
 
     @app.get(
@@ -1813,6 +1989,7 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
             generated_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             components=components,
             ai_bom=ai_bom,
+            source_mode="STATIC_BASELINE",
         )
 
     @app.get(
@@ -2094,7 +2271,11 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                 old_value=prev_status,
                 new_value="OFFBOARDED",
                 why_rationale=payload.rationale,
-                where_provenance={"second_operator_actor_id": payload.second_operator_actor_id, "dek_crypto_shredded": True},
+                where_provenance={
+                    "second_operator_actor_id": payload.second_operator_actor_id,
+                    "dek_crypto_shredded": False,
+                    "crypto_shred_status": "PENDING_SPRINT7_TENANT_DEK",
+                },
                 materiality_flag=True,
                 dual_control_approver_actor_id=payload.second_operator_actor_id,
             )
@@ -2104,7 +2285,8 @@ def register_sprint5_routes(app: FastAPI, container: AppContainer) -> None:
                 status="OFFBOARDED",
                 previous_status=prev_status,
                 keycloak_disabled=kc_disabled,
-                dek_crypto_shredded=True,
+                dek_crypto_shredded=False,
+                crypto_shred_status="PENDING_SPRINT7_TENANT_DEK",
                 audit_ref=audit.audit_id,
             )
             container.idempotency.complete(

@@ -34,7 +34,7 @@ def test_alembic_revision_ids_fit_varchar32() -> None:
         rev_id = m.group(1)
         assert len(rev_id) <= 32, f"Alembic revision '{rev_id}' in {mig.name} exceeds VARCHAR(32) ({len(rev_id)} chars)"
         checked += 1
-    assert checked >= 3
+    assert checked >= 4
 
 
 def test_no_unqualified_pgvector_operators_in_postgres_adapters() -> None:
@@ -84,3 +84,32 @@ def test_opa_rego_and_python_rbac_tenant_action_parity() -> None:
     missing_auth = sorted(a for a in actions if f'"{a}"' not in auth_text)
     assert not missing_rego, f"Tenant actions missing in infra/local/opa/policy.rego: {missing_rego}"
     assert not missing_auth, f"Tenant actions missing in src/fdi_core/security/auth.py: {missing_auth}"
+
+
+def test_principle_linter_no_pass_breach_verdicts_in_policy_overlay() -> None:
+    """G-06 / EU AI Act principle linter: zero PASS/BREACH verdict literals in overlay DMN or reference math."""
+    dmn_text = (
+        REPO_ROOT / "infra" / "dmn-service" / "src" / "main" / "resources" / "policy-overlay-template.dmn"
+    ).read_text(encoding="utf-8")
+    assert '"PASS"' not in dmn_text, "Prohibited PASS verdict literal found in policy-overlay-template.dmn"
+    assert '"BREACH"' not in dmn_text, "Prohibited BREACH verdict literal found in policy-overlay-template.dmn"
+    assert '"WITHIN_REFERENCE"' in dmn_text
+    assert '"OUTSIDE_REFERENCE"' in dmn_text
+
+    bp_text = (REPO_ROOT / "src" / "fdi_core" / "validation" / "baseline_packs.py").read_text(encoding="utf-8")
+    assert '"PASS"' not in bp_text and '"BREACH"' not in bp_text
+
+
+def test_principle_linter_no_hardcoded_dek_crypto_shredded_true() -> None:
+    """G-21 honesty linter: never claim dek_crypto_shredded=True before Sprint 7 per-tenant DEK envelope encryption."""
+    src_dir = REPO_ROOT / "src" / "fdi_core"
+    for py_file in src_dir.rglob("*.py"):
+        txt = py_file.read_text(encoding="utf-8")
+        assert "dek_crypto_shredded=True" not in txt, f"Honesty violation in {py_file.name}: dek_crypto_shredded=True"
+
+
+def test_principle_linter_no_silent_overwrite_of_platform_seeds_in_migrations() -> None:
+    """G-19 migration immutability guard: platform template migrations must use ON CONFLICT DO NOTHING."""
+    mig_0003 = (REPO_ROOT / "db" / "alembic" / "versions" / "0003_baseline_pack_cols.py").read_text(encoding="utf-8")
+    assert "ON CONFLICT" in mig_0003
+    assert "DO UPDATE" not in mig_0003, "0003_baseline_pack_cols.py must use ON CONFLICT DO NOTHING (G-19)"

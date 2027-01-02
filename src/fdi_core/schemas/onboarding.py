@@ -88,6 +88,8 @@ class OnboardingAiEndpointRequest(StrictModel):
     options: dict[str, object] = Field(default_factory=dict)
     api_key: str = Field(..., min_length=8, max_length=500, description="Write-only; vaulted server-side")
     hmac_secret: str | None = Field(default=None, min_length=16, max_length=500)
+    zero_retention_attested: bool = True
+    eu_region_verified: bool = True
 
 
 class OnboardingAiEndpointResponse(StrictModel):
@@ -96,6 +98,8 @@ class OnboardingAiEndpointResponse(StrictModel):
     model_id: str
     egress_check: Literal["PASSED"]
     license_check: Literal["APACHE_2_0_OR_MIT"]
+    zero_retention_attested: bool = True
+    eu_region_verified: bool = True
 
 
 class OnboardingDefaultsRequest(StrictModel):

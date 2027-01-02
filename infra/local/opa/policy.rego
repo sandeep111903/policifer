@@ -166,13 +166,14 @@ allow if {
     step_up_mfa_ok
 }
 
-# 7. Auditor strict read-only across tenant
+# 7. Auditor strict read-only across tenant (incl. snapshot:read & policy_pack:read per G-16)
 allow if {
     not role_conflict
     tenant_matches
     "AUDITOR" in input.actor.roles
     input.action in {
         "case:read", "spread:read", "document:read", "job:read",
+        "snapshot:read", "policy_pack:read",
         "approval:read", "audit:read", "audit:export", "security:read",
         "config:read_redacted", "materiality:read", "policy_rag:search", "kpi:read"
     }

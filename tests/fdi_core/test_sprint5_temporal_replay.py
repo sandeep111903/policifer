@@ -189,7 +189,7 @@ def test_sprint5_four_workflows_execute_and_replay_deterministically() -> None:
                         task_queue="fdi-sprint5-replay-tq",
                     )
                     r2 = await h2.result()
-                    assert r2.status == "COMPLETED" and r2.ratios_saved == 5
+                    assert r2.status == "COMPLETED" and r2.ratios_saved == 6
                     hist2 = await h2.fetch_history()
 
                     # 3. OnboardingGoLiveWorkflow

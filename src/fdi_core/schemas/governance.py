@@ -75,6 +75,8 @@ class BaselinePackUpgradeResponse(StrictGovernanceModel):
     target_release_tag: str
     diff_summary: dict[str, Any]
     has_conflicts: bool
+    preserved_tenant_decisions: list[str] = Field(default_factory=list)
+    dry_run_passed: bool = False
 
 
 class DmnModelSubmitRequest(StrictGovernanceModel):
@@ -131,7 +133,7 @@ class BenchmarkPinSnapshotRequest(StrictGovernanceModel):
 
 class BenchmarkTestCaseItem(StrictGovernanceModel):
     profile_id: str
-    source: Literal["BUILT_IN_GOLDEN", "CUSTOM", "LLM_SYNTHESIZED", "PINNED_SNAPSHOT"]
+    source: Literal["BUILT_IN_GOLDEN", "CUSTOM", "LLM_SYNTHESIZED", "DETERMINISTIC_SYNTHETIC", "PINNED_SNAPSHOT"]
     name: str
     segment: str
     country_code: str | None = None
@@ -361,6 +363,8 @@ class SecurityVulnerabilitiesResponse(StrictGovernanceModel):
     sla_policy: dict[str, int]
     summary: dict[str, int]
     items: list[VulnerabilityItem]
+    source_mode: str = "STATIC_BASELINE"
+    scanner_connected: bool = False
 
 
 class SecuritySbomResponse(StrictGovernanceModel):
@@ -369,6 +373,7 @@ class SecuritySbomResponse(StrictGovernanceModel):
     generated_at: str
     components: list[dict[str, Any]]
     ai_bom: list[dict[str, Any]]
+    source_mode: str = "STATIC_BASELINE"
 
 
 class KpiMetricSummary(StrictGovernanceModel):
@@ -430,6 +435,7 @@ class TenantLifecycleActionResponse(StrictGovernanceModel):
     previous_status: str
     keycloak_disabled: bool
     dek_crypto_shredded: bool
+    crypto_shred_status: str = "PENDING_SPRINT7_TENANT_DEK"
     audit_ref: str
 
 
@@ -458,3 +464,101 @@ class ConfigChangePendingResponse(StrictGovernanceModel):
     required_checker_role: Literal["CREDIT_RISK_OFFICER"] = "CREDIT_RISK_OFFICER"
     target_entity_type: str
     detail: str
+
+
+# =============================================================================
+# 8. Sprint 5.7 Formula Studio & Declarative Policy Rules (G-10, G-11, G-12)
+# =============================================================================
+
+
+class FormulaCatalogItem(StrictGovernanceModel):
+    formula_id: str
+    category: str
+    unit: str
+    ifrs_default_expression: str | None = None
+    is_customized: bool
+    active_feel_snippet: str
+
+
+class FormulaCatalogResponse(StrictGovernanceModel):
+    model_id: str
+    model_key: str
+    items: list[FormulaCatalogItem]
+
+
+class FormulaValidateRequest(StrictGovernanceModel):
+    formula_id: str = Field(min_length=2, max_length=64)
+    expression: str = Field(min_length=1, max_length=1000)
+    existing_custom_formulas: dict[str, str] = Field(default_factory=dict)
+    custom_units: dict[str, str] = Field(default_factory=dict)
+
+
+class FormulaValidateResponse(StrictGovernanceModel):
+    valid: bool
+    formula_id: str
+    referenced_identifiers: list[str]
+    inferred_unit: str
+    feel_expression: str
+
+
+class FormulaDraftRequest(StrictGovernanceModel):
+    formula_id: str = Field(min_length=2, max_length=64)
+    expression: str = Field(min_length=1, max_length=1000)
+    existing_custom_formulas: dict[str, str] = Field(default_factory=dict)
+    custom_units: dict[str, str] = Field(default_factory=dict)
+    rationale: str = Field(default="Formula Studio custom calculation draft", min_length=3, max_length=1000)
+
+
+class FormulaDraftResponse(StrictGovernanceModel):
+    model_id: str
+    model_key: str
+    version: int
+    status: str
+    xml_sha256: str
+    formula_id: str
+    inferred_unit: str
+    feel_expression: str
+    dry_run_passed: bool
+
+
+class DeclarativeRuleInput(StrictGovernanceModel):
+    ratio_id: str = Field(min_length=2, max_length=64)
+    formula: str = Field(min_length=1, max_length=1000)
+    direction: Literal["HIGHER_IS_BETTER", "LOWER_IS_BETTER"] = "HIGHER_IS_BETTER"
+    within_reference_threshold: str | None = None
+    advisory_reference_threshold: str | None = None
+    exempt_if_field: str | None = Field(default=None, max_length=64)
+    exempt_clause: str | None = Field(default=None, max_length=80)
+    uwc_clause: str | None = Field(default=None, max_length=80)
+    staleness_months: int | None = Field(default=None, ge=1, le=60)
+    input_floors: dict[str, str] | None = None
+
+
+class DeclarativeRulesCompileRequest(StrictGovernanceModel):
+    model_name: str = Field(min_length=2, max_length=64)
+    rules: list[DeclarativeRuleInput] = Field(min_length=1, max_length=50)
+    materiality_threshold_pct: str = "5.0"
+    bcr_sensitive_fields: list[str] = Field(
+        default_factory=lambda: ["netResult", "depreciation", "interestExpense", "ebitda", "equity"]
+    )
+    create_draft_model: bool = True
+
+
+class DeclarativeRulesCompileResponse(StrictGovernanceModel):
+    model_name: str
+    xml_sha256: str
+    decision_count: int
+    dmn_xml: str
+    draft_model_id: str | None = None
+
+
+class PolicyPackDiffResponse(StrictGovernanceModel):
+    pack_a_id: str
+    pack_b_id: str
+    pack_a_lifecycle: dict[str, Any]
+    pack_b_lifecycle: dict[str, Any]
+    added_decisions: list[str]
+    removed_decisions: list[str]
+    changed_decisions: list[str]
+    unchanged_decisions: list[str]
+    has_changes: bool

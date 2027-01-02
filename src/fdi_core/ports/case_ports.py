@@ -85,7 +85,9 @@ class DocumentRecord:
     mime_type: str
     upload_status: UploadStatus
     doc_category: str | None = None
+    doc_class: str | None = None
     scenario: str | None = None
+    assurance_type: str | None = None
     page_count: int | None = None
     integrity_status: str = "CLEAN"
 
@@ -132,6 +134,9 @@ class FieldProvenanceMeta:
     override_lock_tier: str = "NONE"  # NONE | SPECIALIST | PEER_DUAL_CONTROL
     pending_approval_id: str | None = None
     conflict_state: str = "NONE"  # NONE | OPEN | RESOLVED
+    confidence: float | None = None
+    confidence_band: str = "TIER3_HIGH"  # TIER1_LOW (<0.70) | TIER2_MEDIUM (0.70-0.89) | TIER3_HIGH (>=0.90)
+    mapping_method: str | None = None  # SYNONYM | LLM | MANUAL
 
 
 @dataclass(frozen=True)
@@ -256,6 +261,8 @@ class CaseRuntimeRepositoryPort(Protocol):
         mime_type: str,
         doc_category: str | None,
         scenario: str | None,
+        doc_class: str | None = None,
+        assurance_type: str | None = None,
     ) -> tuple[DocumentRecord, bool]: ...
 
     def get_document(self, tenant_id: str, case_id: str, document_id: str) -> DocumentRecord | None: ...

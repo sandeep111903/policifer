@@ -1,0 +1,181 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Sprint 5.7 Golden Vectors covering NL BW2, UK FRS 102, DE HGB, and Policy Overlay neutral reference bands (G-05, G-06, G-11, G-19).",
+  "jurisdiction_vectors": [
+    {
+      "vector_id": "JV-NL-01_medium_large_garantievermogen",
+      "model_key": "nl-bw2-sbr",
+      "description": "Dutch medium/large B.V. exceeding BW2 Art. 2:396 thresholds with bank-subordinated debt (garantievermogen)",
+      "inputs": {
+        "revenue": "25000000",
+        "ebitda": "3200000",
+        "depreciation": "700000",
+        "ebit": "2500000",
+        "interestExpense": "400000",
+        "netResult": "1575000",
+        "totalAssets": "18000000",
+        "equity": "4500000",
+        "subordinatedDebt": "1500000",
+        "subordinated_to_bank": true,
+        "intangibleFixedAssets": "500000",
+        "totalCurrentAssets": "6000000",
+        "inventory": "1200000",
+        "totalCurrentLiabilities": "3000000",
+        "longTermDebt": "4000000",
+        "shortTermBankDebt": "500000",
+        "currentPortionLongTermDebt": "600000",
+        "cash": "1200000",
+        "employeesFte": "85",
+        "assuranceType": "AUDITED",
+        "auditOpinion": "UNQUALIFIED",
+        "goingConcernParagraph": false,
+        "periodDays": "365"
+      },
+      "expected_derived": {
+        "guaranteeCapital": "6000000"
+      },
+      "expected_ratios": {
+        "GUARANTEE_CAPITAL_RATIO": {"value": "0.3333", "status": "OK"},
+        "EQUITY_RATIO": {"value": "0.2500", "status": "OK"}
+      },
+      "expected_regulatory_metadata": {
+        "pack_key": "nl-bw2-sbr",
+        "garantievermogenApplied": true,
+        "goingConcernAssuranceFlag": "CLEAN",
+        "statutoryAuditClassification": {
+          "size_tier": "MEDIUM_LARGE",
+          "audit_required": true,
+          "threshold_basis": "NL_BW2_ART_2_396_397_2024"
+        }
+      }
+    },
+    {
+      "vector_id": "JV-UK-01_frs102_unaudited_required_audit",
+      "model_key": "uk-frs102",
+      "description": "UK FRS 102 medium/large Ltd exceeding CA2006 S382 thresholds submitting unaudited accounts",
+      "inputs": {
+        "revenue": "22000000",
+        "ebitda": "2800000",
+        "depreciation": "600000",
+        "ebit": "2200000",
+        "interestExpense": "350000",
+        "netResult": "1387500",
+        "totalAssets": "12000000",
+        "equity": "4800000",
+        "intangibleFixedAssets": "200000",
+        "totalCurrentAssets": "4000000",
+        "inventory": "800000",
+        "totalCurrentLiabilities": "2000000",
+        "employeesFte": "72",
+        "assuranceType": "COMPILED",
+        "auditOpinion": "NONE",
+        "goingConcernParagraph": false,
+        "periodDays": "365"
+      },
+      "expected_ratios": {
+        "EQUITY_RATIO": {"value": "0.4000", "status": "OK"},
+        "CURRENT_RATIO": {"value": "2.0000", "status": "OK"}
+      },
+      "expected_regulatory_metadata": {
+        "pack_key": "uk-frs102",
+        "goingConcernAssuranceFlag": "UNAUDITED_REQUIRED_AUDIT",
+        "statutoryAuditClassification": {
+          "size_tier": "MEDIUM_LARGE",
+          "audit_required": true,
+          "threshold_basis": "UK_CA2006_S382_S477_2025"
+        }
+      }
+    },
+    {
+      "vector_id": "JV-DE-01_hgb_mittelgross_anlagendeckung",
+      "model_key": "de-hgb",
+      "description": "German GmbH under HGB §267/§316 with ANLAGENDECKUNG_I = equity / fixedAssets",
+      "inputs": {
+        "revenue": "20000000",
+        "ebitda": "2500000",
+        "totalAssets": "16000000",
+        "equity": "6000000",
+        "tangibleFixedAssets": "7000000",
+        "intangibleFixedAssets": "1000000",
+        "financialFixedAssets": "0",
+        "employeesFte": "65",
+        "assuranceType": "AUDITED",
+        "auditOpinion": "UNQUALIFIED",
+        "goingConcernParagraph": false,
+        "periodDays": "365"
+      },
+      "expected_ratios": {
+        "ANLAGENDECKUNG_I": {"value": "0.7500", "status": "OK"},
+        "EQUITY_RATIO": {"value": "0.3750", "status": "OK"}
+      },
+      "expected_regulatory_metadata": {
+        "pack_key": "de-hgb",
+        "goingConcernAssuranceFlag": "CLEAN",
+        "statutoryAuditClassification": {
+          "size_tier": "MITTELGROSS_GROSS",
+          "audit_required": true,
+          "threshold_basis": "DE_HGB_267_316_2024"
+        }
+      }
+    }
+  ],
+  "policy_overlay_vectors": [
+    {
+      "vector_id": "OV-01_standard_within_reference_with_bcr_projected",
+      "model_key": "policy-overlay-template",
+      "description": "Authoritative Policy_v1.63 BCR_HISTORICAL & BCR_PROJECTED with neutral reference bands",
+      "inputs": {
+        "netResult": "2000000",
+        "depreciation": "500000",
+        "interestExpense": "200000",
+        "projectedNetResult": "2200000",
+        "projectedDepreciation": "500000",
+        "projectedInterestExpense": "200000",
+        "privateWithdrawals": "100000",
+        "profitNormalizationCorrection": "0",
+        "postFinancingInterest": "300000",
+        "postFinancingPrincipalRepayments": "1200000",
+        "otherAnnualObligations": "100000",
+        "isFactoringOnly": false,
+        "grossDebt": "6000000",
+        "ebitda": "2700000",
+        "isCyclicalSector": false,
+        "debtorBookTotal": "5000000",
+        "largestDebtorExposure": "800000",
+        "figuresAgeMonths": "6",
+        "operatingHistoryYears": "5"
+      },
+      "expected_ratios": {
+        "BCR_HISTORICAL": {"value": "1.6250", "status": "OK", "threshold_verdict": "WITHIN_REFERENCE"},
+        "BCR_PROJECTED": {"value": "1.7500", "status": "OK", "threshold_verdict": "WITHIN_REFERENCE"},
+        "DEBT_TO_EBITDA_POLICY": {"value": "2.2222", "status": "OK", "threshold_verdict": "WITHIN_REFERENCE"},
+        "DEBTOR_CONCENTRATION": {"value": "0.1600", "status": "OK", "threshold_verdict": "WITHIN_REFERENCE"},
+        "FIGURES_TIMELINESS_MONTHS": {"value": "6.0", "status": "OK", "threshold_verdict": "WITHIN_REFERENCE"},
+        "OPERATING_HISTORY_YEARS": {"value": "5.00", "status": "OK", "threshold_verdict": "WITHIN_REFERENCE"}
+      }
+    },
+    {
+      "vector_id": "OV-02_factoring_exempt_and_outside_reference",
+      "model_key": "policy-overlay-template",
+      "description": "Factoring-only exemption produces NOT_APPLICABLE_EXEMPT; high debtor concentration produces OUTSIDE_REFERENCE (never PASS/BREACH)",
+      "inputs": {
+        "isFactoringOnly": true,
+        "grossDebt": "12000000",
+        "ebitda": "2500000",
+        "isCyclicalSector": true,
+        "debtorBookTotal": "4000000",
+        "largestDebtorExposure": "1400000",
+        "figuresAgeMonths": "26",
+        "operatingHistoryYears": "0.5"
+      },
+      "expected_ratios": {
+        "BCR_HISTORICAL": {"value": null, "status": "EXEMPT", "threshold_verdict": "NOT_APPLICABLE_EXEMPT"},
+        "BCR_PROJECTED": {"value": null, "status": "EXEMPT", "threshold_verdict": "NOT_APPLICABLE_EXEMPT"},
+        "DEBT_TO_EBITDA_POLICY": {"value": "4.8000", "status": "OK", "threshold_verdict": "OUTSIDE_REFERENCE"},
+        "DEBTOR_CONCENTRATION": {"value": "0.3500", "status": "OK", "threshold_verdict": "OUTSIDE_REFERENCE"},
+        "FIGURES_TIMELINESS_MONTHS": {"value": "26.0", "status": "OK", "threshold_verdict": "OUTSIDE_REFERENCE"},
+        "OPERATING_HISTORY_YEARS": {"value": "0.50", "status": "OK", "threshold_verdict": "OUTSIDE_REFERENCE"}
+      }
+    }
+  ]
+}

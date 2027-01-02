@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Callable
 from urllib.parse import urlparse
 
 from src.fdi_core.config import settings
@@ -28,8 +29,13 @@ def validate_tenant_slug(slug: str) -> str:
     return slug
 
 
-def validate_egress_url(url: str, *, allow_private_vpc: bool = False) -> str:
-    """Block SSRF targets: non-HTTPS, non-443, loopback, RFC1918, metadata 169.254/16, IPv6 ULA/link-local."""
+def validate_egress_url(
+    url: str,
+    *,
+    allow_private_vpc: bool = False,
+    dns_resolver: Callable[[str, int], list[str]] | None = None,
+) -> str:
+    """Block SSRF targets: non-HTTPS, non-443, loopback, RFC1918, metadata 169.254/16, IPv6 ULA/link-local, and DNS-resolved private IPs (G-18)."""
     parsed = urlparse(url)
     if parsed.scheme != "https":
         raise FdiProblemError(
@@ -53,11 +59,13 @@ def validate_egress_url(url: str, *, allow_private_vpc: bool = False) -> str:
             title="Egress Policy Violation",
             detail="Target host is blocked by SSRF egress policy.",
         )
-    try:
-        ip = ipaddress.ip_address(host)
-        blocked = ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
+
+    def _assert_ip_allowed(raw_ip: str) -> None:
+        ip = ipaddress.ip_address(raw_ip)
+        check_ip = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
+        blocked = check_ip.is_loopback or check_ip.is_link_local or check_ip.is_multicast or check_ip.is_reserved
         if not allow_private_vpc:
-            blocked = blocked or ip.is_private
+            blocked = blocked or check_ip.is_private
         if blocked:
             raise FdiProblemError(
                 status=422,
@@ -65,8 +73,10 @@ def validate_egress_url(url: str, *, allow_private_vpc: bool = False) -> str:
                 title="Egress Policy Violation",
                 detail="Target IP range is blocked by SSRF egress policy.",
             )
+
+    try:
+        _assert_ip_allowed(host)
     except ValueError:
-        # Hostname (not literal IP) — DNS pinning also enforced at send time by egress proxy
         if host.endswith((".local", ".internal")) and not allow_private_vpc:
             raise FdiProblemError(
                 status=422,
@@ -74,6 +84,17 @@ def validate_egress_url(url: str, *, allow_private_vpc: bool = False) -> str:
                 title="Egress Policy Violation",
                 detail="Internal hostnames are blocked for public egress.",
             ) from None
+        if dns_resolver is not None:
+            resolved = dns_resolver(host, 443)
+            if not resolved:
+                raise FdiProblemError(
+                    status=422,
+                    error_code="EGRESS_POLICY_VIOLATION",
+                    title="Egress Policy Violation",
+                    detail="Target hostname did not resolve to any valid IP address.",
+                ) from None
+            for ip_str in resolved:
+                _assert_ip_allowed(ip_str)
     return url
 
 
@@ -84,10 +105,27 @@ def validate_ai_endpoint_policy(
     endpoint_url: str,
     provider_type: str,
     data_residency_mode: str,
+    zero_retention_attested: bool = True,
+    eu_region_verified: bool = True,
+    dns_resolver: Callable[[str, int], list[str]] | None = None,
 ) -> None:
-    """Enforce OSI-permissive license allow-list + data residency egress policy."""
+    """Enforce OSI-permissive license allow-list, DNS SSRF guard, zero-retention attestation & EU residency (G-18)."""
+    if not zero_retention_attested:
+        raise FdiProblemError(
+            status=422,
+            error_code="ZERO_RETENTION_REQUIRED",
+            title="Zero-Retention Attestation Required",
+            detail="AI endpoints must attest zero data retention and zero third-party model training (Product Plan §2.2).",
+        )
+    if data_residency_mode in {"EU_VPC_ONLY", "BYOC"} and not eu_region_verified:
+        raise FdiProblemError(
+            status=422,
+            error_code="EU_RESIDENCY_REQUIRED",
+            title="EU Residency Verification Required",
+            detail="EU_VPC_ONLY and BYOC tenants require verified EU/UK region attestation for AI endpoints.",
+        )
     allow_vpc = provider_type in {"AWS_VPC_VLLM", "BYOC_HTTPS"}
-    validate_egress_url(endpoint_url, allow_private_vpc=allow_vpc)
+    validate_egress_url(endpoint_url, allow_private_vpc=allow_vpc, dns_resolver=dns_resolver)
 
     for pat in _PROHIBITED_MODEL_PATTERNS:
         if pat.search(model_id):

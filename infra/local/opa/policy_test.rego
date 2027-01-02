@@ -176,3 +176,24 @@ test_sprint5_policy_rag_and_exit_export_mfa if {
         "resource": {"tenant_slug": "acme-nl", "request_type": "EXIT_EXPORT", "maker_actor_id": "u-admin"}
     }
 }
+
+test_auditor_snapshot_and_policy_pack_read_only if {
+    allow with input as {
+        "plane": "tenant",
+        "action": "snapshot:read",
+        "actor": {"sub": "u-aud", "tenant_slug": "acme-nl", "roles": ["AUDITOR"]},
+        "resource": {"tenant_slug": "acme-nl"}
+    }
+    allow with input as {
+        "plane": "tenant",
+        "action": "policy_pack:read",
+        "actor": {"sub": "u-aud", "tenant_slug": "acme-nl", "roles": ["AUDITOR"]},
+        "resource": {"tenant_slug": "acme-nl"}
+    }
+    not allow with input as {
+        "plane": "tenant",
+        "action": "policy_pack:upload",
+        "actor": {"sub": "u-aud", "tenant_slug": "acme-nl", "roles": ["AUDITOR"]},
+        "resource": {"tenant_slug": "acme-nl"}
+    }
+}

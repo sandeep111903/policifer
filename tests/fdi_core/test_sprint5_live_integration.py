@@ -224,6 +224,37 @@ def test_sprint5_real_postgres16_alembic_0003_policy_v163_rag_overlay_prompts_an
     assert saved_cnt >= 1
     got_fin = crepo.get_case_financials(t_a.tenant_id, case_a.case_id)
     assert "BCR_HISTORICAL" in got_fin[0].policy_overlay_ratios
+    assert got_fin[0].policy_overlay_ratios["BCR_HISTORICAL"]["threshold_verdict"] in {
+        "WITHIN_REFERENCE",
+        "ADVISORY_REFERENCE",
+        "OUTSIDE_REFERENCE",
+        "NOT_APPLICABLE_EXEMPT",
+        "POLICY_UNDEFINED",
+        "NONE",
+    }
+
+    # G-07 live Postgres check: ACTIVE policy pack cannot be mutated & DRAFT pack cannot execute overlay
+    from src.fdi_core.errors import FdiProblemError
+
+    with pytest.raises(FdiProblemError) as exc_imm:
+        grepo.update_policy_pack_dmn_and_uris(
+            t_a.tenant_id,
+            pp.policy_pack_id,
+            dmn_model_id=ov_dmn.model_id,
+            source_document_uris=[{"file_name": "tampered.pdf"}],
+        )
+    assert exc_imm.value.status == 409 and exc_imm.value.error_code == "POLICY_PACK_IMMUTABLE"
+
+    pp_draft = grepo.create_policy_pack(
+        t_a.tenant_id,
+        pack_code="DRAFT-ONLY-PACK",
+        document_language="en",
+        effective_from="2026-06-01",
+        dmn_model_id=None,
+        source_document_uris=[],
+        created_by_actor_id="admin-ci",
+    )
+    assert grepo.get_active_policy_overlay_dmn(t_a.tenant_id, policy_pack_id=pp_draft.policy_pack_id) is None
 
     # 5. Prompt Registry + Eval Run + Activation + Synonym Promotion + KPI Events + Retention Hold Count
     pr = grepo.create_prompt_draft(
@@ -245,6 +276,17 @@ def test_sprint5_real_postgres16_alembic_0003_policy_v163_rag_overlay_prompts_an
     act_pr = grepo.activate_prompt(t_a.tenant_id, pr.prompt_id, approved_by_actor_id="cro-ci")
     assert act_pr.status == "ACTIVE" and act_pr.latest_eval is not None
 
+    # Alembic 0004 trigger guard: updating template_text on prompt_registry MUST raise SQLSTATE 55000
+    import psycopg
+
+    from src.fdi_core.adapters.postgres_repos import tenant_tx
+
+    with pytest.raises(psycopg.errors.RaiseException), tenant_tx(PG_APP_URL, t_a.tenant_id) as cur:
+        cur.execute(
+            "UPDATE fdi_core.prompt_registry SET template_text = 'tampered' WHERE id = %s::uuid",
+            (pr.prompt_id,),
+        )
+
     syn_draft = crepo.insert_canonical_field_draft(
         t_a.tenant_id, base_field_id="revenue", proposed_synonym="Bedrijfsopbrengsten Groep", rationale="CI test", actor_id="fs-1"
     )
@@ -254,8 +296,8 @@ def test_sprint5_real_postgres16_alembic_0003_policy_v163_rag_overlay_prompts_an
     grepo.record_kpi_event(t_a.tenant_id, case_id=case_a.case_id, metric_name="extraction_stp_rate", metric_value="0.9650")
     assert len(grepo.list_kpi_events(t_a.tenant_id)) >= 1
 
-    # Save 1 retained snapshot -> count_active_retention_snapshots == 1
-    arepo.save_verified_snapshot(
+    # Save 1 retained snapshot with policy_pack_id persisted (G-08) -> count_active_retention_snapshots == 1
+    saved_snap = arepo.save_verified_snapshot(
         t_a.tenant_id,
         counterparty_id=cp_a.counterparty_id,
         case_id=case_a.case_id,
@@ -263,12 +305,14 @@ def test_sprint5_real_postgres16_alembic_0003_policy_v163_rag_overlay_prompts_an
         pinned_case_row_version=1,
         periods_covered=["FY2025"],
         neutral_dmn_sha256="a" * 64,
+        policy_pack_id=pp.policy_pack_id,
         payload={"periods": []},
         payload_sha256=hashlib.sha256(f"snap-{suffix}".encode()).hexdigest(),
         s3_anchor_uri="s3://ci/snap.json",
         retention_until="2099-12-31",
         sealed_by_actor_id="fs-1",
     )
+    assert saved_snap.policy_pack_id == pp.policy_pack_id
     assert grepo.count_active_retention_snapshots(t_a.tenant_id) == 1
     assert grepo.count_active_retention_snapshots(t_b.tenant_id) == 0
 

@@ -151,7 +151,23 @@ class GovernanceActivities:
             except Exception:  # noqa: BLE001
                 pages = []
         if not pages:
-            pages = [f"Policy Document {inp.file_name} (language={inp.document_language})"]
+            err_msg = f"Policy PDF '{inp.file_name}' produced zero readable text pages; refusing placeholder indexing (G-15)."
+            self.cases.update_job(
+                inp.tenant_id,
+                inp.job_id,
+                status="FAILED",
+                current_step="policy_rag_parse_failed",
+                progress_pct=100,
+                error_code="POLICY_PARSE_EMPTY",
+                error_summary=err_msg,
+            )
+            return PolicyRagIngestionResult(
+                policy_pack_id=inp.policy_pack_id,
+                job_id=inp.job_id,
+                chunk_count=0,
+                status="FAILED",
+                error=err_msg,
+            )
 
         self.cases.update_job(
             inp.tenant_id,

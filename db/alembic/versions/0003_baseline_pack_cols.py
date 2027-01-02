@@ -66,16 +66,7 @@ def upgrade() -> None:
             :country_code, :primary_gaap, CAST(:effective_from AS date), CAST(:effective_to AS date),
             CAST(:source_references AS jsonb), :release_tag, CAST(:synonym_pack AS jsonb)
         )
-        ON CONFLICT (template_key, version) DO UPDATE SET
-            dmn_xml = EXCLUDED.dmn_xml,
-            xml_sha256 = EXCLUDED.xml_sha256,
-            country_code = EXCLUDED.country_code,
-            primary_gaap = EXCLUDED.primary_gaap,
-            effective_from = EXCLUDED.effective_from,
-            effective_to = EXCLUDED.effective_to,
-            source_references = EXCLUDED.source_references,
-            release_tag = EXCLUDED.release_tag,
-            synonym_pack = EXCLUDED.synonym_pack
+        ON CONFLICT (template_key, version) DO NOTHING
         """
     )
     for spec in BASELINE_PACK_SPECS:
@@ -105,9 +96,7 @@ def upgrade() -> None:
         ) VALUES (
             :prompt_key, :tier, :country_code, :language_code, :version, :template_text, :sha256
         )
-        ON CONFLICT (prompt_key, version) DO UPDATE SET
-            template_text = EXCLUDED.template_text,
-            sha256 = EXCLUDED.sha256
+        ON CONFLICT (prompt_key, version) DO NOTHING
         """
     )
     for pr in LOCKED_PLATFORM_PROMPTS:

@@ -422,7 +422,7 @@ def synthesize_benchmark_candidates(
 
         prof, was_rep = validate_and_score_benchmark_profile(
             profile_id=str(uuid.uuid4()),
-            source="LLM_SYNTHESIZED",
+            source="DETERMINISTIC_SYNTHETIC",
             name=f"{base_name} #{i + 1}" + (f" ({country_code})" if country_code else ""),
             segment=segment,
             country_code=country_code,
@@ -655,7 +655,9 @@ def chunk_policy_pages(
 
     records: list[PolicyRagChunkRecord] = []
     for idx, (page_no, sec_path, body) in enumerate(raw_chunks):
-        emb = embeddings[idx] if (embeddings and idx < len(embeddings)) else deterministic_hash_embedding(body)
+        has_real_emb = bool(embeddings and idx < len(embeddings))
+        emb = embeddings[idx] if has_real_emb and embeddings is not None else deterministic_hash_embedding(body)
+        model_ver = "BAAI/bge-m3" if has_real_emb else "STUB_HASH_EMBEDDING_1024D"
         records.append(
             PolicyRagChunkRecord(
                 chunk_id=str(uuid.uuid4()),
@@ -668,7 +670,7 @@ def chunk_policy_pages(
                 chunk_index=idx,
                 body=body,
                 embedding=emb,
-                embedding_model_version="BAAI/bge-m3",
+                embedding_model_version=model_ver,
             )
         )
     return records

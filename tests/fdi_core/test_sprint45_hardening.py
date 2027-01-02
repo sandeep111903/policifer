@@ -1061,7 +1061,8 @@ def test_h7_balanced_mfa_m3_fdi_scopes_q6_404_vs_403_and_4_1_inactive_user() -> 
     h_other = {"Host": "hbank.api.localhost", "x-test-actor": "fs_other"}
     h_aud = {"Host": "hbank.api.localhost", "x-test-actor": "auditor"}
 
-    # Setup one webhook & one machine client with MFA
+    # Setup one webhook & one machine client with MFA during onboarding (ACTIVE requires CRO CONFIG_CHANGE per G-14)
+    container.tenants.update_tenant_status(tid, "ONBOARDING")
     pub_pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key().public_bytes(
         encoding=serialization.Encoding.PEM, format=serialization.PublicFormat.SubjectPublicKeyInfo
     ).decode("ascii")
@@ -1075,6 +1076,7 @@ def test_h7_balanced_mfa_m3_fdi_scopes_q6_404_vs_403_and_4_1_inactive_user() -> 
         headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
         json={"client_id": "pega-1", "public_key_pem": pub_pem, "allowed_portfolios": ["CORP-NL"]},
     ).status_code == 201
+    container.tenants.update_tenant_status(tid, "ACTIVE")
 
     # H7 Option B: All admin credential/egress mutations reject non-MFA with 401!
     for method, url, payload in (
@@ -1266,7 +1268,8 @@ def test_new_routes_missing_docs_snapshot_chaining_and_adapter_coverage(monkeypa
         json={"status": "REQUESTED"},
     ).status_code == 409
 
-    # 4. Webhook test-ping, deliveries, delete; Machine-client ES256, list, disable
+    # 4. Webhook test-ping, deliveries, delete; Machine-client ES256, list, disable (onboarding direct CRUD)
+    container.tenants.update_tenant_status(tid, "ONBOARDING")
     sub_id = client.post(
         "/fdi-core/v1/admin/webhooks",
         headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
@@ -1300,6 +1303,7 @@ def test_new_routes_missing_docs_snapshot_chaining_and_adapter_coverage(monkeypa
     )
     assert r_dis.status_code == 200 and r_dis.json()["enabled"] is False
     assert client.get("/fdi-core/v1/admin/machine-clients", headers=h_admin).json()["clients"][0]["enabled"] is False
+    container.tenants.update_tenant_status(tid, "ACTIVE")
 
     # 5. Live adapter unit coverage: KeycloakAdminRealmAdapter list/disable/is_user_active + SSM/S3 + TemporalClientWorkflowAdapter
     kc_calls = {"user_gets": 0}

@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 
 EndpointRole = Literal["PARSER", "LLM", "VLM", "EMBEDDING"]
 ReadinessState = Literal["COLD", "WARMING", "READY", "ERROR"]
+StatementType = Literal["BALANCE_SHEET", "INCOME_STATEMENT", "CASH_FLOW", "NOTES_TABLE", "OTHER"]
 
 
 @dataclass(frozen=True)

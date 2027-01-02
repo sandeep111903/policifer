@@ -122,7 +122,8 @@ def test_postgres_governance_repository_rls_and_all_crud_methods(
     # Helper functions
     assert _normalize_ratio_status("MISSING_INPUTS") == "INSUFFICIENT_DATA"
     assert _normalize_ratio_status("UNKNOWN_STATUS") == "POLICY_UNDEFINED"
-    assert _normalize_verdict("pass") == "PASS"
+    assert _normalize_verdict("pass") == "WITHIN_REFERENCE"
+    assert _normalize_verdict("WITHIN_REFERENCE") == "WITHIN_REFERENCE"
     assert _normalize_verdict("bogus") == "NONE"
     assert _vec_literal((0.5, -0.25)) == "[0.500000,-0.250000]"
 
@@ -206,8 +207,11 @@ def test_postgres_governance_repository_rls_and_all_crud_methods(
 
     queue_one.append({**dmn_row, "layer": "POLICY_OVERLAY", "status": "ACTIVE"})
     assert repo.get_active_policy_overlay_dmn(tid, policy_pack_id=pp_id) is not None
-    queue_one.extend([None, {**dmn_row, "layer": "POLICY_OVERLAY", "status": "ACTIVE"}])
-    assert repo.get_active_policy_overlay_dmn(tid, policy_pack_id=pp_id) is not None
+    # G-07: Non-active policy_pack_id must return None (never silently run DRAFT or fallback)
+    queue_one.append(None)
+    assert repo.get_active_policy_overlay_dmn(tid, policy_pack_id=pp_id) is None
+    queue_one.append({**dmn_row, "layer": "POLICY_OVERLAY", "status": "ACTIVE"})
+    assert repo.get_active_policy_overlay_dmn(tid) is not None
     queue_one.append(None)
     assert repo.get_active_policy_overlay_dmn(tid) is None
 
@@ -256,8 +260,13 @@ def test_postgres_governance_repository_rls_and_all_crud_methods(
     queue_one.append({**pp_row, "status": "ACTIVE"})
     assert repo.get_active_policy_pack(tid) is not None
 
-    queue_one.extend([{"id": pp_id}, {**pp_row, "status": "PENDING_APPROVAL"}])
+    queue_one.extend([{"status": "DRAFT"}, {**pp_row, "status": "PENDING_APPROVAL"}])
     assert repo.update_policy_pack_dmn_and_uris(tid, pp_id, status="PENDING_APPROVAL").status == "PENDING_APPROVAL"
+    # G-07: Mutating dmn_model_id on an ACTIVE policy pack raises 409 POLICY_PACK_IMMUTABLE
+    queue_one.append({"status": "ACTIVE"})
+    with pytest.raises(FdiProblemError) as e_pp409:
+        repo.update_policy_pack_dmn_and_uris(tid, pp_id, dmn_model_id=mid)
+    assert e_pp409.value.status == 409 and e_pp409.value.error_code == "POLICY_PACK_IMMUTABLE"
     queue_one.append(None)
     with pytest.raises(FdiProblemError) as e_pp404:
         repo.update_policy_pack_dmn_and_uris(tid, pp_id, status="DRAFT")

@@ -45,11 +45,11 @@
    - **MVP**: **Dutch GAAP (`NL`)** + **IFRS / English (`EN`)** *(baseline built)*.
    - **Phase 2**: **UK FRS 102**, **DE HGB**, **FR PCG**, **BE-GAAP**, plus **SBR / XBRL / ESEF**.
    - **Global Readiness**: Language-agnostic ingestion, accounting synonym packs, and full UI/narrative localization.
-4. **4-Role RBAC, Maker-Checker Segregation of Duties & Immutable Audit**:
-   - **Financial Specialist**: Case intake/connector pulls, exception & conflict resolution, 5-W cell overrides, Neutral vs. Active Policy Overlay toggle, Verified Snapshot freeze & export. *(Blocked from editing formulas/policies or deleting logs.)*
-   - **Schema & Policy Admin *(Maker)***: Custom fields & standard formulas (defaults always visible), multi-policy upload, Golden Test-Vector dry-runs, draft Policy Packs. *(Blocked from self-activating when Maker-Checker is enabled; blocked from editing live case numbers.)*
-   - **Risk / Policy Approver *(Checker)***: Reviews Golden Test-Vector numeric diffs & policy clause diffs; promotes formulas and Policy Packs to **`ACTIVE`** *(toggleable for small non-bank tenants)*.
-   - **Auditor / Compliance *(Read-Only)***: Read-only visibility across frozen Verified Snapshots, citations, 5-W override logs, Policy Pack history, and **1-click full compliance export** (JSON/Excel/PDF). *(Zero write rights.)*
+4. **4-Role RBAC, Maker-Checker Segregation of Duties & Immutable Audit** *(Reconciled 2027-01-02 with Blueprint & Playbook locked roles)*:
+   - **Financial Specialist (`FINANCIAL_SPECIALIST`, incl. Peer-FS 4-Eyes)**: Case intake/connector pulls, exception & conflict resolution, 5-W cell overrides, Neutral vs. Active Policy Overlay toggle, Verified Snapshot freeze & export; a **second peer Financial Specialist** (same portfolio, step-up MFA, `checker != maker`) approves material overrides, Tier-1 waivers, and conflict/remap overrides. *(Blocked from editing formulas/policies or deleting logs.)*
+   - **Schema & Policy Admin (`ADMIN`, *Maker*)**: Custom fields & standard formulas (defaults always visible), multi-policy upload, Golden Test-Vector dry-runs, draft Policy Packs. *(Mutually exclusive from `CREDIT_RISK_OFFICER`; blocked from self-activating and blocked from editing live case numbers.)*
+   - **Credit Risk Officer (`CREDIT_RISK_OFFICER`, *Checker / 2nd-Line Approver*)**: Reviews Golden Test-Vector numeric diffs & policy clause diffs; promotes DMN formulas, Policy Packs, Prompts, Synonyms, post-go-live Config Changes, and DORA Exit Exports to **`ACTIVE`** *(Maker-Checker toggleable for small non-bank tenants in Sprint 6)*.
+   - **Auditor / Compliance (`AUDITOR`, *Read-Only*)**: Read-only visibility across frozen Verified Snapshots, citations, 5-W override logs, Policy Pack history, and **1-click full compliance export** (JSON in Sprint 5; Excel/PDF in Sprint 6). *(Zero write rights.)*
    - *(Phase 2 External Role)*: **External Client / Accountant Uploader** scoped strictly to uploading requested files into a single case link with zero internal visibility.
    - **Enterprise Access Guardrails**: Strict `tenant_id` isolation + optional portfolio/case-team access walls, enterprise SSO (OIDC/SAML) with default-deny least privilege, write-once immutable audit logs (no role can alter frozen snapshots), and 1-click full exit export for DORA/PRA portability.
 

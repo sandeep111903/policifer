@@ -631,6 +631,8 @@ def test_p1_3_bank_system_clients_provisioned_in_keycloak_and_tokens_verified_st
         json={**reg_body, "jwks_url": "https://keys.bank.example/jwks.json"},
     ).status_code == 422
 
+    # Onboarding setup tests direct registration (post-go-live ACTIVE requires CRO CONFIG_CHANGE 4-eyes per G-14)
+    container.tenants.update_tenant_status(tid, "ONBOARDING")
     # 3. Valid registration provisions the Keycloak client (201) + WORM audit entry
     r_reg = client.post("/fdi-core/v1/admin/machine-clients", headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())}, json=reg_body)
     assert r_reg.status_code == 201
@@ -650,6 +652,7 @@ def test_p1_3_bank_system_clients_provisioned_in_keycloak_and_tokens_verified_st
         json={**reg_body, "replace_existing_key": True},
     )
     assert r_rot.status_code == 200 and r_rot.json()["created"] is False
+    container.tenants.update_tenant_status(tid, "ACTIVE")
     audit_types = [e.entity_type for e in container.analyst.list_audit_entries(tid)]
     assert "MACHINE_CLIENT_REGISTERED" in audit_types and "MACHINE_CLIENT_KEY_ROTATED" in audit_types
 
@@ -849,7 +852,8 @@ def test_ssrf_webhook_blocks_dual_secret_rotation_and_dlq_redeliver() -> None:
         bad_dns_adapter.validate_target_url("https://rebind.evil.example/hook")
     assert "WEBHOOK_SSRF_BLOCKED" in str(getattr(exc_priv.value, "error_code", ""))
 
-    # 2. Register valid public HTTPS webhook & rotate signing secret (dual-secret window + 24h expiry timer scheduled)
+    # 2. Register valid public HTTPS webhook & rotate signing secret during onboarding (post-go-live ACTIVE requires CRO 4-eyes per G-14)
+    container.tenants.update_tenant_status(_tid, "ONBOARDING")
     r_wh = client.post(
         "/fdi-core/v1/admin/webhooks",
         headers={**h_admin, "Idempotency-Key": str(uuid.uuid4())},
@@ -865,6 +869,7 @@ def test_ssrf_webhook_blocks_dual_secret_rotation_and_dlq_redeliver() -> None:
     )
     assert r_rot.status_code == 200 and r_rot.json()["previous_secret_ref"] is not None
     assert len(container.webhook_workflow.scheduled_expiries) == 1  # type: ignore[attr-defined]
+    container.tenants.update_tenant_status(_tid, "ACTIVE")
 
     # 3. Freeze snapshot -> writes PENDING outbox + dispatches async Temporal relay (H6/R2, ZERO inline HTTP in request!)
     r_frz = client.post(

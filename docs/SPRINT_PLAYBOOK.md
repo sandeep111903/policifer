@@ -16,7 +16,9 @@
    - **Mandatory Local Pre-Push Compilation Gate (`INC-23`)**: Run `python scripts/fdi_core/pre_push_check.py` before every commit/push — runs Ruff across `src/`, `tests/`, `scripts/`, `db/alembic/versions/`, Mypy across `src/fdi_core` **and** `*_live_integration.py`, full `pytest tests/fdi_core/` **without `--ignore`** (always executing `tests/fdi_core/test_static_guards.py` for `INC-20`/`INC-21`/`INC-23` + OPA parity), and OpenAPI contract export.
    - **Minor / Every Sprint Gate**: `pytest` unit tests (`>= 85%` CI floor / `>= 90%` target on `src/fdi_core/`), Apache KIE DMN unit & Golden-Vector tests, OPA `opa test`, `oasdiff` contract diff, `ruff`, `mypy`, `gitleaks`, license guardrail check, `terraform validate` (when infra touched), and **ARM64 (`linux/arm64`) Docker build check**.
    - **Major / Milestone-End Gate** *(Sprints 3, 5, 7)*: Golden Filing E2E regression, **Temporal workflow replay tests**, cross-tenant **`FORCE RLS` + composite-FK negative tests**, `axe-core` WCAG 2.2 AA UI checks (Sprint 6–7), load/stress tests, and PostgreSQL S3 restore drill (Sprint 7).
-4. **Step 4 — Sprint Proof Report & Human Sign-Off**: Present commands run, test pass counts, demo proof, and diff summary → **user approves before any commit/merge/push**.
+4. **Step 4 — External Review Counter-Verification, Sprint Proof Report & Human Sign-Off**:
+   - Whenever an independent external validation agent writes a sprint review into **`docs/reviews/`**, **never accept its findings blindly** — independently audit every claim against the live codebase, CI workflows, Product Plan, Blueprint, Playbook, and locked user decisions first; classify each finding (Confirmed Real Gap + root cause / Partially Valid / Spec Conflict or Approved Deferral / False Positive) and present the counter-audit before changing any code.
+   - Present commands run, test pass counts, demo proof, and diff summary → **user approves before any commit/merge/push**.
 5. **Step 5 — Lock, Tag & Push (Only on User Go-Ahead)**: Merge into `fdi-core/development`, tag checkpoint (`sprint-00-done`, ...), update `docs/SPRINT_TRACKER.md` + `docs/RESEARCH_AND_MEMORY_LOG.md`, and push.
 6. **Step 6 — Short Retro & Pull Next Sprint**: Capture lessons learned (`/learn` or `GEMINI.md`), then open next sprint branch.
 
@@ -97,23 +99,49 @@
      - **`CONFIG_CHANGE` 4-eyes** must also cover post-go-live webhook subscriptions and bank-client (`INTEGRATION_CLIENT`) changes.
 - **Exit Proof (Major Gate)**: Mutually exclusive `ADMIN`/`CRO` & `maker != checker` OPA+DB tests pass; async overlay toggle & BCR exemption tests pass; Prompt rollback & Temporal replay tests pass.
 
+### Sprint 5.5 — Governance Integrity & Honest Gate *(Milestone 2B-H — Major Gate, Closes Sprint 5)*
+- **Goal**: Close all confirmed Sprint 5 governance bugs, spec-aligned neutral reference bands, missing build-plan items, and unlabelled stubs identified in the independent counter-audit ([`docs/reviews/SPRINT_5_SA_VALIDATION_COUNTER_AUDIT.md`](reviews/SPRINT_5_SA_VALIDATION_COUNTER_AUDIT.md)) before merging and tagging `sprint-05-done`.
+- **Deliverables**:
+  1. **Alembic `0004_neutral_ref_bands` & `0003` Hardening (`G-06`, `G-19`, `G-22`)**: Update `case_ratios.chk_cr_verdict` CHECK to neutral reference bands (`NONE | WITHIN_REFERENCE | ADVISORY_REFERENCE | OUTSIDE_REFERENCE | NOT_APPLICABLE_EXEMPT | POLICY_UNDEFINED`), add `prompt_registry` DB immutability trigger, change `0003` to `ON CONFLICT DO NOTHING`, add `BCR_PROJECTED` (`G-11`), and add CI static principle linter banning `PASS`/`BREACH` in overlay outputs.
+  2. **P0 Governance Integrity & Snapshot Reproducibility (`G-07`, `G-08`, `G-13`)**: Guard `/policy-packs/{id}/confirm` to `DRAFT`-only (`409 POLICY_PACK_IMMUTABLE`); enforce `pp.status = 'ACTIVE'` in overlay resolution (`409 POLICY_PACK_NOT_ACTIVE`); pin active `policy_pack_id` at `POST /cases` creation & remove Specialist policy shopping; WORM-audit overlay & `case_inputs` changes; persist `policy_pack_id`, overlay DMN SHA, and source doc SHA list in `verified_snapshots`.
+  3. **P1 Governance Completeness & RBAC (`G-14`, `G-16`, `G-17`, `G-19`, `G-22`, `G-24`)**: Gate post-go-live Webhooks (`POST`/`rotate-secret`) and Machine Clients (`POST`) behind `CONFIG_CHANGE` 4-eyes; SSRF-validate generic `/admin/config-changes` & require `role` on `AI_ENDPOINT`; grant `AUDITOR` `snapshot:read` + `policy_pack:read`; re-tier `C-13`/`C-14` to `TIER2_WARNING` and freeze `CHECK_SEVERITY`; preserve non-conflicting tenant edits + enforce dry-run gate on `/baseline-packs/upgrade`; tighten import-time fail-fast; sync Blueprint & Product Plan docs.
+  4. **Honesty Pass (`G-15`, `G-20`, `G-21`)**: Label hash fallback embeddings `STUB_HASH_EMBEDDING_1024D`; verify S3 SHA on `/policy-packs/{id}/confirm` & mark `POLICY_RAG` `FAILED` (never placeholder `COMPLETED`) on zero parsed pages; label deterministic synthetic profiles `DETERMINISTIC_SYNTHETIC`; add explicit `source_mode="STATIC_BASELINE"` / `scanner_connected=false` on `/security/*`; return honest `dek_crypto_shredded=false` (`PENDING_SPRINT7_TENANT_DEK`) on `/offboard`.
+- **Exit Proof**: `pre_push_check.py` 100% green (`>= 90%` coverage), standing real Postgres 16 + Alembic `0001→0004` + Keycloak 26 CI green with new negative tests (`ACTIVE` pack confirm `409`, `DRAFT` overlay `409`, snapshot reproducibility, prompt immutability trigger) → PR #3 → merge & tag `sprint-05-done`.
+
+### Sprint 5.6 — "Real Numbers" Extraction Core *(Milestone 2C — Major Gate, Before UI)*
+- **Goal**: Make messy European PDF-to-numbers extraction real through production adapters before building Sprint 6 UI (`G-01`, `G-02`, `G-03`, `G-04`, `G-09`, `G-17` residual line, `G-18` DNS/zero-retention, `PG-2`).
+- **Deliverables**:
+  1. Port `origin/main:src/fin/extraction/` (`table_extractor.py`, `scale_period.py`, `detect.py`, `page_finder.py`) behind `DocumentParserPort`, deploy live Modal Docling `/parse` HTTPS wrapper with real cell bboxes, and wire `HttpsVlmGateway` for scanned pages (`has_text_layer == false`).
+  2. Apply `scale` multipliers, NL/EN number normalization (`1.234,50`, brackets), fiscal-year-end & `periodDays` detection, chronological prior-period linking, and per-statement `UNMAPPED_RESIDUAL` reconciliation.
+  3. Port deterministic `synonym_pack` pre-matcher → LLM fallback → strict canonical `field_id` validation → persist cell confidence into `<0.70 / 0.70–0.89 / >=0.90` 3-tier queue & block freeze on `<0.70` required fields.
+  4. Consult & apply Alembic `0005` adding `doc_class` and `assurance_tier` (`1..5`) on `documents`; implement 5-tier assurance precedence (clean upgrade, Conflict Card, Higher-Trust Source prompt); add resolve-all-IPs DNS check & zero-retention attestation on AI endpoints (`G-18`).
+- **Exit Proof (Major Gate)**: ≥3 real public-domain NL/UK annual reports + HC-TD synthetic filings processed end-to-end through production adapters (no verifier doubles), achieving 100% deterministic C-check/derived accuracy, ≥95% field recall, and 0 scale errors.
+
+### Sprint 5.7 — Single DMN Engine CI Parity & Formula Governance *(Milestone 2D — Major Gate, Before UI)*
+- **Goal**: Enforce a single shared Apache KIE DMN 1.5 engine in CI and ship Formula Studio & declarative policy rule governance (`G-05`, `G-10` backend, `G-11` declarative rules, `G-12` MVP metadata/diff, `G-19` jurisdiction golden vectors).
+- **Deliverables**:
+  1. Standing GitHub Actions `kie-dmn-parity` job booting `infra/dmn-service` and verifying **all 5 `.dmn` packs** against Golden Vectors (IFRS + new NL/UK/DE + Policy Overlay vectors, incl. `garantievermogen` & GBP); demote `LocalReferenceDmnAdapter` to test oracle refusing edited XML (`G-05`, `G-19`).
+  2. Formula Studio backend APIs (custom fields, immutable IFRS defaults visible, draft/revert), AST + multi-hop DAG cycle detection, and unit/dimension typing on canonical fields (`G-10`).
+  3. Declarative rule model (`EXEMPT_IF`, reference bands, floors, staleness) compiled deterministically to DMN + Policy Owner BCR threshold sign-off (`G-11`); MVP Policy Pack lifecycle (`effective_to`, `SUPERSEDED`/`TEST_PROXY`, `POLICY_UNDEFINED`, version-to-version clause diff — keeping automated multi-PDF compiler in Phase 2/M4) (`G-12`).
+- **Exit Proof (Major Gate)**: 100% Golden-Vector parity on live KIE DMN in CI across all 5 packs; AST/DAG cycle & unit mismatch negatives pass.
+
 ### Sprint 6 — FDI Studio & FDI Control Center UI *(Milestone 3A — UK/EU Accessible)*
-- **Goal**: Deliver clean, uncluttered React 19 + TypeScript UIs strictly adhering to [`docs/UI_DESIGN_SYSTEM.md`](UI_DESIGN_SYSTEM.md) (**WCAG 2.2 AA** / **EN 301 549**) backed by the BFF session layer.
+- **Goal**: Deliver clean, uncluttered React 19 + TypeScript UIs strictly adhering to [`docs/UI_DESIGN_SYSTEM.md`](UI_DESIGN_SYSTEM.md) (**WCAG 2.2 AA** / **EN 301 549**) backed by the BFF session layer and hardened Sprint 5.5–5.7 contracts (`PG-4`).
 - **Deliverables**:
   1. BFF auth wrapper (HttpOnly cookies, CSRF, step-up MFA prompt) + auto-generated TypeScript client from `contracts/openapi-fdi-core.yaml`; once the BFF authorization-code flow lands, disable the password grant (`directAccessGrantsEnabled`) on the `fdi-core` Keycloak client [tracked 2026-12-30].
-  2. **FDI Control Center** (`Admin`): 6-Tab Onboarding Wizard, 4-Endpoint AI & Warmup Panel, Simple Formula Form + `@kie-tools/dmn-editor`, Prompt Studio, Security/SBOM Monitor, KPIs.
-  3. **FDI Studio** (`Financial Specialist`): Carry-Over banner, tabular-numeral Multi-Year Spread + side-by-side PDF.js BBox Viewer, Row Remap/Conflict drawers, Peer Override Approval tab, Async Policy Overlay toggle, Freeze Snapshot, and an immediate **one-click Refresh** on `409 STALE_APPROVAL` / `412 PRECONDITION_FAILED` [tracked 2026-12-30].
-  4. **Governance Inbox** (`Credit Risk Officer`) & **Audit Workspace** (`Auditor`).
+  2. **FDI Control Center** (`Admin`): 6-Tab Onboarding Wizard, 4-Endpoint AI & Warmup Panel, Simple Formula Form + `@kie-tools/dmn-editor` wired to Formula Studio API & 4-layer gate (`G-10`), Prompt Studio, Security/SBOM Monitor wired to real scan feed (`G-20`), Maker-Checker small-tenant toggle (`G-16`), KPIs.
+  3. **FDI Studio** (`Financial Specialist`): Carry-Over banner, tabular-numeral Multi-Year Spread + real-bbox PDF.js Viewer (`G-01`), confidence badges (`G-04`), unmapped residual line (`G-17`), Row Remap/Conflict drawers, Peer Override Approval tab, single Neutral vs. Active Policy Overlay toggle (neutral reference bands, zero pack picker), Freeze Snapshot, and immediate **one-click Refresh** on `409 STALE_APPROVAL` / `412 PRECONDITION_FAILED` [tracked 2026-12-30].
+  4. **Governance Inbox** (`Credit Risk Officer`) & **Audit Workspace** (`Auditor`) with 1-click JSON/XLSX/PDF compliance export including old/new values + citations and DB-level `ADMIN`/`CRO` exclusivity (`G-16`).
 - **Exit Proof**: TypeScript zero-error build; **`axe-core` WCAG 2.2 AA CI gate passes with 0 Critical/Serious violations**; full keyboard & 4-role Playwright walkthrough passes.
 
 ### Sprint 7 — ARM64 AWS Deploy, Major Regression & Bank Demo Gate *(Milestone 3B — Final MVP-1 Gate)*
-- **Goal**: Deploy to AWS `t4g.medium` (`<= €25/mo`), verify 21:40 backup + restore drill, and certify the Zero-PII Synthetic Demo Pack.
+- **Goal**: Deploy to AWS `t4g.medium` (`<= €25/mo`), verify 21:40 backup + restore drill, and certify the **4-Point Pre-Demo Readiness Gate** (`PG-1`) & Blueprint M3 sovereignty deliverables (`PG-3`).
 - **Deliverables**:
   1. Terraform apply + GitHub Actions deploy to `t4g.medium` (ARM64) with Caddy TLS 1.3 + Cloudflare DNS boot updater + SSM-only admin access + `21:40` `pg_dump` / `22:00` stop / `23:00` DLM snapshots.
   2. Live **PostgreSQL S3 restore drill** into a clean container + WORM hash-chain verification + `earlyoom`/memory soak test (`< 3.0 GB` peak RSS).
-  3. Full **Major Regression Suite**: Synthetic Demo Pack E2E, Temporal replay, cross-tenant `FORCE RLS`, `k6`/`Locust` load + cold-start stress test, Syft SBOM/AI-BOM + Trivy + OWASP ZAP baseline, and operational runbooks.
-  4. **Carried forward from Sprint 4 / 4.5 (tracked 2026-12-30)**: tenant-DEK AES-256-GCM envelope encryption for WORM `*_enc` columns (`verified_snapshots.payload_enc`, `override_audit_log.what_old/new_value_enc`), then lift the `SYNTHETIC_MVP`-only allowlist guard; load test of per-tenant WORM advisory-lock contention (Sprint 4.5 H3 trade-off).
-- **Exit Proof**: Zero Critical/High CVEs, zero WCAG AA blockers, verified restore proof, monthly AWS run-rate verified `<= €25/mo`.
+  3. Full **Major Regression Suite & 4-Point Pre-Demo Readiness Gate (`PG-1`, `PG-3`)**: Public + Synthetic Golden Pack E2E accuracy report (`G-01..G-04`), live DMN-on-KIE parity across all packs (`G-05`), zero pass/fail badge linter (`G-06`), EU-VPC vLLM parity check (`PG-3`), live BGE-M3 Policy RAG (`G-15`), Temporal replay, cross-tenant `FORCE RLS`, `k6`/`Locust` load + cold-start stress test, Syft SBOM/AI-BOM + Trivy + OWASP ZAP baseline (`G-20`), and operational runbooks.
+  4. **Carried forward (`G-21`, `G-23`)**: Tenant-DEK AES-256-GCM envelope encryption for WORM `*_enc` columns (`verified_snapshots.payload_enc`, `override_audit_log.what_old/new_value_enc`), lift `SYNTHETIC_MVP`-only allowlist guard, convert `/offboard` to Temporal `TenantOffboardSagaWorkflow` with real KMS DEK crypto-shredding + authenticated second operator & full S3 DORA exit bundle, and load-test per-tenant WORM advisory-lock contention.
+- **Exit Proof**: 4-Point Pre-Demo Readiness Gate PASS, zero Critical/High CVEs, zero WCAG AA blockers, verified restore proof, monthly AWS run-rate verified `<= €25/mo`.
 
 ---
 

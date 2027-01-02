@@ -286,9 +286,24 @@ class LocalReferenceDmnAdapter:
     Also detects basic XML/FEEL issues and supports testing Impact Diff via custom decision text.
     """
 
-    def __init__(self, baseline_xml_path: Path | None = None) -> None:
+    def __init__(self, baseline_xml_path: Path | None = None, *, strict_bundled_only: bool = False) -> None:
         self._baseline_path = baseline_xml_path or DEFAULT_BASELINE_DMN_PATH
         self._baseline_xml = self._baseline_path.read_text(encoding="utf-8")
+        self._strict_bundled_only = strict_bundled_only
+
+    @staticmethod
+    def bundled_baseline_sha256s() -> frozenset[str]:
+        from src.fdi_core.validation.baseline_packs import (
+            BASELINE_PACK_SPECS,
+            POLICY_OVERLAY_TEMPLATE_PATH,
+        )
+
+        hashes: set[str] = set()
+        for spec in BASELINE_PACK_SPECS:
+            hashes.add(hashlib.sha256(spec.load_xml().encode("utf-8")).hexdigest())
+        if POLICY_OVERLAY_TEMPLATE_PATH.exists():
+            hashes.add(hashlib.sha256(POLICY_OVERLAY_TEMPLATE_PATH.read_text(encoding="utf-8").encode("utf-8")).hexdigest())
+        return frozenset(hashes)
 
     def validate_dmn(
         self,
@@ -335,6 +350,13 @@ class LocalReferenceDmnAdapter:
         else:
             xml = self._baseline_xml
         xml_sha, name, ns, _, _ = validate_dmn_xml_safe(xml)
+        if self._strict_bundled_only and dmn_xml is not None and xml_sha not in self.bundled_baseline_sha256s():
+            raise FdiProblemError(
+                status=422,
+                error_code="KIE_ENGINE_REQUIRED_FOR_EDITED_DMN",
+                title="Apache KIE Engine Required",
+                detail="Edited custom DMN XML must be evaluated by the Apache KIE DMN 1.5 service, not the offline reference oracle.",
+            )
         effective_key = name or (model_key or "neutral-health-ifrs")
         res = compute_regional_baseline_reference(effective_key, inputs)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)

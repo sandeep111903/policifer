@@ -148,20 +148,23 @@ def test_policy_overlay_template_authoritative_bcr_and_governance_config() -> No
     xml = POLICY_OVERLAY_TEMPLATE_PATH.read_text(encoding="utf-8")
     _, name, _, dec_cnt, inp_cnt = validate_dmn_xml_safe(xml)
     assert name == "policy-overlay-template"
-    assert dec_cnt == 8
-    assert inp_cnt == 17
+    assert dec_cnt == 9
+    assert inp_cnt == 20
 
     gov = extract_governance_config_from_xml(xml)
     assert gov["materiality_threshold_pct"] == Decimal("5.0")
     assert "postFinancingInterest" in gov["bcr_sensitive_fields"]
 
     engine = LocalReferenceDmnAdapter()
-    # Policy_v1.63 BCR = (NW 120 + AS_H 80 + R_H 40 - PO 20 + C_H 10) / (R_N 50 + AL_N 100 + O 30) = 230 / 180 = 1.2778 => PASS
+    # Policy_v1.63 BCR = (NW 120 + AS_H 80 + R_H 40 - PO 20 + C_H 10) / (R_N 50 + AL_N 100 + O 30) = 230 / 180 = 1.2778 => WITHIN_REFERENCE
     res = engine.evaluate_policy_overlay(
         inputs={
             "netResult": "120000",
             "depreciation": "80000",
             "interestExpense": "40000",
+            "projectedNetResult": "135000",
+            "projectedDepreciation": "80000",
+            "projectedInterestExpense": "35000",
             "privateWithdrawals": "20000",
             "profitNormalizationCorrection": "10000",
             "postFinancingInterest": "50000",
@@ -182,22 +185,30 @@ def test_policy_overlay_template_authoritative_bcr_and_governance_config() -> No
     assert res.ratios["BCR_HISTORICAL"] == {
         "value": "1.2778",
         "status": "OK",
-        "threshold_verdict": "PASS",
-        "uwc_clause": "UWC-BCR-PASS",
+        "threshold_verdict": "WITHIN_REFERENCE",
+        "uwc_clause": "UWC-BCR-REF-120",
     }
-    # 1200/350 = 3.4286 => cyclical ADVISORY (3.0 < x <= 4.0)
-    assert res.ratios["DEBT_TO_EBITDA_POLICY"]["threshold_verdict"] == "ADVISORY"
+    # BCR_PROJECTED = (135 + 80 + 35 - 20 + 10) / 180 = 240 / 180 = 1.3333 => WITHIN_REFERENCE (G-11)
+    assert res.ratios["BCR_PROJECTED"] == {
+        "value": "1.3333",
+        "status": "OK",
+        "threshold_verdict": "WITHIN_REFERENCE",
+        "uwc_clause": "UWC-BCRP-REF-120",
+    }
+    # 1200/350 = 3.4286 => cyclical ADVISORY_REFERENCE (3.0 < x <= 4.0)
+    assert res.ratios["DEBT_TO_EBITDA_POLICY"]["threshold_verdict"] == "ADVISORY_REFERENCE"
     assert res.ratios["DEBT_TO_EBITDA_POLICY"]["uwc_clause"] == "UWC-LEV-CYC"
-    # 300/1000 = 0.30 > 0.25 => UWC-06 BREACH
-    assert res.ratios["DEBTOR_CONCENTRATION"]["threshold_verdict"] == "BREACH"
+    # 300/1000 = 0.30 > 0.25 => UWC-06 OUTSIDE_REFERENCE
+    assert res.ratios["DEBTOR_CONCENTRATION"]["threshold_verdict"] == "OUTSIDE_REFERENCE"
     assert res.ratios["DEBTOR_CONCENTRATION"]["uwc_clause"] == "UWC-06"
-    assert res.ratios["FIGURES_TIMELINESS_MONTHS"]["threshold_verdict"] == "ADVISORY"
-    assert res.ratios["OPERATING_HISTORY_YEARS"]["threshold_verdict"] == "ADVISORY"
+    assert res.ratios["FIGURES_TIMELINESS_MONTHS"]["threshold_verdict"] == "ADVISORY_REFERENCE"
+    assert res.ratios["OPERATING_HISTORY_YEARS"]["threshold_verdict"] == "ADVISORY_REFERENCE"
 
-    # Factoring-only BCR EXEMPT_IF
+    # Factoring-only BCR EXEMPT_IF -> NOT_APPLICABLE_EXEMPT
     fact_res = compute_policy_overlay_reference({"isFactoringOnly": True}, dmn_xml=xml)
     assert fact_res["ratios"]["BCR_HISTORICAL"]["status"] == "EXEMPT"
-    assert fact_res["ratios"]["BCR_HISTORICAL"]["threshold_verdict"] == "EXEMPT"
+    assert fact_res["ratios"]["BCR_HISTORICAL"]["threshold_verdict"] == "NOT_APPLICABLE_EXEMPT"
+    assert fact_res["ratios"]["BCR_PROJECTED"]["threshold_verdict"] == "NOT_APPLICABLE_EXEMPT"
 
 
 def test_dmn_xml_diff_detects_tenant_vs_platform_conflicts() -> None:

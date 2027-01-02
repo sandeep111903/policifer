@@ -858,10 +858,12 @@ class PostgresAnalystTrustRepository:
         sealed_by_actor_id: str,
         signoff_note: str | None = None,
         prev_snapshot_sha256: str | None = None,
+        policy_pack_id: str | None = None,
         tx: Any = None,
     ) -> VerifiedSnapshotRecord:
         cp_id = _as_uuid(counterparty_id)
         cid = _as_uuid(case_id)
+        pp_id = _as_uuid(policy_pack_id) if (policy_pack_id and _is_uuid(policy_pack_id)) else None
         payload_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         try:
             with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
@@ -878,14 +880,14 @@ class PostgresAnalystTrustRepository:
                     """
                     INSERT INTO fdi_core.verified_snapshots (
                         tenant_id, counterparty_id, case_id, portfolio_id, snapshot_version,
-                        pinned_case_row_version, periods_covered, neutral_dmn_sha256,
+                        pinned_case_row_version, periods_covered, neutral_dmn_sha256, policy_pack_id,
                         payload_enc, payload_sha256, signoff_note, sealed_by_actor_id, retention_until
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::date)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::date)
                     RETURNING id
                     """,
                     (
                         tenant_id, cp_id, cid, portfolio_id, next_ver,
-                        pinned_case_row_version, list(periods_covered), neutral_dmn_sha256,
+                        pinned_case_row_version, list(periods_covered), neutral_dmn_sha256, pp_id,
                         payload_bytes, payload_sha256, signoff_note, sealed_by_actor_id, retention_until,
                     ),
                 )
@@ -914,6 +916,7 @@ class PostgresAnalystTrustRepository:
                     sealed_by_actor_id=sealed_by_actor_id,
                     signoff_note=signoff_note,
                     prev_snapshot_sha256=prev_snapshot_sha256 or payload.get("prev_snapshot_sha256"),
+                    policy_pack_id=pp_id or payload.get("pinned_policy_pack_id"),
                 )
         except psycopg.errors.UniqueViolation as exc:
             raise FdiProblemError(
@@ -1319,6 +1322,7 @@ class PostgresAnalystTrustRepository:
             sealed_by_actor_id=str(row["sealed_by_actor_id"]),
             signoff_note=row.get("signoff_note"),
             prev_snapshot_sha256=payload_dict.get("prev_snapshot_sha256"),
+            policy_pack_id=str(row["policy_pack_id"]) if row.get("policy_pack_id") else payload_dict.get("pinned_policy_pack_id"),
         )
 
     @staticmethod

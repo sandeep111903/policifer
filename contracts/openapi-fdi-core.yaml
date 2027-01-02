@@ -3261,6 +3261,184 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
       x-fdi-permission: platform:break_glass
+  /fdi-core/v1/admin/formula-studio/catalog:
+    get:
+      tags:
+      - Formula Studio
+      summary: Get Formula Studio Catalog
+      operationId: get_formula_studio_catalog_fdi_core_v1_admin_formula_studio_catalog_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormulaCatalogResponse'
+      x-fdi-permission: dmn:read
+  /fdi-core/v1/admin/formula-studio/validate:
+    post:
+      tags:
+      - Formula Studio
+      summary: Validate Formula Studio Expression
+      operationId: validate_formula_studio_expression_fdi_core_v1_admin_formula_studio_validate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FormulaValidateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormulaValidateResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/formula-studio/drafts:
+    post:
+      tags:
+      - Formula Studio
+      summary: Create Formula Studio Draft
+      operationId: create_formula_studio_draft_fdi_core_v1_admin_formula_studio_drafts_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FormulaDraftRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormulaDraftResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/formula-studio/revert/{decision_name}:
+    post:
+      tags:
+      - Formula Studio
+      summary: Revert Formula To Ifrs Default
+      operationId: revert_formula_to_ifrs_default_fdi_core_v1_admin_formula_studio_revert__decision_name__post
+      parameters:
+      - name: decision_name
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Decision Name
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormulaDraftResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: dmn:draft
+  /fdi-core/v1/admin/policy-packs/compile-rules:
+    post:
+      tags:
+      - Policy Packs
+      summary: Compile Policy Pack Declarative Rules
+      operationId: compile_policy_pack_declarative_rules_fdi_core_v1_admin_policy_packs_compile_rules_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeclarativeRulesCompileRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeclarativeRulesCompileResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_pack:upload
+  /fdi-core/v1/admin/policy-packs/{pack_id}/diff/{other_pack_id}:
+    get:
+      tags:
+      - Policy Packs
+      summary: Diff Policy Packs
+      operationId: diff_policy_packs_fdi_core_v1_admin_policy_packs__pack_id__diff__other_pack_id__get
+      parameters:
+      - name: pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Pack Id
+      - name: other_pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Other Pack Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPackDiffResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-fdi-permission: policy_pack:read
 components:
   schemas:
     ApprovalDecisionRequest:
@@ -3735,6 +3913,15 @@ components:
         has_conflicts:
           type: boolean
           title: Has Conflicts
+        preserved_tenant_decisions:
+          items:
+            type: string
+          type: array
+          title: Preserved Tenant Decisions
+        dry_run_passed:
+          type: boolean
+          title: Dry Run Passed
+          default: false
       additionalProperties: false
       type: object
       required:
@@ -3926,6 +4113,7 @@ components:
           - BUILT_IN_GOLDEN
           - CUSTOM
           - LLM_SYNTHESIZED
+          - DETERMINISTIC_SYNTHETIC
           - PINNED_SNAPSHOT
           title: Source
         name:
@@ -4414,6 +4602,16 @@ components:
             maxLength: 120
           - type: 'null'
           title: Target Id
+        role:
+          anyOf:
+          - type: string
+            enum:
+            - PARSER
+            - LLM
+            - VLM
+            - EMBEDDING
+          - type: 'null'
+          title: Role
         payload:
           additionalProperties: true
           type: object
@@ -4822,6 +5020,133 @@ components:
       - country_code
       - first_admin_email
       title: CreateTenantRequest
+    DeclarativeRuleInput:
+      properties:
+        ratio_id:
+          type: string
+          maxLength: 64
+          minLength: 2
+          title: Ratio Id
+        formula:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Formula
+        direction:
+          type: string
+          enum:
+          - HIGHER_IS_BETTER
+          - LOWER_IS_BETTER
+          title: Direction
+          default: HIGHER_IS_BETTER
+        within_reference_threshold:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Within Reference Threshold
+        advisory_reference_threshold:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Advisory Reference Threshold
+        exempt_if_field:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Exempt If Field
+        exempt_clause:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Exempt Clause
+        uwc_clause:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Uwc Clause
+        staleness_months:
+          anyOf:
+          - type: integer
+            maximum: 60.0
+            minimum: 1.0
+          - type: 'null'
+          title: Staleness Months
+        input_floors:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Input Floors
+      additionalProperties: false
+      type: object
+      required:
+      - ratio_id
+      - formula
+      title: DeclarativeRuleInput
+    DeclarativeRulesCompileRequest:
+      properties:
+        model_name:
+          type: string
+          maxLength: 64
+          minLength: 2
+          title: Model Name
+        rules:
+          items:
+            $ref: '#/components/schemas/DeclarativeRuleInput'
+          type: array
+          maxItems: 50
+          minItems: 1
+          title: Rules
+        materiality_threshold_pct:
+          type: string
+          title: Materiality Threshold Pct
+          default: '5.0'
+        bcr_sensitive_fields:
+          items:
+            type: string
+          type: array
+          title: Bcr Sensitive Fields
+        create_draft_model:
+          type: boolean
+          title: Create Draft Model
+          default: true
+      additionalProperties: false
+      type: object
+      required:
+      - model_name
+      - rules
+      title: DeclarativeRulesCompileRequest
+    DeclarativeRulesCompileResponse:
+      properties:
+        model_name:
+          type: string
+          title: Model Name
+        xml_sha256:
+          type: string
+          title: Xml Sha256
+        decision_count:
+          type: integer
+          title: Decision Count
+        dmn_xml:
+          type: string
+          title: Dmn Xml
+        draft_model_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Draft Model Id
+      additionalProperties: false
+      type: object
+      required:
+      - model_name
+      - xml_sha256
+      - decision_count
+      - dmn_xml
+      title: DeclarativeRulesCompileResponse
     DmnDraftResponse:
       properties:
         model_id:
@@ -5120,11 +5445,21 @@ components:
           - type: string
           - type: 'null'
           title: Doc Category
+        doc_class:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Doc Class
         scenario:
           anyOf:
           - type: string
           - type: 'null'
           title: Scenario
+        assurance_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Assurance Type
         page_count:
           anyOf:
           - type: integer
@@ -5309,6 +5644,189 @@ components:
       - document_id
       - rows
       title: ExtractedRowListResponse
+    FormulaCatalogItem:
+      properties:
+        formula_id:
+          type: string
+          title: Formula Id
+        category:
+          type: string
+          title: Category
+        unit:
+          type: string
+          title: Unit
+        ifrs_default_expression:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ifrs Default Expression
+        is_customized:
+          type: boolean
+          title: Is Customized
+        active_feel_snippet:
+          type: string
+          title: Active Feel Snippet
+      additionalProperties: false
+      type: object
+      required:
+      - formula_id
+      - category
+      - unit
+      - is_customized
+      - active_feel_snippet
+      title: FormulaCatalogItem
+    FormulaCatalogResponse:
+      properties:
+        model_id:
+          type: string
+          title: Model Id
+        model_key:
+          type: string
+          title: Model Key
+        items:
+          items:
+            $ref: '#/components/schemas/FormulaCatalogItem'
+          type: array
+          title: Items
+      additionalProperties: false
+      type: object
+      required:
+      - model_id
+      - model_key
+      - items
+      title: FormulaCatalogResponse
+    FormulaDraftRequest:
+      properties:
+        formula_id:
+          type: string
+          maxLength: 64
+          minLength: 2
+          title: Formula Id
+        expression:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Expression
+        existing_custom_formulas:
+          additionalProperties:
+            type: string
+          type: object
+          title: Existing Custom Formulas
+        custom_units:
+          additionalProperties:
+            type: string
+          type: object
+          title: Custom Units
+        rationale:
+          type: string
+          maxLength: 1000
+          minLength: 3
+          title: Rationale
+          default: Formula Studio custom calculation draft
+      additionalProperties: false
+      type: object
+      required:
+      - formula_id
+      - expression
+      title: FormulaDraftRequest
+    FormulaDraftResponse:
+      properties:
+        model_id:
+          type: string
+          title: Model Id
+        model_key:
+          type: string
+          title: Model Key
+        version:
+          type: integer
+          title: Version
+        status:
+          type: string
+          title: Status
+        xml_sha256:
+          type: string
+          title: Xml Sha256
+        formula_id:
+          type: string
+          title: Formula Id
+        inferred_unit:
+          type: string
+          title: Inferred Unit
+        feel_expression:
+          type: string
+          title: Feel Expression
+        dry_run_passed:
+          type: boolean
+          title: Dry Run Passed
+      additionalProperties: false
+      type: object
+      required:
+      - model_id
+      - model_key
+      - version
+      - status
+      - xml_sha256
+      - formula_id
+      - inferred_unit
+      - feel_expression
+      - dry_run_passed
+      title: FormulaDraftResponse
+    FormulaValidateRequest:
+      properties:
+        formula_id:
+          type: string
+          maxLength: 64
+          minLength: 2
+          title: Formula Id
+        expression:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Expression
+        existing_custom_formulas:
+          additionalProperties:
+            type: string
+          type: object
+          title: Existing Custom Formulas
+        custom_units:
+          additionalProperties:
+            type: string
+          type: object
+          title: Custom Units
+      additionalProperties: false
+      type: object
+      required:
+      - formula_id
+      - expression
+      title: FormulaValidateRequest
+    FormulaValidateResponse:
+      properties:
+        valid:
+          type: boolean
+          title: Valid
+        formula_id:
+          type: string
+          title: Formula Id
+        referenced_identifiers:
+          items:
+            type: string
+          type: array
+          title: Referenced Identifiers
+        inferred_unit:
+          type: string
+          title: Inferred Unit
+        feel_expression:
+          type: string
+          title: Feel Expression
+      additionalProperties: false
+      type: object
+      required:
+      - valid
+      - formula_id
+      - referenced_identifiers
+      - inferred_unit
+      - feel_expression
+      title: FormulaValidateResponse
     HTTPValidationError:
       properties:
         detail:
@@ -5972,6 +6490,14 @@ components:
             minLength: 16
           - type: 'null'
           title: Hmac Secret
+        zero_retention_attested:
+          type: boolean
+          title: Zero Retention Attested
+          default: true
+        eu_region_verified:
+          type: boolean
+          title: Eu Region Verified
+          default: true
       additionalProperties: false
       type: object
       required:
@@ -6004,6 +6530,14 @@ components:
           type: string
           const: APACHE_2_0_OR_MIT
           title: License Check
+        zero_retention_attested:
+          type: boolean
+          title: Zero Retention Attested
+          default: true
+        eu_region_verified:
+          type: boolean
+          title: Eu Region Verified
+          default: true
       additionalProperties: false
       type: object
       required:
@@ -6560,6 +7094,58 @@ components:
       - temporal_workflow_id
       - status
       title: PolicyPackConfirmResponse
+    PolicyPackDiffResponse:
+      properties:
+        pack_a_id:
+          type: string
+          title: Pack A Id
+        pack_b_id:
+          type: string
+          title: Pack B Id
+        pack_a_lifecycle:
+          additionalProperties: true
+          type: object
+          title: Pack A Lifecycle
+        pack_b_lifecycle:
+          additionalProperties: true
+          type: object
+          title: Pack B Lifecycle
+        added_decisions:
+          items:
+            type: string
+          type: array
+          title: Added Decisions
+        removed_decisions:
+          items:
+            type: string
+          type: array
+          title: Removed Decisions
+        changed_decisions:
+          items:
+            type: string
+          type: array
+          title: Changed Decisions
+        unchanged_decisions:
+          items:
+            type: string
+          type: array
+          title: Unchanged Decisions
+        has_changes:
+          type: boolean
+          title: Has Changes
+      additionalProperties: false
+      type: object
+      required:
+      - pack_a_id
+      - pack_b_id
+      - pack_a_lifecycle
+      - pack_b_lifecycle
+      - added_decisions
+      - removed_decisions
+      - changed_decisions
+      - unchanged_decisions
+      - has_changes
+      title: PolicyPackDiffResponse
     PolicyPackListResponse:
       properties:
         policy_packs:
@@ -7226,6 +7812,10 @@ components:
             type: object
           type: array
           title: Ai Bom
+        source_mode:
+          type: string
+          title: Source Mode
+          default: STATIC_BASELINE
       additionalProperties: false
       type: object
       required:
@@ -7253,6 +7843,14 @@ components:
             $ref: '#/components/schemas/VulnerabilityItem'
           type: array
           title: Items
+        source_mode:
+          type: string
+          title: Source Mode
+          default: STATIC_BASELINE
+        scanner_connected:
+          type: boolean
+          title: Scanner Connected
+          default: false
       additionalProperties: false
       type: object
       required:
@@ -7529,6 +8127,10 @@ components:
         dek_crypto_shredded:
           type: boolean
           title: Dek Crypto Shredded
+        crypto_shred_status:
+          type: string
+          title: Crypto Shred Status
+          default: PENDING_SPRINT7_TENANT_DEK
         audit_ref:
           type: string
           title: Audit Ref
@@ -7685,6 +8287,20 @@ components:
           - CAT5_RISK_COLLATERAL
           title: Doc Category
           default: CAT1_STATUTORY_ACCOUNTS
+        doc_class:
+          anyOf:
+          - type: string
+            enum:
+            - ANNUAL_REPORT
+            - MGMT_ACCOUNTS
+            - LE
+            - PROJECTION
+            - BUSINESS_PLAN
+            - TRANSACTION_DATA
+            - TAX_RETURN
+            - SUPPORTING_DOCUMENT
+          - type: 'null'
+          title: Doc Class
         scenario:
           type: string
           enum:
@@ -7694,6 +8310,17 @@ components:
           - PRO_FORMA
           title: Scenario
           default: ACTUAL
+        assurance_type:
+          anyOf:
+          - type: string
+            enum:
+            - AUDITED
+            - REVIEWED
+            - COMPILED
+            - UNAUDITED
+            - INTERNAL
+          - type: 'null'
+          title: Assurance Type
       additionalProperties: false
       type: object
       required:

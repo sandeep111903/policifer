@@ -42,6 +42,7 @@ from src.fdi_core.adapters.kie_dmn_adapter import (
 )
 from src.fdi_core.adapters.presigned_storage import build_quarantine_object_key
 from src.fdi_core.errors import FdiProblemError
+from src.fdi_core.extraction.doc_metadata import classify_confidence_band
 from src.fdi_core.ports.ai_ports import (
     CellBBox,
     ParsedDocumentAST,
@@ -1149,7 +1150,9 @@ class PostgresCaseRuntimeRepository:
             mime_type=str(r["mime_type"]),
             upload_status=str(r["upload_status"]),  # type: ignore[arg-type]
             doc_category=r.get("doc_category"),
+            doc_class=r.get("doc_class"),
             scenario=r.get("scenario"),
+            assurance_type=r.get("assurance_type"),
             page_count=int(r["page_count"]) if r.get("page_count") is not None else None,
             integrity_status=str(r.get("integrity_status") or "CLEAN"),
         )
@@ -1255,13 +1258,14 @@ class PostgresCaseRuntimeRepository:
                 title="Not Found",
                 detail="Requested resource was not found.",
             )
+        pinned_pp = data.get("pinned_policy_pack_id")
         with tenant_tx(self.app_dsn, tenant_id) as cur:
             cur.execute(
                 """
                 INSERT INTO fdi_core.cases (
                     tenant_id, counterparty_id, portfolio_id, external_case_ref,
-                    requested_periods, status, created_by_actor_id
-                ) VALUES (%s, %s, %s, %s, %s, 'OPEN', %s)
+                    requested_periods, pinned_policy_pack_id, status, created_by_actor_id
+                ) VALUES (%s, %s, %s, %s, %s, %s, 'OPEN', %s)
                 RETURNING *
                 """,
                 (
@@ -1270,6 +1274,7 @@ class PostgresCaseRuntimeRepository:
                     cp.portfolio_id,
                     data.get("external_case_ref"),
                     list(data.get("requested_periods") or []),
+                    str(pinned_pp) if pinned_pp else None,
                     created_by,
                 ),
             )
@@ -1367,6 +1372,8 @@ class PostgresCaseRuntimeRepository:
         mime_type: str,
         doc_category: str | None,
         scenario: str | None,
+        doc_class: str | None = None,
+        assurance_type: str | None = None,
     ) -> tuple[DocumentRecord, bool]:
         with tenant_tx(self.app_dsn, tenant_id) as cur:
             cur.execute(
@@ -1403,7 +1410,9 @@ class PostgresCaseRuntimeRepository:
                         mime_type = %s,
                         upload_status = 'PENDING_UPLOAD',
                         doc_category = COALESCE(%s, doc_category),
-                        scenario = COALESCE(%s, scenario)
+                        doc_class = COALESCE(%s, doc_class),
+                        scenario = COALESCE(%s, scenario),
+                        assurance_type = COALESCE(%s, assurance_type)
                     WHERE tenant_id = %s AND id = %s
                     RETURNING *
                     """,
@@ -1413,7 +1422,9 @@ class PostgresCaseRuntimeRepository:
                         size_bytes,
                         mime_type,
                         doc_category,
+                        doc_class,
                         scenario,
+                        assurance_type,
                         tenant_id,
                         doc_id,
                     ),
@@ -1441,11 +1452,11 @@ class PostgresCaseRuntimeRepository:
                 INSERT INTO fdi_core.documents (
                     id, tenant_id, case_id, counterparty_id, portfolio_id,
                     storage_config_id, original_file_name, storage_object_key,
-                    size_bytes, sha256, mime_type, upload_status, doc_category, scenario
+                    size_bytes, sha256, mime_type, upload_status, doc_category, doc_class, scenario, assurance_type
                 ) VALUES (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s,
-                    %s, %s, %s, 'PENDING_UPLOAD', %s, %s
+                    %s, %s, %s, 'PENDING_UPLOAD', %s, %s, %s, %s
                 )
                 RETURNING *
                 """,
@@ -1462,7 +1473,9 @@ class PostgresCaseRuntimeRepository:
                     sha256,
                     mime_type,
                     doc_category,
+                    doc_class,
                     scenario,
+                    assurance_type,
                 ),
             )
             inserted = cur.fetchone()
@@ -2010,19 +2023,24 @@ class PostgresCaseRuntimeRepository:
                 assert prow is not None
                 pid = str(prow["period_id"])
                 bboxes = dict(pdata.get("field_bboxes") or {})
+                confidences = dict(pdata.get("field_confidence") or {})
                 for fid, raw_val in extracted.items():
                     dec_v = _to_dec_or_none(raw_val)
                     bbox = bboxes.get(fid)
+                    raw_conf = confidences.get(fid)
+                    dec_conf = _to_dec_or_none(raw_conf) if raw_conf is not None else None
+                    if dec_conf is not None:
+                        dec_conf = max(Decimal(0), min(Decimal(1), dec_conf))
                     cur.execute(
                         """
                         INSERT INTO fdi_core.financial_states (
                             tenant_id, case_id, period_id, field_id, value,
                             unit, currency, status, field_type, provenance_type,
-                            source_document_id, bbox, method
+                            source_document_id, bbox, method, confidence
                         ) VALUES (
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, 'EXTRACTED', 'DOCUMENT',
-                            %s, %s, %s
+                            %s, %s, %s, %s
                         )
                         ON CONFLICT (tenant_id, case_id, period_id, field_id)
                         DO UPDATE SET
@@ -2032,7 +2050,8 @@ class PostgresCaseRuntimeRepository:
                             status = EXCLUDED.status,
                             source_document_id = EXCLUDED.source_document_id,
                             bbox = EXCLUDED.bbox,
-                            method = EXCLUDED.method
+                            method = EXCLUDED.method,
+                            confidence = COALESCE(EXCLUDED.confidence, fdi_core.financial_states.confidence)
                         WHERE NOT fdi_core.financial_states.is_override_locked
                         """,
                         (
@@ -2047,6 +2066,7 @@ class PostgresCaseRuntimeRepository:
                             did,
                             Jsonb(bbox) if bbox is not None else None,
                             f"scale:{scale}",
+                            dec_conf,
                         ),
                     )
 
@@ -2067,7 +2087,7 @@ class PostgresCaseRuntimeRepository:
                 pid = str(pr["period_id"])
                 cur.execute(
                     """
-                    SELECT field_id, value, bbox, method
+                    SELECT field_id, value, bbox, method, confidence
                     FROM fdi_core.financial_states
                     WHERE tenant_id = %s AND case_id = %s AND period_id = %s AND field_type <> 'DERIVED'
                     """,
@@ -2075,22 +2095,31 @@ class PostgresCaseRuntimeRepository:
                 )
                 extracted: dict[str, str] = {}
                 bboxes: dict[str, dict[str, Any]] = {}
+                confidences: dict[str, float] = {}
+                conf_bands: dict[str, str] = {}
                 scale = "1"
                 for fs in cur.fetchall():
                     meth = str(fs.get("method") or "")
                     if meth.startswith("scale:"):
                         scale = meth.split(":", 1)[1]
                     val_s = _fmt_dec_str(fs.get("value"))
+                    fid_s = str(fs["field_id"])
                     if val_s is not None:
-                        extracted[str(fs["field_id"])] = val_s
+                        extracted[fid_s] = val_s
                     if fs.get("bbox"):
-                        bboxes[str(fs["field_id"])] = dict(fs["bbox"])
+                        bboxes[fid_s] = dict(fs["bbox"])
+                    if fs.get("confidence") is not None:
+                        c_f = float(fs["confidence"])
+                        confidences[fid_s] = c_f
+                        conf_bands[fid_s] = classify_confidence_band(c_f)[0]
                 out[str(pr["period_label"])] = {
                     "scenario": str(pr["scenario"]),
                     "currency": str(pr["currency"]).strip(),
                     "scale": scale,
                     "extracted_fields": extracted,
                     "field_bboxes": bboxes,
+                    "field_confidence": confidences,
+                    "field_confidence_band": conf_bands,
                 }
         return out
 
@@ -2146,6 +2175,9 @@ class PostgresCaseRuntimeRepository:
                     carried_id = str(uuid.UUID(prov.carried_from_snapshot_id)) if prov.carried_from_snapshot_id else None
                     src_doc_id = str(uuid.UUID(prov.source_document_id)) if prov.source_document_id else None
                     pend_appr_id = str(uuid.UUID(prov.pending_approval_id)) if prov.pending_approval_id else None
+                    dec_conf = _to_dec_or_none(prov.confidence) if prov.confidence is not None else None
+                    if dec_conf is not None:
+                        dec_conf = max(Decimal(0), min(Decimal(1), dec_conf))
                     cur.execute(
                         """
                         INSERT INTO fdi_core.financial_states (
@@ -2153,13 +2185,13 @@ class PostgresCaseRuntimeRepository:
                             unit, currency, status, field_type, provenance_type,
                             carried_from_snapshot_id, source_document_id,
                             is_override_locked, override_lock_tier, pending_approval_id, conflict_state,
-                            bbox, method, failed_checks, narrative
+                            bbox, method, confidence, failed_checks, narrative
                         ) VALUES (
                             %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s,
                             %s, %s,
                             %s, %s, %s, %s,
-                            %s, %s, %s, %s
+                            %s, %s, %s, %s, %s
                         )
                         ON CONFLICT (tenant_id, case_id, period_id, field_id)
                         DO UPDATE SET
@@ -2177,6 +2209,7 @@ class PostgresCaseRuntimeRepository:
                             conflict_state = EXCLUDED.conflict_state,
                             bbox = EXCLUDED.bbox,
                             method = EXCLUDED.method,
+                            confidence = COALESCE(EXCLUDED.confidence, fdi_core.financial_states.confidence),
                             failed_checks = EXCLUDED.failed_checks,
                             narrative = EXCLUDED.narrative
                         """,
@@ -2199,6 +2232,7 @@ class PostgresCaseRuntimeRepository:
                             prov.conflict_state,
                             Jsonb(bbox) if bbox is not None else None,
                             f"scale:{p.scale}",
+                            dec_conf,
                             list(field_failed_map.get(fid, [])),
                             p.narrative_brief if idx_f == 0 else None,
                         ),
@@ -2386,7 +2420,7 @@ class PostgresCaseRuntimeRepository:
                            source_document_id::text AS source_document_id,
                            is_override_locked, override_lock_tier,
                            pending_approval_id::text AS pending_approval_id,
-                           conflict_state, bbox, method, narrative
+                           conflict_state, bbox, method, confidence, narrative
                     FROM fdi_core.financial_states
                     WHERE tenant_id = %s AND case_id = %s AND period_id = %s
                     """,
@@ -2413,6 +2447,7 @@ class PostgresCaseRuntimeRepository:
                             extracted[fid] = val_s
                         if fs.get("bbox"):
                             bboxes[fid] = dict(fs["bbox"])
+                        conf_val = float(fs["confidence"]) if fs.get("confidence") is not None else None
                         provenance[fid] = FieldProvenanceMeta(
                             financial_state_id=str(fs["financial_state_id"]),
                             status=str(fs["status"]),
@@ -2424,6 +2459,10 @@ class PostgresCaseRuntimeRepository:
                             override_lock_tier=str(fs.get("override_lock_tier") or "NONE"),
                             pending_approval_id=fs.get("pending_approval_id"),
                             conflict_state=str(fs.get("conflict_state") or "NONE"),
+                            confidence=conf_val,
+                            confidence_band=(
+                                classify_confidence_band(conf_val)[0] if conf_val is not None else "TIER3_HIGH"
+                            ),
                         )
 
                 cur.execute(

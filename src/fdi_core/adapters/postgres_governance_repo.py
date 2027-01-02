@@ -40,7 +40,21 @@ _ALLOWED_RATIO_STATUSES = frozenset({
     "NET_CASH", "NEGATIVE_EBIT", "NEGATIVE_EQUITY", "INPUT_CHECK_FAILED",
     "POLICY_UNDEFINED", "EXEMPT", "NOT_APPLICABLE",
 })
-_ALLOWED_VERDICTS = frozenset({"NONE", "PASS", "ADVISORY", "BREACH", "EXEMPT"})
+_ALLOWED_VERDICTS = frozenset({
+    "NONE",
+    "WITHIN_REFERENCE",
+    "ADVISORY_REFERENCE",
+    "OUTSIDE_REFERENCE",
+    "NOT_APPLICABLE_EXEMPT",
+    "POLICY_UNDEFINED",
+})
+_LEGACY_VERDICT_MAP = {
+    "PASS": "WITHIN_REFERENCE",
+    "ADVISORY": "ADVISORY_REFERENCE",
+    "BREACH": "OUTSIDE_REFERENCE",
+    "EXEMPT": "NOT_APPLICABLE_EXEMPT",
+    "NOT_APPLICABLE": "NOT_APPLICABLE_EXEMPT",
+}
 
 
 def _normalize_ratio_status(raw: str | None) -> str:
@@ -56,6 +70,7 @@ def _normalize_ratio_status(raw: str | None) -> str:
 
 def _normalize_verdict(raw: str | None) -> str:
     v = str(raw or "NONE").upper()
+    v = _LEGACY_VERDICT_MAP.get(v, v)
     return v if v in _ALLOWED_VERDICTS else "NONE"
 
 
@@ -311,13 +326,14 @@ class PostgresGovernanceRepository:
                     FROM fdi_core.policy_packs pp
                     JOIN fdi_core.dmn_models dm
                       ON dm.tenant_id = pp.tenant_id AND dm.id = pp.dmn_model_id
-                    WHERE pp.tenant_id = %s AND pp.id = %s
+                    WHERE pp.tenant_id = %s AND pp.id = %s AND pp.status = 'ACTIVE'
                     """,
                     (tenant_id, _as_uuid(policy_pack_id)),
                 )
                 row = cur.fetchone()
                 if row is not None:
                     return self._dmn_row(row)
+                return None
             cur.execute(
                 """
                 SELECT * FROM fdi_core.dmn_models
@@ -507,6 +523,20 @@ class PostgresGovernanceRepository:
         pid = _as_uuid(policy_pack_id)
         with use_tenant_cursor(self.app_dsn, tenant_id, tx) as cur:
             cur.execute(
+                "SELECT status FROM fdi_core.policy_packs WHERE tenant_id = %s AND id = %s FOR UPDATE",
+                (tenant_id, pid),
+            )
+            existing = cur.fetchone()
+            if existing is None:
+                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Policy pack not found.")
+            if (dmn_model_id is not None or source_document_uris is not None) and str(existing["status"]) != "DRAFT":
+                raise FdiProblemError(
+                    status=409,
+                    error_code="POLICY_PACK_IMMUTABLE",
+                    title="Policy Pack Immutable",
+                    detail=f"Policy pack in status '{existing['status']}' cannot be modified; create a new version instead.",
+                )
+            cur.execute(
                 """
                 UPDATE fdi_core.policy_packs
                 SET dmn_model_id = COALESCE(%s, dmn_model_id),
@@ -523,8 +553,6 @@ class PostgresGovernanceRepository:
                     pid,
                 ),
             )
-            if cur.fetchone() is None:
-                raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Policy pack not found.")
         rec = self.get_policy_pack(tenant_id, policy_pack_id, tx=tx)
         assert rec is not None
         return rec

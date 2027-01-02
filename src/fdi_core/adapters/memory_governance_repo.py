@@ -193,10 +193,11 @@ class InMemoryGovernanceRepository:
     ) -> DmnModelRecord | None:
         if policy_pack_id:
             pp = self.get_policy_pack(tenant_id, policy_pack_id, tx=tx)
-            if pp and pp.dmn_model_id:
+            if pp and pp.status == "ACTIVE" and pp.dmn_model_id:
                 rec = self._dmn_models.get_model(tenant_id, pp.dmn_model_id)
                 if rec is not None:
                     return rec
+            return None
         store = self._dmn_models._tenant_models.get(tenant_id, {})
         active = [r for r in store.values() if r.layer == "POLICY_OVERLAY" and r.status == "ACTIVE"]
         if not active:
@@ -293,6 +294,13 @@ class InMemoryGovernanceRepository:
         cur = store.get(policy_pack_id)
         if cur is None:
             raise FdiProblemError(status=404, error_code="RESOURCE_NOT_FOUND", title="Not Found", detail="Policy pack not found.")
+        if (dmn_model_id is not None or source_document_uris is not None) and cur.status != "DRAFT":
+            raise FdiProblemError(
+                status=409,
+                error_code="POLICY_PACK_IMMUTABLE",
+                title="Policy Pack Immutable",
+                detail=f"Policy pack in status '{cur.status}' cannot be modified; create a new version instead.",
+            )
         updated = PolicyPackRecord(
             **{
                 **cur.__dict__,

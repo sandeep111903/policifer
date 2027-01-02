@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import FastAPI, Header, Query, Request, Response
+from fastapi.responses import JSONResponse
 
 from src.fdi_core.adapters.webhooks import render_snapshot_xlsx
 from src.fdi_core.config import settings
@@ -2218,12 +2219,49 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                         cfg_pay = dict(diff.get("payload") or {})
                         if cfg_type == "STORAGE_CONFIG" and cfg_pay:
                             container.tenants.save_storage_config(tenant.tenant_id, cfg_pay)
-                        elif cfg_type == "AI_ENDPOINT" and diff.get("role") and cfg_pay:
-                            container.tenants.save_ai_endpoint(tenant.tenant_id, str(diff["role"]), cfg_pay)
-                        elif cfg_type == "WEBHOOK_SUBSCRIPTION" and cfg_act == "DELETE" and diff.get("target_id"):
-                            container.analyst.deactivate_webhook(tenant.tenant_id, str(diff["target_id"]), tx=tx)
-                        elif cfg_type == "MACHINE_CLIENT" and cfg_act == "DISABLE" and diff.get("target_id"):
-                            container.idp.disable_integration_client(tenant.keycloak_realm, str(diff["target_id"]))
+                        elif cfg_type == "AI_ENDPOINT" and (diff.get("role") or cfg_pay.get("role")) and cfg_pay:
+                            role_key = str(diff.get("role") or cfg_pay.get("role"))
+                            container.tenants.save_ai_endpoint(tenant.tenant_id, role_key, cfg_pay)
+                        elif cfg_type == "WEBHOOK_SUBSCRIPTION":
+                            if cfg_act in {"UPSERT", "CREATE"} and cfg_pay:
+                                sub = container.analyst.create_webhook(
+                                    tenant.tenant_id,
+                                    target_url=str(cfg_pay["target_url"]),
+                                    event_types=list(cfg_pay.get("event_types") or ["*"]),
+                                    active_secret_ref=str(cfg_pay["active_secret_ref"]),
+                                    subscription_id=str(cfg_pay.get("subscription_id") or diff.get("target_id") or uuid.uuid4()),
+                                    tx=tx,
+                                )
+                                activated_info["subscription_id"] = sub.subscription_id
+                            elif cfg_act == "ROTATE_SECRET" and diff.get("target_id") and cfg_pay.get("new_secret_ref"):
+                                sub = container.analyst.rotate_webhook_secret(
+                                    tenant.tenant_id,
+                                    str(diff["target_id"]),
+                                    new_secret_ref=str(cfg_pay["new_secret_ref"]),
+                                    tx=tx,
+                                )
+                                activated_info["subscription_id"] = sub.subscription_id
+                                activated_info["previous_secret_ref"] = sub.previous_secret_ref
+                            elif cfg_act == "DELETE" and diff.get("target_id"):
+                                container.analyst.deactivate_webhook(tenant.tenant_id, str(diff["target_id"]), tx=tx)
+                        elif cfg_type == "MACHINE_CLIENT":
+                            if cfg_act in {"UPSERT", "CREATE"} and cfg_pay:
+                                spec = IntegrationClientSpec(
+                                    realm=tenant.keycloak_realm,
+                                    tenant_slug=tenant.tenant_slug,
+                                    client_id=str(cfg_pay["client_id"]),
+                                    signing_alg=str(cfg_pay.get("signing_alg") or "RS256"),  # type: ignore[arg-type]
+                                    allowed_portfolios=tuple(cfg_pay.get("allowed_portfolios") or ()),
+                                    scopes=tuple(cfg_pay.get("scopes") or ("cases:read",)),
+                                    public_key_spki_b64=cfg_pay.get("public_key_spki_b64"),
+                                    jwks_url=cfg_pay.get("jwks_url"),
+                                )
+                                mc_res = container.idp.upsert_integration_client(
+                                    spec, replace_existing=bool(cfg_pay.get("replace_existing_key", False))
+                                )
+                                activated_info["client_id"] = mc_res.client_id
+                            elif cfg_act == "DISABLE" and diff.get("target_id"):
+                                container.idp.disable_integration_client(tenant.keycloak_realm, str(diff["target_id"]))
                         activated_info["config_applied"] = f"{cfg_type}:{cfg_act}"
                     elif decided.request_type == "EXIT_EXPORT":
                         exit_job = container.cases.create_job(
@@ -3028,15 +3066,67 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
             if pending_approvals:
                 raise FdiProblemError(status=409, error_code="PENDING_APPROVALS_REMAIN", title="Conflict", detail="Pending peer Financial Specialist approvals block snapshot freeze.")
 
+            # G-04: Block Verified Snapshot freeze if any extracted field has < 0.70 confidence without specialist confirmation/override
+            low_conf_fields: list[str] = []
+            for p in periods:
+                for fid, meta in p.field_provenance.items():
+                    if (
+                        meta.confidence is not None
+                        and meta.confidence < 0.70
+                        and meta.status != "OVERRIDDEN"
+                        and not meta.is_override_locked
+                    ):
+                        low_conf_fields.append(f"{p.period_label}:{fid}({meta.confidence:.2f})")
+            if low_conf_fields:
+                raise FdiProblemError(
+                    status=409,
+                    error_code="LOW_CONFIDENCE_FIELDS_UNRESOLVED",
+                    title="Low Confidence Fields Block Freeze",
+                    detail=f"Cannot freeze snapshot while required fields have confidence < 0.70 without specialist review: {', '.join(low_conf_fields)}",
+                )
+
             prev_snap = container.analyst.get_latest_counterparty_snapshot(tenant.tenant_id, case.counterparty_id)
             prev_snap_sha = prev_snap.payload_sha256 if prev_snap is not None else None
             dmn_sha = str(periods[-1].dmn_xml_sha256 or container.dmn_models.get_active_neutral_baseline(tenant.tenant_id).xml_sha256)
+            pinned_pp_id = case.pinned_policy_pack_id
+            overlay_dmn_model_id: str | None = None
+            overlay_dmn_sha: str | None = None
+            if container.governance is not None and (case.overlay_enabled or pinned_pp_id):
+                ov_dmn = container.governance.get_active_policy_overlay_dmn(
+                    tenant.tenant_id, policy_pack_id=pinned_pp_id
+                )
+                if ov_dmn is None and pinned_pp_id is not None:
+                    # Allow cases pinned to a previously-ACTIVE (now RETIRED) CRO-approved pack to freeze reproducibly
+                    pinned_pack = container.governance.get_policy_pack(tenant.tenant_id, pinned_pp_id)
+                    if pinned_pack is not None and pinned_pack.status in {"ACTIVE", "RETIRED"} and pinned_pack.dmn_model_id:
+                        ov_dmn = container.dmn_models.get_model(tenant.tenant_id, pinned_pack.dmn_model_id)
+                if ov_dmn is not None:
+                    overlay_dmn_model_id = ov_dmn.model_id
+                    overlay_dmn_sha = ov_dmn.xml_sha256
+            case_docs = sorted(
+                container.cases.list_documents(tenant.tenant_id, case_id),
+                key=lambda d: (d.document_id, d.sha256),
+            )
+            source_documents = [
+                {
+                    "document_id": d.document_id,
+                    "original_file_name": d.original_file_name,
+                    "sha256": d.sha256,
+                    "upload_status": d.upload_status,
+                }
+                for d in case_docs
+            ]
             snap_payload: dict[str, Any] = {
                 "case_id": case_id,
                 "counterparty_id": case.counterparty_id,
                 "portfolio_id": case.portfolio_id,
                 "pinned_case_row_version": case.row_version,
                 "neutral_dmn_sha256": dmn_sha,
+                "overlay_enabled": bool(case.overlay_enabled),
+                "pinned_policy_pack_id": pinned_pp_id,
+                "overlay_dmn_model_id": overlay_dmn_model_id,
+                "overlay_dmn_sha256": overlay_dmn_sha,
+                "source_documents": source_documents,
                 "prev_snapshot_sha256": prev_snap_sha,
                 "sealed_by_actor_id": actor.sub,
                 "signoff_note": payload.signoff_note,
@@ -3051,6 +3141,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                         "checks": _period_checks(p),
                         "validation_report": p.validation_report,
                         "ratios": p.ratios,
+                        "policy_overlay_ratios": p.policy_overlay_ratios,
                         "field_bboxes": p.field_bboxes,
                         "field_provenance": {k: v.__dict__ for k, v in p.field_provenance.items()},
                         "dmn_model_name": p.dmn_model_name,
@@ -3100,6 +3191,7 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                     sealed_by_actor_id=actor.sub,
                     signoff_note=payload.signoff_note,
                     prev_snapshot_sha256=prev_snap_sha,
+                    policy_pack_id=pinned_pp_id,
                     tx=tx,
                 )
                 container.cases.set_case_status(tenant.tenant_id, case_id, "FROZEN", tx=tx)
@@ -3387,6 +3479,64 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 payload.signing_secret,
             )
 
+            # G-14: Post-go-live ACTIVE tenants with SoD enforced route webhook creation through CRO 4-eyes CONFIG_CHANGE
+            if tenant.status == "ACTIVE" and tenant.sod_enforced:
+                def _uow_wh_stage(tx: Any) -> tuple[ApprovalRequestRecord, list[OutboxEventRecord]]:
+                    appr = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=None,
+                        portfolio_id=None,
+                        request_type="CONFIG_CHANGE",
+                        required_checker_role="CREDIT_RISK_OFFICER",
+                        target_entity_type="WEBHOOK_SUBSCRIPTION",
+                        target_entity_id=sub_id,
+                        diff_summary={
+                            "target_entity_type": "WEBHOOK_SUBSCRIPTION",
+                            "action": "CREATE",
+                            "target_id": sub_id,
+                            "payload": {
+                                "subscription_id": sub_id,
+                                "target_url": payload.target_url,
+                                "event_types": payload.event_types,
+                                "active_secret_ref": secret_ref,
+                            },
+                        },
+                        maker_actor_id=actor.sub,
+                        maker_role="ADMIN",
+                        tx=tx,
+                    )
+                    ev = _queue_outbox_event_in_tx(
+                        container,
+                        tenant,
+                        event_type="fdi.approval.requested",
+                        subject_id=sub_id,
+                        correlation_id=request.state.correlation_id,
+                        data={"approval_id": appr.approval_id, "request_type": "CONFIG_CHANGE", "target_entity_type": "WEBHOOK_SUBSCRIPTION"},
+                        tx=tx,
+                    )
+                    return appr, [ev]
+
+                appr, events = container.analyst.run_in_uow(tenant.tenant_id, _uow_wh_stage)
+                _dispatch_outbox_after_commit(container, tenant, events)
+                pending_body = {
+                    "status": "PENDING_APPROVAL",
+                    "approval_id": appr.approval_id,
+                    "request_type": "CONFIG_CHANGE",
+                    "required_checker_role": "CREDIT_RISK_OFFICER",
+                    "target_entity_type": "WEBHOOK_SUBSCRIPTION",
+                    "subscription_id": sub_id,
+                    "detail": "Post-go-live webhook subscription creation staged for Credit Risk Officer 4-eyes approval.",
+                }
+                container.idempotency.complete(
+                    tenant_id=tenant.tenant_id,
+                    principal=actor.sub,
+                    endpoint=endpoint,
+                    key=idem,
+                    status_code=202,
+                    body=pending_body,
+                )
+                return JSONResponse(status_code=202, content=pending_body)  # type: ignore[return-value]
+
             def _uow_wh_create(tx: Any) -> WebhookSubscriptionRecord:
                 sub = container.analyst.create_webhook(
                     tenant.tenant_id,
@@ -3550,6 +3700,59 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 derive_secret_path(tenant.tenant_id, "webhooks", f"sub_{subscription_id}_rot_{nonce}"),
                 payload.new_signing_secret,
             )
+
+            # G-14: Post-go-live ACTIVE tenants with SoD enforced route webhook secret rotation through CRO 4-eyes
+            if tenant.status == "ACTIVE" and tenant.sod_enforced:
+                def _uow_wh_rot_stage(tx: Any) -> tuple[ApprovalRequestRecord, list[OutboxEventRecord]]:
+                    appr = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=None,
+                        portfolio_id=None,
+                        request_type="CONFIG_CHANGE",
+                        required_checker_role="CREDIT_RISK_OFFICER",
+                        target_entity_type="WEBHOOK_SUBSCRIPTION",
+                        target_entity_id=subscription_id,
+                        diff_summary={
+                            "target_entity_type": "WEBHOOK_SUBSCRIPTION",
+                            "action": "ROTATE_SECRET",
+                            "target_id": subscription_id,
+                            "payload": {"new_secret_ref": new_ref},
+                        },
+                        maker_actor_id=actor.sub,
+                        maker_role="ADMIN",
+                        tx=tx,
+                    )
+                    ev = _queue_outbox_event_in_tx(
+                        container,
+                        tenant,
+                        event_type="fdi.approval.requested",
+                        subject_id=subscription_id,
+                        correlation_id=request.state.correlation_id,
+                        data={"approval_id": appr.approval_id, "request_type": "CONFIG_CHANGE", "target_entity_type": "WEBHOOK_SUBSCRIPTION"},
+                        tx=tx,
+                    )
+                    return appr, [ev]
+
+                appr, events = container.analyst.run_in_uow(tenant.tenant_id, _uow_wh_rot_stage)
+                _dispatch_outbox_after_commit(container, tenant, events)
+                pending_body = {
+                    "status": "PENDING_APPROVAL",
+                    "approval_id": appr.approval_id,
+                    "request_type": "CONFIG_CHANGE",
+                    "required_checker_role": "CREDIT_RISK_OFFICER",
+                    "target_entity_type": "WEBHOOK_SUBSCRIPTION",
+                    "subscription_id": subscription_id,
+                    "detail": "Post-go-live webhook secret rotation staged for Credit Risk Officer 4-eyes approval.",
+                }
+                container.idempotency.complete(
+                    tenant_id=tenant.tenant_id,
+                    principal=actor.sub,
+                    endpoint=endpoint,
+                    key=idem,
+                    status_code=202,
+                    body=pending_body,
+                )
+                return JSONResponse(status_code=202, content=pending_body)  # type: ignore[return-value]
 
             def _uow_wh_rot(tx: Any) -> WebhookSubscriptionRecord:
                 sub = container.analyst.rotate_webhook_secret(tenant.tenant_id, subscription_id, new_secret_ref=new_ref, tx=tx)
@@ -3887,6 +4090,69 @@ def register_sprint4_routes(app: FastAPI, container: AppContainer) -> None:
                 public_key_spki_b64=spki_b64,
                 jwks_url=resolved_jwks_url,
             )
+
+            # G-14: Post-go-live ACTIVE tenants with SoD enforced route machine-client registration/key rotation through CRO 4-eyes
+            if tenant.status == "ACTIVE" and tenant.sod_enforced:
+                mc_target_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"mc:{tenant.tenant_id}:{payload.client_id}"))
+
+                def _uow_mc_stage(tx: Any) -> tuple[ApprovalRequestRecord, list[OutboxEventRecord]]:
+                    appr = container.analyst.create_approval_request(
+                        tenant.tenant_id,
+                        case_id=None,
+                        portfolio_id=None,
+                        request_type="CONFIG_CHANGE",
+                        required_checker_role="CREDIT_RISK_OFFICER",
+                        target_entity_type="MACHINE_CLIENT",
+                        target_entity_id=mc_target_uuid,
+                        diff_summary={
+                            "target_entity_type": "MACHINE_CLIENT",
+                            "action": "CREATE",
+                            "target_id": payload.client_id,
+                            "payload": {
+                                "client_id": payload.client_id,
+                                "signing_alg": payload.signing_alg,
+                                "allowed_portfolios": list(spec.allowed_portfolios),
+                                "scopes": list(spec.scopes),
+                                "public_key_spki_b64": spki_b64,
+                                "jwks_url": resolved_jwks_url,
+                                "replace_existing_key": payload.replace_existing_key,
+                            },
+                        },
+                        maker_actor_id=actor.sub,
+                        maker_role="ADMIN",
+                        tx=tx,
+                    )
+                    ev = _queue_outbox_event_in_tx(
+                        container,
+                        tenant,
+                        event_type="fdi.approval.requested",
+                        subject_id=mc_target_uuid,
+                        correlation_id=request.state.correlation_id,
+                        data={"approval_id": appr.approval_id, "request_type": "CONFIG_CHANGE", "target_entity_type": "MACHINE_CLIENT"},
+                        tx=tx,
+                    )
+                    return appr, [ev]
+
+                appr, events = container.analyst.run_in_uow(tenant.tenant_id, _uow_mc_stage)
+                _dispatch_outbox_after_commit(container, tenant, events)
+                pending_body = {
+                    "status": "PENDING_APPROVAL",
+                    "approval_id": appr.approval_id,
+                    "request_type": "CONFIG_CHANGE",
+                    "required_checker_role": "CREDIT_RISK_OFFICER",
+                    "target_entity_type": "MACHINE_CLIENT",
+                    "client_id": payload.client_id,
+                    "detail": "Post-go-live bank-system machine client change staged for Credit Risk Officer 4-eyes approval.",
+                }
+                container.idempotency.complete(
+                    tenant_id=tenant.tenant_id,
+                    principal=actor.sub,
+                    endpoint=endpoint,
+                    key=idem,
+                    status_code=202,
+                    body=pending_body,
+                )
+                return JSONResponse(status_code=202, content=pending_body)  # type: ignore[return-value]
             result = container.idp.upsert_integration_client(spec, replace_existing=payload.replace_existing_key)
             audit = container.analyst.append_audit_entry(
                 tenant.tenant_id,

@@ -8,6 +8,15 @@
 - **NEVER pass `--ignore` on `tests/fdi_core/test_*_live_integration.py`**: rely on `@pytest.mark.skipif` so every live integration test module is always imported, collected, and type-checked locally before pushing.
 - **Codify every incident class as a static test**: whenever a new CI or live-DB incident occurs (`INC-20` Alembic `<= 32` chars, `INC-21` `OPERATOR(extensions.<=>)`, `INC-23` live test imports), add an executable guard to `tests/fdi_core/test_static_guards.py` immediately.
 
+### Independent Counter-Verification of External Sprint Validation Reports (`docs/reviews/`)
+- After every sprint, an independent external AI validation agent writes its solution validation report into **`docs/reviews/`** (e.g., `docs/reviews/SPRINT_5_SOLUTION_ARCHITECT_VALIDATION.md`).
+- **NEVER blindly accept external validation findings as-is**, and NEVER start changing code immediately upon reading them.
+- Before acting on any report in `docs/reviews/`, ALWAYS perform your own independent research against the actual codebase, tests, CI pipelines, `docs/FDI_STANDALONE_PRODUCT_PLAN.md`, `docs/FDI_ARCHITECTURE_BLUEPRINT.md`, `docs/SPRINT_PLAYBOOK.md`, and locked user decisions:
+  1. Verify every cited file, line number, and runtime path directly in code.
+  2. Determine **why** each flagged deviation occurred (implementation bug, spec conflict between Product Plan vs. Blueprint/Playbook, missed sprint commitment, unscheduled core gap, or intentional approved deferral).
+  3. Classify every finding objectively as **Confirmed Real Gap**, **Partially Valid / Overstated**, **Spec Conflict / Approved Evolution**, or **Validator Misinterpretation / False Positive**.
+  4. Present the evidence-backed counter-audit to the user first; only execute fixes on findings confirmed and approved by the user.
+
 ---
 
 ## 1. Critical Governance Rules

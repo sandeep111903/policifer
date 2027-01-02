@@ -46,6 +46,7 @@ def main() -> None:
             "src/fdi_core",
             "tests/fdi_core/test_sprint45_live_integration.py",
             "tests/fdi_core/test_sprint5_live_integration.py",
+            "tests/fdi_core/test_kie_dmn_live_parity.py",
             "--ignore-missing-imports",
         ],
     )

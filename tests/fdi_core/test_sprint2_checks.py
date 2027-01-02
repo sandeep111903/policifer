@@ -63,13 +63,12 @@ def test_tier1_blockers_and_tier2_warnings_and_tier3_infos_classified():
     assert "C-01" in report.tier1_blockers
     assert "C-10" in report.tier1_blockers
     assert "C-11" in report.tier2_warnings
-    assert "C-13" in report.tier3_infos
-    assert "C-14" in report.tier3_infos
-    # TIER3_INFO warnings must NOT enter failed_check_ids or flag fields
-    assert "C-13" not in report.failed_check_ids
-    assert "C-14" not in report.failed_check_ids
+    # G-17: C-13 and C-14 re-tiered to TIER2_WARNING per Product Plan §3G & CHECK_SEVERITY frozen
+    assert "C-13" in report.tier2_warnings
+    assert "C-14" in report.tier2_warnings
     assert CHECK_SEVERITY["C-10"] == "TIER1_BLOCKER"
-    assert CHECK_SEVERITY["C-13"] == "TIER3_INFO"
+    assert CHECK_SEVERITY["C-13"] == "TIER2_WARNING"
+    assert CHECK_SEVERITY["C-14"] == "TIER2_WARNING"
 
 
 def test_c02_skipped_when_ebitda_derived_and_c04_proposes_other_financial_result():

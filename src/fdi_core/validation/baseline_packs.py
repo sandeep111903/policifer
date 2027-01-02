@@ -486,7 +486,7 @@ def compute_policy_overlay_reference(
         bcr_res: dict[str, Any] = {
             "value": None,
             "status": "EXEMPT",
-            "threshold_verdict": "EXEMPT",
+            "threshold_verdict": "NOT_APPLICABLE_EXEMPT",
             "uwc_clause": "POL-FACTORING-EXEMPT",
         }
     elif any(x is None for x in (net_res, depr, int_exp, rn, aln)):
@@ -511,11 +511,11 @@ def compute_policy_overlay_reference(
         else:
             val = (num / den).quantize(Decimal("0.0001"), rounding=ROUND_HALF_EVEN)
             if val < Decimal("1.10"):
-                verdict, clause = "BREACH", "UWC-BCR-110"
+                verdict, clause = "OUTSIDE_REFERENCE", "UWC-BCR-110"
             elif val < Decimal("1.20"):
-                verdict, clause = "ADVISORY", "UWC-BCR-120"
+                verdict, clause = "ADVISORY_REFERENCE", "UWC-BCR-120"
             else:
-                verdict, clause = "PASS", "UWC-BCR-PASS"
+                verdict, clause = "WITHIN_REFERENCE", "UWC-BCR-REF-120"
             bcr_res = {
                 "value": str(val),
                 "status": "OK",
@@ -523,7 +523,52 @@ def compute_policy_overlay_reference(
                 "uwc_clause": clause,
             }
 
-    # 2. DEBT_TO_EBITDA_POLICY
+    # 2. BCR_PROJECTED — Policy_v1.63.pdf pp. 20-21, 63-64: (NW_P + AS_P + R_P - PO + C_H) / (R_N + AL_N + O)
+    p_net_res = _d(inp.get("projectedNetResult"))
+    p_depr = _d(inp.get("projectedDepreciation"))
+    p_int_exp = _d(inp.get("projectedInterestExpense"))
+    if is_fact_only:
+        bcr_proj_res: dict[str, Any] = {
+            "value": None,
+            "status": "EXEMPT",
+            "threshold_verdict": "NOT_APPLICABLE_EXEMPT",
+            "uwc_clause": "POL-FACTORING-EXEMPT",
+        }
+    elif any(x is None for x in (p_net_res, p_depr, p_int_exp, rn, aln)):
+        bcr_proj_res = {
+            "value": None,
+            "status": "MISSING_INPUTS",
+            "threshold_verdict": "POLICY_UNDEFINED",
+            "uwc_clause": None,
+        }
+    else:
+        assert p_net_res is not None and p_depr is not None and p_int_exp is not None
+        assert rn is not None and aln is not None
+        num_p = p_net_res + p_depr + p_int_exp - (po or Decimal(0)) + (ch or Decimal(0))
+        den_p = rn + aln + (other_o or Decimal(0))
+        if den_p <= 0:
+            bcr_proj_res = {
+                "value": None,
+                "status": "DIVISION_BY_ZERO",
+                "threshold_verdict": "POLICY_UNDEFINED",
+                "uwc_clause": None,
+            }
+        else:
+            val_p = (num_p / den_p).quantize(Decimal("0.0001"), rounding=ROUND_HALF_EVEN)
+            if val_p < Decimal("1.10"):
+                verdict_p, clause_p = "OUTSIDE_REFERENCE", "UWC-BCRP-110"
+            elif val_p < Decimal("1.20"):
+                verdict_p, clause_p = "ADVISORY_REFERENCE", "UWC-BCRP-120"
+            else:
+                verdict_p, clause_p = "WITHIN_REFERENCE", "UWC-BCRP-REF-120"
+            bcr_proj_res = {
+                "value": str(val_p),
+                "status": "OK",
+                "threshold_verdict": verdict_p,
+                "uwc_clause": clause_p,
+            }
+
+    # 3. DEBT_TO_EBITDA_POLICY
     gd = _d(inp.get("grossDebt"))
     ebitda_in = _d(inp.get("ebitda"))
     ebit_in = _d(inp.get("ebit"))
@@ -541,15 +586,15 @@ def compute_policy_overlay_reference(
         lev_res = {
             "value": None,
             "status": "NEGATIVE_OR_ZERO_EBITDA",
-            "threshold_verdict": "BREACH",
+            "threshold_verdict": "OUTSIDE_REFERENCE",
             "uwc_clause": "UWC-LEV-NEG-EBITDA",
         }
     else:
         val = (gd / eff_ebitda).quantize(Decimal("0.0001"), rounding=ROUND_HALF_EVEN)
-        pass_lim = Decimal("3.0") if cyclical else Decimal("4.0")
+        within_lim = Decimal("3.0") if cyclical else Decimal("4.0")
         adv_lim = Decimal("4.0") if cyclical else Decimal("5.0")
         clause = "UWC-LEV-CYC" if cyclical else "UWC-LEV-STD"
-        verdict = "PASS" if val <= pass_lim else ("ADVISORY" if val <= adv_lim else "BREACH")
+        verdict = "WITHIN_REFERENCE" if val <= within_lim else ("ADVISORY_REFERENCE" if val <= adv_lim else "OUTSIDE_REFERENCE")
         lev_res = {
             "value": str(val),
             "status": "OK",
@@ -557,14 +602,14 @@ def compute_policy_overlay_reference(
             "uwc_clause": clause,
         }
 
-    # 3. DEBTOR_CONCENTRATION
+    # 4. DEBTOR_CONCENTRATION
     largest = _d(inp.get("largestDebtorExposure"))
     book = _d(inp.get("debtorBookTotal"))
     if largest is None or book is None:
         dc_res: dict[str, Any] = {
             "value": None,
             "status": "MISSING_INPUTS",
-            "threshold_verdict": "NOT_APPLICABLE",
+            "threshold_verdict": "NOT_APPLICABLE_EXEMPT",
             "uwc_clause": None,
         }
     elif book <= 0:
@@ -579,22 +624,22 @@ def compute_policy_overlay_reference(
         dc_res = {
             "value": str(val),
             "status": "OK",
-            "threshold_verdict": "PASS" if val <= Decimal("0.25") else "BREACH",
+            "threshold_verdict": "WITHIN_REFERENCE" if val <= Decimal("0.25") else "OUTSIDE_REFERENCE",
             "uwc_clause": "UWC-06",
         }
 
-    # 4. FIGURES_TIMELINESS_MONTHS
+    # 5. FIGURES_TIMELINESS_MONTHS
     age = _d(inp.get("figuresAgeMonths"))
     if age is None:
         age_res: dict[str, Any] = {
             "value": None,
             "status": "MISSING_INPUTS",
-            "threshold_verdict": "NOT_APPLICABLE",
+            "threshold_verdict": "NOT_APPLICABLE_EXEMPT",
             "uwc_clause": None,
         }
     else:
         val_age = age.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
-        verdict = "PASS" if age <= Decimal(18) else ("ADVISORY" if age <= Decimal(24) else "BREACH")
+        verdict = "WITHIN_REFERENCE" if age <= Decimal(18) else ("ADVISORY_REFERENCE" if age <= Decimal(24) else "OUTSIDE_REFERENCE")
         age_res = {
             "value": str(val_age),
             "status": "OK",
@@ -602,23 +647,23 @@ def compute_policy_overlay_reference(
             "uwc_clause": "POL-AGE-24M",
         }
 
-    # 5. OPERATING_HISTORY_YEARS
+    # 6. OPERATING_HISTORY_YEARS
     hist = _d(inp.get("operatingHistoryYears"))
     if hist is None:
         hist_res: dict[str, Any] = {
             "value": None,
             "status": "MISSING_INPUTS",
-            "threshold_verdict": "NOT_APPLICABLE",
+            "threshold_verdict": "NOT_APPLICABLE_EXEMPT",
             "uwc_clause": None,
         }
     else:
         val_hist = hist.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
         if hist >= Decimal(3):
-            verdict, clause = "PASS", "POL-HIST-3Y"
+            verdict, clause = "WITHIN_REFERENCE", "POL-HIST-3Y"
         elif hist >= Decimal(1):
-            verdict, clause = "ADVISORY", "STARTER_MONITOR"
+            verdict, clause = "ADVISORY_REFERENCE", "STARTER_MONITOR"
         else:
-            verdict, clause = "BREACH", "POL-HIST-1Y"
+            verdict, clause = "OUTSIDE_REFERENCE", "POL-HIST-1Y"
         hist_res = {
             "value": str(val_hist),
             "status": "OK",
@@ -630,6 +675,7 @@ def compute_policy_overlay_reference(
         "governance": gov,
         "ratios": {
             "BCR_HISTORICAL": bcr_res,
+            "BCR_PROJECTED": bcr_proj_res,
             "DEBT_TO_EBITDA_POLICY": lev_res,
             "DEBTOR_CONCENTRATION": dc_res,
             "FIGURES_TIMELINESS_MONTHS": age_res,
@@ -699,3 +745,52 @@ def diff_dmn_xml(
         "has_conflicts": len(conflicts) > 0,
         "unified_diff": unified[:16000],
     }
+
+
+def merge_dmn_xml_preserving_tenant_edits(
+    current_xml: str,
+    target_xml: str,
+    *,
+    original_base_xml: str | None = None,
+) -> tuple[str, list[str]]:
+    """3-way XML decision merge: preserve non-conflicting tenant decision edits on top of upgraded platform XML."""
+    import xml.etree.ElementTree as ET
+
+    if not original_base_xml:
+        return target_xml, []
+
+    cur_decs = _extract_decisions_map(current_xml)
+    tgt_decs = _extract_decisions_map(target_xml)
+    orig_decs = _extract_decisions_map(original_base_xml)
+
+    # Identify decisions modified ONLY by the tenant (platform left unchanged vs original base)
+    tenant_only_edits: set[str] = set()
+    for name, cur_expr in cur_decs.items():
+        if name in orig_decs and name in tgt_decs:
+            tenant_edited = cur_expr != orig_decs[name]
+            platform_changed = tgt_decs[name] != orig_decs[name]
+            if tenant_edited and not platform_changed:
+                tenant_only_edits.add(name)
+
+    if not tenant_only_edits:
+        return target_xml, []
+
+    cur_root = SafeET.fromstring(current_xml.encode("utf-8"))
+    tgt_root = SafeET.fromstring(target_xml.encode("utf-8"))
+
+    cur_elems = {
+        elem.attrib["name"]: elem
+        for elem in cur_root
+        if elem.tag.endswith("}decision") and "name" in elem.attrib
+    }
+    preserved: list[str] = []
+    for idx, elem in enumerate(list(tgt_root)):
+        if elem.tag.endswith("}decision"):
+            dname = elem.attrib.get("name", "")
+            if dname in tenant_only_edits and dname in cur_elems:
+                tgt_root.remove(elem)
+                tgt_root.insert(idx, cur_elems[dname])
+                preserved.append(dname)
+
+    merged_xml = ET.tostring(tgt_root, encoding="unicode", xml_declaration=True)
+    return merged_xml, sorted(preserved)

@@ -12,12 +12,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from types import MappingProxyType
 from typing import Any, Literal
 
 SeverityTier = Literal["TIER1_BLOCKER", "TIER2_WARNING", "TIER3_INFO"]
 CheckStatus = Literal["PASSED", "FAILED", "WARNING", "SKIPPED"]
 
-CHECK_SEVERITY: dict[str, SeverityTier] = {
+CHECK_SEVERITY: MappingProxyType[str, SeverityTier] = MappingProxyType({
     # Tier 1 Blockers: hard double-entry / statement identities requiring peer-FS 4-eyes waiver
     "C-01": "TIER1_BLOCKER",
     "C-03": "TIER1_BLOCKER",
@@ -26,16 +27,15 @@ CHECK_SEVERITY: dict[str, SeverityTier] = {
     "C-08": "TIER1_BLOCKER",
     "C-10": "TIER1_BLOCKER",
     "C-12": "TIER1_BLOCKER",
-    # Tier 2 Warnings: sub-line reconciliations & equity roll-forward
+    # Tier 2 Warnings: sub-line reconciliations, equity roll-forward & external cross-checks (Product Plan §3G)
     "C-02": "TIER2_WARNING",
     "C-06": "TIER2_WARNING",
     "C-07": "TIER2_WARNING",
     "C-09": "TIER2_WARNING",
     "C-11": "TIER2_WARNING",
-    # Tier 3 Info: external disclosure cross-checks (never block)
-    "C-13": "TIER3_INFO",
-    "C-14": "TIER3_INFO",
-}
+    "C-13": "TIER2_WARNING",
+    "C-14": "TIER2_WARNING",
+})
 
 ZERO = Decimal(0)
 
