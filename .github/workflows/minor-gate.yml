@@ -18,17 +18,21 @@ jobs:
       - uses: astral-sh/setup-uv@v4
       - name: Run Ruff lint on fdi_core
         run: uv run --no-project --python 3.12 --with ruff ruff check src/fdi_core tests/fdi_core scripts/fdi_core db/alembic/versions/0003_baseline_pack_cols.py
-      - name: Run Mypy static type check on src/fdi_core
+      - name: Run Mypy static type check on src/fdi_core & live integration tests
         env:
           PYTHONPATH: "."
         run: |
           uv run --no-project --python 3.12 \
-            --with mypy --with types-PyYAML \
+            --with mypy --with types-PyYAML --with pytest \
             --with fastapi --with pydantic --with pydantic-settings \
             --with httpx --with defusedxml --with pyyaml \
-            --with "psycopg[binary]" --with "PyJWT[crypto]" --with boto3 \
+            --with "psycopg[binary]" --with "PyJWT[crypto]" --with cryptography --with boto3 \
             --with temporalio --with pypdf \
-            mypy --explicit-package-bases src/fdi_core --ignore-missing-imports --no-error-summary
+            mypy --explicit-package-bases \
+              src/fdi_core \
+              tests/fdi_core/test_sprint45_live_integration.py \
+              tests/fdi_core/test_sprint5_live_integration.py \
+              --ignore-missing-imports --no-error-summary
       - name: Run Sprint 1-5 pytest with coverage (>=85% floor, >=90% target) & Temporal Replayer
         env:
           PYTHONPATH: "."
@@ -54,6 +58,7 @@ jobs:
               tests/fdi_core/test_sprint5_temporal_replay.py \
               tests/fdi_core/test_sprint5_governance.py \
               tests/fdi_core/test_sprint5_postgres_and_coverage.py \
+              tests/fdi_core/test_static_guards.py \
               --cov=src/fdi_core --cov-report=term-missing --cov-fail-under=85 -v
       - name: Enforce OpenAPI 3.1 Contract Lock (zero uncommitted drift)
         env:

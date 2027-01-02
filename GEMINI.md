@@ -1,7 +1,12 @@
 # Policifer Project Instructions, Memory & Rules
 
 > **Living Research & Understanding Log**: See [`docs/RESEARCH_AND_MEMORY_LOG.md`](docs/RESEARCH_AND_MEMORY_LOG.md) for the full, continuously updated synthesis of workstreams, domain concepts, architectural decisions, dual-policy cross-verification (`Policy_v1.63.pdf` vs. `TEST-CRP-001`), and open verification points. Update that log whenever research findings, designs, or implementation states change.
-> **Development Incidents & Lessons Memory Log**: See [`docs/DEV_INCIDENTS_AND_LESSONS_LOG.md`](docs/DEV_INCIDENTS_AND_LESSONS_LOG.md) for every build, CI/CD, AWS, DB, DMN, and Temporal incident (`INC-01..INC-21`) with root causes and preventive rules. Append new incidents whenever unexpected failures occur.
+> **Development Incidents & Lessons Memory Log**: See [`docs/DEV_INCIDENTS_AND_LESSONS_LOG.md`](docs/DEV_INCIDENTS_AND_LESSONS_LOG.md) for every build, CI/CD, AWS, DB, DMN, and Temporal incident (`INC-01..INC-23`) with root causes and preventive rules. Append new incidents whenever unexpected failures occur.
+
+### Mandatory Local Compilation & Pre-Push Gate (`INC-23` — Zero CI-Only Surprises)
+- **NEVER commit or push** until `python scripts/fdi_core/pre_push_check.py` passes `100%` locally (runs Ruff across `src/`, `tests/`, `scripts/`, `db/alembic/versions/`; Mypy across `src/fdi_core` **and** all `*_live_integration.py` tests; full `pytest tests/fdi_core/` **without `--ignore`**; executable static incident guards in `tests/fdi_core/test_static_guards.py`; and OpenAPI 3.1 contract export).
+- **NEVER pass `--ignore` on `tests/fdi_core/test_*_live_integration.py`**: rely on `@pytest.mark.skipif` so every live integration test module is always imported, collected, and type-checked locally before pushing.
+- **Codify every incident class as a static test**: whenever a new CI or live-DB incident occurs (`INC-20` Alembic `<= 32` chars, `INC-21` `OPERATOR(extensions.<=>)`, `INC-23` live test imports), add an executable guard to `tests/fdi_core/test_static_guards.py` immediately.
 
 ---
 
