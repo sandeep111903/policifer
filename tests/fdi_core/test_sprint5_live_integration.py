@@ -281,7 +281,9 @@ def test_sprint5_real_postgres16_alembic_0003_policy_v163_rag_overlay_prompts_an
 
     from src.fdi_core.adapters.postgres_repos import tenant_tx
 
-    with pytest.raises(psycopg.errors.RaiseException), tenant_tx(PG_APP_URL, t_a.tenant_id) as cur:
+    with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="PROMPT_IMMUTABLE"), tenant_tx(
+        PG_APP_URL, t_a.tenant_id
+    ) as cur:
         cur.execute(
             "UPDATE fdi_core.prompt_registry SET template_text = 'tampered' WHERE id = %s::uuid",
             (pr.prompt_id,),
